@@ -395,11 +395,16 @@ export async function injectOwnerTransferUI(dlg: HTMLElement, charId: string) {
     dropdownMenu.style.display = isBlock ? "none" : "block"
   })
 
-  document.addEventListener("click", (e) => {
+  const handleOutsideClick = (e: MouseEvent) => {
+    if (!document.body.contains(newSectionBlock)) {
+      document.removeEventListener("click", handleOutsideClick)
+      return
+    }
     if (!newSectionBlock.contains(e.target as Node)) {
       dropdownMenu.style.display = "none"
     }
-  })
+  }
+  document.addEventListener("click", handleOutsideClick)
 
   selectWrap.appendChild(displayBtn)
   selectWrap.appendChild(dropdownMenu)
@@ -415,6 +420,10 @@ export async function injectOwnerTransferUI(dlg: HTMLElement, charId: string) {
     standingBlock.parentElement.insertBefore(newSectionBlock, standingBlock)
   } else {
     content.insertBefore(newSectionBlock, content.firstChild)
+  }
+
+  return () => {
+    document.removeEventListener("click", handleOutsideClick)
   }
 }
 
@@ -436,5 +445,24 @@ export function injectCharacterEditFeatures(dlg: HTMLElement, charId: string) {
   obs.observe(dlg, { childList: true, subtree: true })
 
   // 소유권 변경 (비동기로 안전하게 주입)
-  injectOwnerTransferUI(dlg, charId).catch(console.error)
+  let cleanupOwnerUI: (() => void) | undefined
+  injectOwnerTransferUI(dlg, charId)
+    .then((cleanup) => {
+      cleanupOwnerUI = cleanup
+      // 비동기 주입 완료 시점에 이미 다이얼로그가 닫혔다면 즉시 해제
+      if (!document.body.contains(dlg)) {
+        cleanupOwnerUI?.()
+      }
+    })
+    .catch(console.error)
+
+  // 다이얼로그가 DOM에서 제거(닫힘)될 때 리스너 및 옵저버 정리
+  const removalObs = new MutationObserver(() => {
+    if (!document.body.contains(dlg)) {
+      obs.disconnect()
+      removalObs.disconnect()
+      cleanupOwnerUI?.()
+    }
+  })
+  removalObs.observe(document.body, { childList: true })
 }
