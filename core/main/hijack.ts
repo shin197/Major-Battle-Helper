@@ -143,10 +143,11 @@ function pickFirestoreExports(mod: any): null | {
   writeBatch: Function
   addDoc: Function
   updateDoc: Function
+  getDocs?: Function
 } {
   if (!mod || typeof mod !== "object") return null
 
-  let setDoc, doc, collection, deleteDoc, writeBatch, addDoc, updateDoc
+  let setDoc, doc, collection, deleteDoc, writeBatch, addDoc, updateDoc, getDocs
 
   // 1. 객체의 모든 속성을 순회하며 함수형태인 것들만 검사
   for (const key of Object.keys(mod)) {
@@ -163,6 +164,8 @@ function pickFirestoreExports(mod: any): null | {
         collection = val
       } else if (fnStr.includes('"updateDoc"') || fnName === "updateDoc") {
         updateDoc = val
+      } else if (fnStr.includes('"getDocs"') || fnName === "getDocs") {
+        getDocs = val
       } else if (
         (fnStr.includes('"doc"') || fnName === "doc") &&
         !fnStr.includes('"setDoc"') &&
@@ -199,7 +202,7 @@ function pickFirestoreExports(mod: any): null | {
 
   // updateDoc도 반환에 추가
   if (setDoc && doc && collection && deleteDoc && addDoc) {
-    return { setDoc, doc, collection, deleteDoc, writeBatch, addDoc, updateDoc }
+    return { setDoc, doc, collection, deleteDoc, writeBatch, addDoc, updateDoc, getDocs: getDocs ?? mod.PL ?? mod.getDocs }
   }
 
   return null

@@ -191,6 +191,88 @@ export const messages = {
    * 최근 채팅 목록 중 메인 탭(main)의 메시지만 지정한 개수만큼 가져옵니다.
    * 지워지지 않은(removed: false) 메시지를 최신순으로 가져와 역순으로 리턴합니다.
    */
+  getExportData: async () => {
+    const { store, fsTools, db } = getServices()
+    const state = store.getState()
+    const roomId = state.app?.state?.roomId
+    const roomName = (roomId && state.entities?.rooms?.entities?.[roomId]?.name) || ""
+
+    const normalizeMsg = (id: string, data: any) => {
+      let createdAt = 0
+      const ca = data.createdAt
+      if (ca) {
+        if (typeof ca.toMillis === "function") createdAt = ca.toMillis()
+        else if (typeof ca.seconds === "number")
+          createdAt = ca.seconds * 1000 + Math.floor((ca.nanoseconds || 0) / 1e6)
+        else if (ca instanceof Date) createdAt = ca.getTime()
+        else if (typeof ca === "number") createdAt = ca
+        else if (typeof ca === "string") createdAt = new Date(ca).getTime() || 0
+      }
+
+      const rollData = data.extend?.roll
+      return {
+        id: id || data.id || data._id || "",
+        text: data.text || "",
+        name: data.name || "",
+        type: data.type || "text",
+        color: data.color || "#e0e0e0",
+        iconUrl: data.iconUrl || "",
+        channel: data.channel || "",
+        channelName: data.channelName || "",
+        diceResult: rollData?.result || "",
+        roll: rollData
+          ? {
+              result: rollData.result || "",
+              critical: !!rollData.critical,
+              fumble: !!rollData.fumble,
+              success: !!rollData.success,
+              failure: !!rollData.failure,
+              secret: !!rollData.secret
+            }
+          : null,
+        edited: !!data.edited,
+        createdAt,
+        to: data.to || null,
+        toName: data.toName || "",
+        imageUrl: data.imageUrl || null
+      }
+    }
+
+    const resultMessages: any[] = []
+    let fetchedFromFirestore = false
+
+    if (roomId && fsTools?.getDocs && fsTools?.collection && db) {
+      try {
+        const messagesCol = fsTools.collection(db, "rooms", roomId, "messages")
+        const snapshot = await fsTools.getDocs(messagesCol)
+        snapshot.forEach((docSnap: any) => {
+          const data = docSnap.data?.()
+          if (!data || data.removed === true) return
+          resultMessages.push(normalizeMsg(docSnap.id, data))
+        })
+        if (resultMessages.length > 0) {
+          fetchedFromFirestore = true
+        }
+      } catch (e) {
+        console.warn("[API] Firestore getDocs 로그 조회 실패, Redux 폴백 사용:", e)
+      }
+    }
+
+    if (!fetchedFromFirestore) {
+      const rm = state.entities?.roomMessages
+      if (rm?.ids) {
+        for (const id of rm.ids) {
+          const data = rm.entities?.[id]
+          if (!data || data.removed === true) continue
+          resultMessages.push(normalizeMsg(id, data))
+        }
+      }
+    }
+
+    resultMessages.sort((a, b) => a.createdAt - b.createdAt)
+    return { roomId, roomName, messages: resultMessages }
+  },
+
   getRecentMessages: (limit: number) => {
     const allMsgs = messages.getAll() as any[]
 

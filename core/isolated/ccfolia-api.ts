@@ -28,7 +28,7 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
     setTimeout(() => {
       window.removeEventListener("message", onMsg)
       reject(new Error(`ccfolia RPC timeout on method: ${method}`))
-    }, 5000)
+    }, method === "messages.getExportData" ? 30000 : 5000)
   })
 }
 
@@ -179,6 +179,7 @@ export const ccf = {
   // ccf.messages
   messages: {
     getAll: () => ccfoliaRPC<any[]>("messages.getAll"),
+    getExportData: () => ccfoliaRPC<{ roomId: string; roomName: string; messages: any[] }>("messages.getExportData"),
     getRecentMessages: (limit: number) => ccfoliaRPC<any[]>("messages.getRecentMessages", limit),
     delete: (messageId: string) => ccfoliaRPC<void>("messages.delete", messageId),
     edit: (messageId: string, newText: string) => ccfoliaRPC<void>("messages.edit", messageId, newText),
