@@ -3,6 +3,7 @@ import { handleStatCommand, transformMessage } from "~features/enter-eval"
 import { getCurrentCharacterName } from "~features/slot-shortcut"
 import { expandDiceVars } from "~major-battle/dice-var-exp"
 import type { PlasmoCSConfig } from "~node_modules/plasmo/dist/type"
+import { handleUndoCommand } from "~utils/command-history"
 import { getChatInputBox } from "~utils/elements"
 import { showToast } from "~utils/isolated/toast"
 import { setNativeValue } from "~utils/utils"
@@ -92,12 +93,17 @@ export async function evalChatInputBoxMajorBattle(ev: KeyboardEvent) {
     }
     if (finalVal.startsWith("/battle")) {
       // 전투 초기화 처리
-      initBattle(finalVal)
+      await initBattle(finalVal)
       finalVal = ""
     }
     if (finalVal.startsWith("/cap")) {
       // 스탯 캐핑 처리
-      capStatus(["HP", "MP", "DEF", "EX"])
+      await capStatus(["HP", "MP", "DEF", "EX"], finalVal)
+      finalVal = ""
+    }
+    if (/^\/(z|ㅋ)(?:\s+|$)/.test(finalVal.trim())) {
+      // 직전 명령어 되돌리기
+      await handleUndoCommand()
       finalVal = ""
     }
 

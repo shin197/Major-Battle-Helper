@@ -184,7 +184,7 @@ export const ccf = {
     edit: (messageId: string, newText: string) => ccfoliaRPC<void>("messages.edit", messageId, newText),
     clearForDelete: (messageId: string) => ccfoliaRPC<void>("messages.clearForDelete", messageId),
     sendSystemMessage: (text: string, channel?: { channel: string; channelName: string }) =>
-      ccfoliaRPC<void>("messages.sendSystemMessage", text, channel),
+      ccfoliaRPC<string | false>("messages.sendSystemMessage", text, channel),
     sendMessageAsChar: (text: string, charName: string, iconUrl?: string, color?: string) =>
       ccfoliaRPC<void>("messages.sendMessageAsChar", text, charName, iconUrl, color),
     sendDiceAsChar: (notation: string, label: string, charName: string) =>

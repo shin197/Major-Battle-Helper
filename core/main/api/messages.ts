@@ -263,7 +263,7 @@ export const messages = {
 
       await setDoc(messageRef, payload)
       console.log("[API] setDoc 완료!")
-      return true
+      return messageRef.id
     } catch (error) {
       console.error("[API] 메시지 전송 실패:", error)
       return false
@@ -394,7 +394,7 @@ export const messages = {
         messageId
       )
       await deleteDoc(messageRef)
-      return true
+      return messageRef.id
     } catch (error) {
       console.error("[API] 메시지 삭제 실패:", error)
       return false
@@ -414,7 +414,7 @@ export const messages = {
         messageId
       )
       await setDoc(messageRef, { text: newText, updatedAt: Date.now() }, { merge: true })
-      return true
+      return messageRef.id
     } catch (error) {
       console.error("[API] 메시지 수정 실패:", error)
       return false
@@ -454,7 +454,7 @@ export const messages = {
         messageId
       )
       await setDoc(messageRef, payload, { merge: true })
-      return true
+      return messageRef.id
     } catch (error) {
       console.error("[API] 삭제용 메시지 초기화 실패:", error)
       return false
@@ -532,7 +532,7 @@ export const messages = {
         messageId
       )
       await setDoc(messageRef, payload, { merge: true })
-      return true
+      return messageRef.id
     } catch (error) {
       return false
     }

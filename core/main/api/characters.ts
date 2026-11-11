@@ -272,7 +272,7 @@ export const characters = {
     let hasChanges = false
 
     // 2. Status 업데이트 처리
-    if (updates.initiative) {
+    if (updates.initiative !== undefined) {
       updatePayload.initiative = updates.initiative
       hasChanges = true
     }

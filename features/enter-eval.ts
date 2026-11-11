@@ -1,5 +1,11 @@
 import { getCurrentCharacterName } from "~features/slot-shortcut"
 import type { PlasmoCSConfig } from "~node_modules/plasmo/dist/type"
+import {
+  beginCommandRecord,
+  commitCommandRecord,
+  handleUndoCommand,
+  recordCharacterBeforePatch
+} from "~utils/command-history"
 import { getChatInputBox } from "~utils/elements"
 import { evaluateMath } from "~utils/eval-math"
 import type { CcfoliaCharacter } from "~utils/types"
@@ -216,7 +222,9 @@ export async function handleStatCommand(
 
   // 업데이트할 내용이 하나라도 있다면 전송
   if (hasStatusUpdates || hasParamUpdates || hasInitiativeUpdate) {
+    beginCommandRecord(commandLine)
     try {
+      recordCharacterBeforePatch(targetCharacter)
       await ccf.patchCharacter(targetCharacter.name, {
         status: hasStatusUpdates ? statusUpdates : undefined,
         params: hasParamUpdates ? paramUpdates : undefined,
@@ -227,6 +235,8 @@ export async function handleStatCommand(
       )
     } catch (e) {
       showToast(`❌ 캐릭터 '${targetCharacter.name}' 업데이트에 실패했습니다.`)
+    } finally {
+      commitCommandRecord()
     }
   }
 }
@@ -406,8 +416,12 @@ export async function evalChatInputBox(ev: KeyboardEvent) {
     let finalVal = transformMessage(ta.value, character)
 
     // 4. /stat 명령어 실행
-    if (character && finalVal.startsWith("/stat")) {
+    if (/^\/(stat|s|ㄴ)(?:\s+|$)/.test(finalVal)) {
       await handleStatCommand(character, finalVal)
+      finalVal = ""
+    }
+    if (/^\/(z|ㅋ)(?:\s+|$)/.test(finalVal.trim())) {
+      await handleUndoCommand()
       finalVal = ""
     }
 

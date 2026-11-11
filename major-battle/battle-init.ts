@@ -1,4 +1,10 @@
 import { ccf } from "~core/isolated/ccfolia-api"
+import {
+  beginCommandRecord,
+  commitCommandRecord,
+  recordCharacterBeforePatch,
+  recordSystemMessage
+} from "~utils/command-history"
 import { showToast } from "~utils/isolated/toast"
 import type { CcfoliaCharacter } from "~utils/types"
 
@@ -10,14 +16,14 @@ const INIT_PAIRS = [
   { status: "DEF", param: "초기방어도" },
   { status: "AP", param: "초기행동력" },
   { status: "EX", param: "초기주사위" },
-  { status: "STK", param: "초기스택" }
+  { status: "잔류", param: "초기잔류" }
 ]
 
 /** ----------------------------------------------------------------
  * capStatus: 캐릭터들의 Status 값을 0 ~ Max 사이로 제한 (Clamping)
  * @param mustCap Max가 0이어도 반드시 최대값 제한을 걸어야 하는 라벨 목록
  * ----------------------------------------------------------------*/
-export async function capStatus(mustCap: string[] = []) {
+export async function capStatus(mustCap: string[] = [], commandLine = "/cap") {
   try {
     const characters = await ccf.getCharacters("status")
     if (!characters || characters.length === 0) {
@@ -25,6 +31,7 @@ export async function capStatus(mustCap: string[] = []) {
       return
     }
 
+    beginCommandRecord(commandLine)
     let updatedCount = 0
 
     for (const char of characters) {
@@ -62,11 +69,14 @@ export async function capStatus(mustCap: string[] = []) {
 
       // 변경 사항이 있는 경우 API 호출
       if (Object.keys(statusUpdates).length > 0) {
+        recordCharacterBeforePatch(char)
         await ccf.patchCharacter(char.name, { status: statusUpdates })
         // callCcfolia("patchCharacter", )
         updatedCount++
       }
     }
+
+    commitCommandRecord()
 
     if (updatedCount > 0) {
       showToast(`✅ ${updatedCount}명의 스테이터스를 보정했습니다.`)
@@ -74,6 +84,7 @@ export async function capStatus(mustCap: string[] = []) {
       showToast("✨ 보정할 스테이터스가 없습니다.")
     }
   } catch (e) {
+    commitCommandRecord()
     console.error("[BattleHelper] capStatus Error:", e)
     showToast("❌ 스테이터스 보정 중 오류가 발생했습니다.")
   }
@@ -113,6 +124,7 @@ export async function initBattle(commandLine: string = "") {
       charactersToInit = allCharacters
     }
 
+    beginCommandRecord(commandLine || "/battle")
     let updatedCount = 0
 
     for (const char of charactersToInit) {
@@ -142,6 +154,7 @@ export async function initBattle(commandLine: string = "") {
 
       // 변경 사항 적용
       if (Object.keys(statusUpdates).length > 0) {
+        recordCharacterBeforePatch(char)
         await ccf.patchCharacter(char.name, {
           status: statusUpdates
         })
@@ -149,12 +162,15 @@ export async function initBattle(commandLine: string = "") {
       }
     }
 
+    commitCommandRecord()
+
     if (updatedCount > 0) {
       showToast(`⚔️ ${updatedCount}명의 전투 상태를 초기화했습니다.`)
     } else {
       showToast("✨ 이미 초기화된 상태입니다.")
     }
   } catch (e) {
+    commitCommandRecord()
     console.error("[BattleHelper] initBattle Error:", e)
     showToast("❌ 전투 초기화 중 오류가 발생했습니다.")
   }
@@ -268,6 +284,7 @@ export async function handleDmgCommand(
 
     // 방어도가 막아냈을 때 (관통/폭발 등 체력 피해 없이 여기서 종료)
     if (def > 0) {
+      recordCharacterBeforePatch(target)
       await ccf.patchCharacter(target.name, {
         status: { DEF: Math.floor(def) }
       })
@@ -284,7 +301,8 @@ export async function handleDmgCommand(
       message += typeMessage + countMessage
       if (decdef > 0) message += "\n" + decdefMessage
       showToast(message)
-      await ccf.messages.sendSystemMessage(message)
+      const msgId = await ccf.messages.sendSystemMessage(message)
+      recordSystemMessage(msgId)
 
       return
     }
@@ -319,23 +337,26 @@ export async function handleDmgCommand(
     def = 0
 
     let kills = 0
+    const newUnitCount = unitStatus
+      ? Math.ceil(Math.max(0, hp) / (hpStatus ? hpStatus.max : 1))
+      : 0
     if (unitStatus) {
-      const maxUnits = Math.ceil(
-        Math.max(0, hp) / (hpStatus ? hpStatus.max : 1)
-      )
-      kills = unitStatus.value - maxUnits
-      unitStatus.value = maxUnits
+      kills = unitStatus.value - newUnitCount
     }
 
     // API로 최종 적용
     try {
+      recordCharacterBeforePatch(target)
       await ccf.patchCharacter(target.name, {
         status: {
           DEF: def,
           HP: Math.floor(hp),
-          "#": unitStatus ? unitStatus.value : 0
+          "#": newUnitCount
         }
       })
+      if (unitStatus) {
+        unitStatus.value = newUnitCount
+      }
 
       let message = `⚔️ ${target.name}에게 ${dmgAmount}`
       let typeMessage = " 피해를"
@@ -365,7 +386,8 @@ export async function handleDmgCommand(
       }
 
       showToast(message)
-      await ccf.messages.sendSystemMessage(message)
+      const msgId = await ccf.messages.sendSystemMessage(message)
+      recordSystemMessage(msgId)
     } catch (e) {
       // console.error("[BattleHelper] patchCharacter failed during /dmg:", e)
     }
@@ -374,27 +396,32 @@ export async function handleDmgCommand(
   // ==========================================
   // 5. 대상에 따른 데미지 적용 실행
   // ==========================================
-  if (type.includes("엄폐방사") && targets.length >= 2) {
-    // 엄폐방사: 첫 번째 타겟은 주 타겟, 두 번째는 보호자, 세 번째부터는 추가 방사 타겟
-    const protector = targets[1]
-    const mainTargets = [targets[0], ...targets.slice(2)]
+  beginCommandRecord(commandLine)
+  try {
+    if (type.includes("엄폐방사") && targets.length >= 2) {
+      // 엄폐방사: 첫 번째 타겟은 주 타겟, 두 번째는 보호자, 세 번째부터는 추가 방사 타겟
+      const protector = targets[1]
+      const mainTargets = [targets[0], ...targets.slice(2)]
 
-    // 1. 보호자(두 번째 타겟)에게 절반폭발 따로 처리
-    const protectorType = type.replace(/엄폐방사/g, "절반폭발")
-    await processDamage(protector, amount, protectorType, count, false, [])
+      // 1. 보호자(두 번째 타겟)에게 절반폭발 따로 처리
+      const protectorType = type.replace(/엄폐방사/g, "절반폭발")
+      await processDamage(protector, amount, protectorType, count, false, [])
 
-    // 2. 메인 타겟들에게 절반방사 처리 (주 타겟이 데미지를 받은 후 남은 피해가 세 번째 이후 타겟에게 방사됨)
-    const mainType = type.replace(/엄폐방사/g, "절반방사")
-    await processDamage(mainTargets[0], amount, mainType, count, true, mainTargets.slice(1))
-  } else if (type.includes("방사")) {
-    // '방사' 타입일 경우: 첫 번째 캐릭터에게만 전체 로직(isPrimaryWithSplash = true)을 실행.
-    // 나머지 대상들은 processDamage 내부의 확산 로직에 의해 자동으로 피해를 받습니다.
-    await processDamage(targets[0], amount, type, count, true, targets.slice(1))
-  } else {
-    // '방사' 타입이 아닐 경우: 지정된 모든 캐릭터들에게 동일한 데미지를 각각 적용합니다.
-    for (const target of targets) {
-      await processDamage(target, amount, type, count, false, [])
+      // 2. 메인 타겟들에게 절반방사 처리 (주 타겟이 데미지를 받은 후 남은 피해가 세 번째 이후 타겟에게 방사됨)
+      const mainType = type.replace(/엄폐방사/g, "절반방사")
+      await processDamage(mainTargets[0], amount, mainType, count, true, mainTargets.slice(1))
+    } else if (type.includes("방사")) {
+      // '방사' 타입일 경우: 첫 번째 캐릭터에게만 전체 로직(isPrimaryWithSplash = true)을 실행.
+      // 나머지 대상들은 processDamage 내부의 확산 로직에 의해 자동으로 피해를 받습니다.
+      await processDamage(targets[0], amount, type, count, true, targets.slice(1))
+    } else {
+      // '방사' 타입이 아닐 경우: 지정된 모든 캐릭터들에게 동일한 데미지를 각각 적용합니다.
+      for (const target of targets) {
+        await processDamage(target, amount, type, count, false, [])
+      }
     }
+  } finally {
+    commitCommandRecord()
   }
 }
 
@@ -478,13 +505,17 @@ export async function setUnitCount(
       hp = hpMax * newCount
     }
 
+    beginCommandRecord(commandLine)
+    recordCharacterBeforePatch(targetCharacter!)
     await ccf.patchCharacter(targetCharacter!.name, {
       status: { HP: hp, "#": newCount }
     })
+    commitCommandRecord()
 
     const targetMsg = targetName ? `[${targetName}]의 ` : ""
     showToast(`✅ ${targetMsg}유닛 수가 ${newCount}로 설정되었습니다.`)
   } catch (e) {
+    commitCommandRecord()
     console.error("[BattleHelper] setUnitCount Error:", e)
     showToast("❌ 스테이터스 보정 중 오류가 발생했습니다.")
   }
@@ -494,8 +525,7 @@ export async function handleHealCommand(
   character: CcfoliaCharacter | null,
   commandLine: string
 ) {
-  let content = commandLine.replace(/^\/(heal|h|ㅗ)\s+/, "").trim()
-  if (!content) return
+  let content = commandLine.replace(/^\/(heal|h|ㅗ)(?:\s+|$)/, "").trim()
 
   const targetNames: string[] = []
   content = content.replace(/\[(.*?)\]/g, (match, name) => {
@@ -539,44 +569,51 @@ export async function handleHealCommand(
   const targetStatusLabel = isDef ? "DEF" : "HP"
   const actionWord = isDef ? "방어도가" : "체력이"
 
-  for (const target of targets) {
-    const status = target.status.find((s) => s.label === targetStatusLabel)
-    if (!status) continue
+  beginCommandRecord(commandLine)
+  try {
+    for (const target of targets) {
+      const status = target.status.find((s) => s.label === targetStatusLabel)
+      if (!status) continue
 
-    let amountToHeal = 0
-    let newValue = status.value
+      let amountToHeal = 0
+      let newValue = status.value
 
-    if (amountStr === "") {
-      amountToHeal = Math.max(0, status.max - status.value)
-      newValue = Math.max(status.value, status.max)
-    } else {
-      amountToHeal = parseFloat(amountStr) || 0
-      newValue += amountToHeal
-    }
-
-    if (amountToHeal > 0) {
-      let updatePayload: Record<string, number> = {
-        [targetStatusLabel]: Math.floor(newValue)
-      }
-
-      if (!isDef) {
-        const unitStatus = target.status.find((s) => s.label === "#")
-        if (unitStatus) {
-          const maxUnits = Math.ceil(Math.max(0, newValue) / (status.max || 1))
-          updatePayload["#"] = maxUnits
-        }
-      }
-
-      await ccf.patchCharacter(target.name, {
-        status: updatePayload
-      })
-
-      let message = `\u{1F496} ${target.name}의 ${actionWord} ${amountToHeal} 회복되었습니다.`
       if (amountStr === "") {
-        message = `\u{1F496} ${target.name}의 ${actionWord} 모두 회복되었습니다.`
+        amountToHeal = Math.max(0, status.max - status.value)
+        newValue = Math.max(status.value, status.max)
+      } else {
+        amountToHeal = parseFloat(amountStr) || 0
+        newValue += amountToHeal
       }
-      showToast(message)
-      await ccf.messages.sendSystemMessage(message)
+
+      if (amountToHeal > 0) {
+        let updatePayload: Record<string, number> = {
+          [targetStatusLabel]: Math.floor(newValue)
+        }
+
+        if (!isDef) {
+          const unitStatus = target.status.find((s) => s.label === "#")
+          if (unitStatus) {
+            const maxUnits = Math.ceil(Math.max(0, newValue) / (status.max || 1))
+            updatePayload["#"] = maxUnits
+          }
+        }
+
+        recordCharacterBeforePatch(target)
+        await ccf.patchCharacter(target.name, {
+          status: updatePayload
+        })
+
+        let message = `\u{1F496} ${target.name}의 ${actionWord} ${amountToHeal} 회복되었습니다.`
+        if (amountStr === "") {
+          message = `\u{1F496} ${target.name}의 ${actionWord} 모두 회복되었습니다.`
+        }
+        showToast(message)
+        const msgId = await ccf.messages.sendSystemMessage(message)
+        recordSystemMessage(msgId)
+      }
     }
+  } finally {
+    commitCommandRecord()
   }
 }
