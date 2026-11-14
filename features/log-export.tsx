@@ -180,23 +180,25 @@ function getChannelKey(msg: ExportMessage): string {
 }
 
 function getChannelDisplayName(msg: ExportMessage): string {
-  const cn = (msg.channelName || "").trim()
-  if (cn) {
-    const lcn = cn.toLowerCase()
-    if (lcn === "main" || lcn === "메인" || lcn === "メイン") return "메인"
-    if (lcn === "info" || lcn === "정보") return "정보"
-    if (lcn === "other" || lcn === "잡담") return "잡담"
-    return cn
+  const ch = (msg.channel || "").trim().toLowerCase()
+  if (ch === "main" || ch === "메인" || ch === "メイン") {
+    return "메인"
   }
-  const ch = (msg.channel || "").trim()
-  if (ch) {
-    const lch = ch.toLowerCase()
-    if (lch === "main" || lch === "메인" || lch === "メイン") return "메인"
-    if (lch === "info" || lch === "정보") return "정보"
-    if (lch === "other" || lch === "잡담") return "잡담"
-    return ch
+  if (ch === "info" || ch === "정보" || ch === "情報") {
+    return "정보"
   }
-  return "메인"
+  if (ch === "other" || ch === "잡담" || ch === "雑談") {
+    return "잡담"
+  }
+  if (!ch) {
+    const cn = (msg.channelName || "").trim().toLowerCase()
+    if (cn === "main" || cn === "메인" || cn === "メイン") return "메인"
+    if (cn === "info" || cn === "정보" || cn === "情報") return "정보"
+    if (cn === "other" || cn === "잡담" || cn === "雑談") return "잡담"
+    return (msg.channelName || "").trim() || "메인"
+  }
+
+  return (msg.channelName || "").trim() || (msg.channel || "").trim()
 }
 
 function cleanText(t: string, cleanBlankLines: boolean): string {
@@ -831,7 +833,7 @@ function generateExportJson(
       return {
         type: "system",
         channel: m.channel || "main",
-        channelName: m.channelName || m.channel || "main",
+        channelName: g.channelLabel || "메인",
         createdAt: m.createdAt || 0,
         timestamp: settings.showTimestamp && m.createdAt ? formatTime(m.createdAt) : undefined,
         text: texts.join("\n")
@@ -866,7 +868,7 @@ function generateExportJson(
       color: g.color || "#e0e0e0",
       ...(settings.embedImages ? { iconImage } : { iconUrl }),
       channel: firstMsg.channel || "main",
-      channelName: firstMsg.channelName || firstMsg.channel || "main",
+      channelName: g.channelLabel || "메인",
       createdAt: firstMsg.createdAt || 0,
       timestamp:
         settings.showTimestamp && firstMsg.createdAt ? formatTime(firstMsg.createdAt) : undefined,
