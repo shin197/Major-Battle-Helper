@@ -180,11 +180,19 @@ function getChannelKey(msg: ExportMessage): string {
 }
 
 function getChannelDisplayName(msg: ExportMessage): string {
-  if (isMain(msg)) return "메인"
   const cn = (msg.channelName || "").trim()
-  if (cn.toLowerCase() === "info" || msg.channel === "info") return "정보"
-  if (cn.toLowerCase() === "other" || msg.channel === "other") return "잡담"
-  return cn || msg.channel || "기타"
+  if (cn) {
+    if (cn.toLowerCase() === "info") return "정보"
+    if (cn.toLowerCase() === "other") return "잡담"
+    return cn
+  }
+  const ch = (msg.channel || "").trim()
+  if (ch) {
+    if (ch.toLowerCase() === "info") return "정보"
+    if (ch.toLowerCase() === "other") return "잡담"
+    return ch
+  }
+  return "main"
 }
 
 function cleanText(t: string, cleanBlankLines: boolean): string {
@@ -497,7 +505,7 @@ function generateExportHtml(
       const firstSys = g.items[0]
       const chAttr = firstSys.channel || "main"
       const chPrefix =
-        settings.showChannelName && !isMain(firstSys)
+        settings.showChannelName
           ? `<span class="channel-name">[${escapeHtml(g.channelLabel || "")}]</span> `
           : ""
       const isSingleSys = g.items.length === 1
@@ -559,7 +567,7 @@ function generateExportHtml(
       : ""
 
     const channelHtml =
-      settings.showChannelName && !isMain(firstMsg)
+      settings.showChannelName
         ? `\n            <span class="channel-name">[${escapeHtml(g.channelLabel || "")}]</span>`
         : ""
 
@@ -745,13 +753,16 @@ function generateExportTxt(
   for (const g of groups) {
     if (g.type === "system") {
       const firstSys = g.items[0]
-      const chLabel =
-        settings.showChannelName && !isMain(firstSys) ? `[${g.channelLabel || ""}] ` : ""
-      const mergedSysText = g.items
-        .map((m, idx) => `${idx === 0 ? chLabel : ""}${m.text || ""}`)
-        .filter(Boolean)
-        .join("\n")
-      lines.push(mergedSysText)
+      const timePart =
+        settings.showTimestamp && firstSys.createdAt ? `(${formatTime(firstSys.createdAt)})` : ""
+      const chPart =
+        settings.showChannelName ? `[${g.channelLabel || ""}]` : ""
+      const headerParts = ["system", timePart, chPart].filter(Boolean).join(" ")
+      const headerLine = `${headerParts} :`
+      lines.push(headerLine)
+      for (const m of g.items) {
+        if (m.text) lines.push(m.text)
+      }
       lines.push("")
       continue
     }
@@ -761,15 +772,12 @@ function generateExportTxt(
     if (g.isWhisper && g.toName) {
       speaker += ` → ${g.toName}`
     }
-    const metaParts: string[] = []
-    if (settings.showTimestamp && firstMsg.createdAt) {
-      metaParts.push(formatTime(firstMsg.createdAt))
-    }
-    if (settings.showChannelName && !isMain(firstMsg)) {
-      metaParts.push(`[${g.channelLabel || ""}]`)
-    }
-    const headerLine =
-      metaParts.length > 0 ? `${speaker} (${metaParts.join(" ")}) :` : `${speaker} :`
+    const timePart =
+      settings.showTimestamp && firstMsg.createdAt ? `(${formatTime(firstMsg.createdAt)})` : ""
+    const chPart =
+      settings.showChannelName ? `[${g.channelLabel || ""}]` : ""
+    const headerParts = [speaker, timePart, chPart].filter(Boolean).join(" ")
+    const headerLine = `${headerParts} :`
     lines.push(headerLine)
     for (const m of g.items) {
       if (m.text) lines.push(m.text)
@@ -788,6 +796,30 @@ function generateExportJson(
   const filtered = filterMessages(rawMessages, settings)
   const groups = groupMessages(filtered, settings.mergeConsecutive, null, true)
   const title = settings.sessionTitle || roomName || "세션 로그"
+
+  // 이미지 고유 ID 매핑 및 Base64 참조 딕셔너리 구축 (중복 저장 방지)
+  const imageMap = new Map<string, string>() // rawUrl -> id
+  const imagesDict: Record<string, string> = {}
+  let imgCounter = 0
+
+  function getImageId(rawUrl: string): string {
+    if (!imageMap.has(rawUrl)) {
+      let key = `img_${imgCounter++}`
+      try {
+        const urlObj = new URL(rawUrl)
+        const pathSegments = urlObj.pathname.split("/").filter(Boolean)
+        const last = pathSegments[pathSegments.length - 1]
+        if (last && last.length >= 8 && /^[a-zA-Z0-9_-]+$/.test(last)) {
+          key = last
+        }
+      } catch {
+        // fallback to img_{n}
+      }
+      imageMap.set(rawUrl, key)
+    }
+    return imageMap.get(rawUrl)!
+  }
+
   const messagesOut = groups.map((g) => {
     if (g.type === "system") {
       const m = g.items[0]
@@ -805,13 +837,30 @@ function generateExportJson(
     const texts = g.items.map((m) => m.text).filter(Boolean)
     const diceResults = g.items.map((m) => m.diceResult).filter(Boolean)
     const rollObj = g.items.find((m) => m.roll)?.roll || undefined
+
+    let iconImage: string | undefined = undefined
+    let iconUrl: string | undefined = undefined
+
+    if (firstMsg.iconUrl) {
+      if (settings.embedImages) {
+        const id = getImageId(firstMsg.iconUrl)
+        iconImage = id
+        const resolved = resolveImgUrl(firstMsg.iconUrl, true)
+        if (resolved && resolved.startsWith("data:")) {
+          imagesDict[id] = resolved
+        }
+      } else {
+        iconUrl = firstMsg.iconUrl
+      }
+    }
+
     return {
       type: "normal",
       speaker: g.speaker || "",
       to: firstMsg.to || undefined,
       toName: g.toName || undefined,
       color: g.color || "#e0e0e0",
-      iconUrl: firstMsg.iconUrl ? resolveImgUrl(firstMsg.iconUrl, settings.embedImages) : "",
+      ...(settings.embedImages ? { iconImage } : { iconUrl }),
       channel: firstMsg.channel || "main",
       channelName: g.channelLabel || "메인",
       createdAt: firstMsg.createdAt || 0,
@@ -828,7 +877,8 @@ function generateExportJson(
     ...(settings.subtitle ? { subtitle: settings.subtitle } : {}),
     ...(settings.gmAndPlayers ? { gmAndPlayers: settings.gmAndPlayers } : {}),
     messageCount: messagesOut.length,
-    messages: messagesOut
+    messages: messagesOut,
+    ...(settings.embedImages && Object.keys(imagesDict).length > 0 ? { images: imagesDict } : {})
   }
   return JSON.stringify(payload, null, 2)
 }
@@ -853,7 +903,7 @@ function generateExportMd(
     if (g.type === "system") {
       const firstSys = g.items[0]
       const chLabel =
-        settings.showChannelName && !isMain(firstSys) ? `*[${g.channelLabel || ""}]* ` : ""
+        settings.showChannelName ? `*[${g.channelLabel || ""}]* ` : ""
       const mergedSysText = g.items
         .map((m) => m.text || "")
         .filter(Boolean)
@@ -871,15 +921,12 @@ function generateExportMd(
     if (g.isWhisper && g.toName) {
       speaker += ` → ${g.toName}`
     }
-    const metaParts: string[] = []
-    if (settings.showTimestamp && firstMsg.createdAt) {
-      metaParts.push(formatTime(firstMsg.createdAt))
-    }
-    if (settings.showChannelName && !isMain(firstMsg)) {
-      metaParts.push(`[${g.channelLabel || ""}]`)
-    }
-    const headerLine =
-      metaParts.length > 0 ? `**${speaker}** *(${metaParts.join(" ")})* :` : `**${speaker}** :`
+    const timePart =
+      settings.showTimestamp && firstMsg.createdAt ? `*(${formatTime(firstMsg.createdAt)})*` : ""
+    const chPart =
+      settings.showChannelName ? `*[${g.channelLabel || ""}]*` : ""
+    const headerParts = [`**${speaker}**`, timePart, chPart].filter(Boolean).join(" ")
+    const headerLine = `${headerParts} :`
     lines.push(headerLine)
     for (const m of g.items) {
       if (m.text) lines.push(m.text)
