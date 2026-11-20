@@ -56,6 +56,17 @@ function normalizeChatTurns(
       normalized.push({ role: m.role, content: text })
     }
   }
+
+  // Claude/Gemini 등 멀티턴 규격 호환: 첫 턴과 마지막 턴이 user가 되도록 보정
+  if (normalized.length > 0 && normalized[0].role === "assistant") {
+    normalized.unshift({ role: "user", content: "(이전 장면에서 대화가 이어집니다.)" })
+  }
+  if (normalized.length === 0) {
+    normalized.push({ role: "user", content: "(장면에 맞는 대사와 행동을 작성해주세요.)" })
+  } else if (normalized[normalized.length - 1].role === "assistant") {
+    normalized.push({ role: "user", content: "(이어서 해당 캐릭터의 다음 반응이나 대사를 작성해주세요.)" })
+  }
+
   return normalized
 }
 
@@ -84,7 +95,7 @@ async function callOpenAiCompatible(
   if (systemPrompt) {
     messages.push({ role: "system", content: systemPrompt })
   }
-  for (const m of chatHistory) {
+  for (const m of normalizeChatTurns(chatHistory)) {
     messages.push({ role: m.role, content: m.content })
   }
 
@@ -117,10 +128,6 @@ async function callAnthropic(
   chatHistory: AiChatMessage[]
 ): Promise<string> {
   const messages = normalizeChatTurns(chatHistory)
-
-  if (messages.length === 0) {
-    messages.push({ role: "user", content: "(장면에 맞는 대사와 행동을 작성해주세요.)" })
-  }
 
   const body: Record<string, any> = {
     model,
@@ -166,13 +173,6 @@ async function callGemini(
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }]
   }))
-
-  if (contents.length === 0) {
-    contents.push({
-      role: "user",
-      parts: [{ text: "(장면에 맞는 대사와 행동을 작성해주세요.)" }]
-    })
-  }
 
   const body: Record<string, any> = {
     contents,

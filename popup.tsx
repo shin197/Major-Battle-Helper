@@ -510,7 +510,7 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
             placeholder={`${currentGroup.name} API Key (${currentGroup.keyPlaceholder})`}
             style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
           />
-          {provider === "gemini" && (
+          {/* {provider === "gemini" && (
             <label style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "8px", fontSize: "12px", color: "#475569", cursor: "pointer" }}>
               <input
                 type="checkbox"
@@ -519,7 +519,7 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
               />
               <span>안전 필터 완화 (BLOCK_NONE · TRPG 전투/공포 묘사용)</span>
             </label>
-          )}
+          )} */}
         </div>
 
         <div>

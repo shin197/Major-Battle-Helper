@@ -59,23 +59,42 @@ export async function initAiChatBtn() {
         throw new Error(`설정에서 ${providerLabel} API 키를 먼저 등록해주세요.`)
       }
 
-      // Fetch recent valid messages
+      // Fetch recent valid messages & CCFolia context in parallel (no apiKey sent to MAIN world)
       const historyCount = settings.historyCount ?? 30
-      const recentMessages = await ccf.messages.getRecentMessages(historyCount)
-
-      // Transform messages for AI
-      const chatHistory = recentMessages.map((msg: any) => {
-        const speaker = msg.type === "system" ? "System" : (msg.name || "Unknown")
-        return {
-          role: "user" as const,
-          content: `[${speaker}]: ${msg.text || ""}`
-        }
-      })
-
-      // We append the GM hint to the system prompt, then enrich with CCFolia room/character context (no apiKey sent to MAIN world)
       const basePrompt = settings.systemPrompt || ""
       const promptWithHint = hint ? `${basePrompt}\n\n${hint}` : basePrompt
-      const ctx = await ccf.ai.getContext(promptWithHint)
+
+      const [recentMessages, ctx] = await Promise.all([
+        ccf.messages.getRecentMessages(historyCount),
+        ccf.ai.getContext(promptWithHint)
+      ])
+
+      const targetCharName = (ctx.activeCharacterName || activeCharacterName || "").trim()
+
+      // 현재 연기 중인 NPC의 과거 발언만 assistant 턴으로 분리(화자 접두사 제외), 나머지 발언/시스템은 user 턴으로 구성
+      const chatHistory = recentMessages
+        .filter((msg: any) => (msg.text || "").trim().length > 0)
+        .map((msg: any) => {
+          const isTargetNpc =
+            msg.type !== "system" &&
+            targetCharName.length > 0 &&
+            (msg.name || "").trim() === targetCharName
+
+          if (isTargetNpc) {
+            return {
+              role: "assistant" as const,
+              content: (msg.text || "").trim()
+            }
+          }
+
+          const speaker = msg.type === "system" ? "System" : (msg.name || "Unknown")
+          return {
+            role: "user" as const,
+            content: `[${speaker}]: ${(msg.text || "").trim()}`
+          }
+        })
+
+      // console.log(ctx.finalSystemPrompt)
 
       const reply = await new Promise<string>((resolve, reject) => {
         chrome.runtime.sendMessage(
@@ -87,8 +106,8 @@ export async function initAiChatBtn() {
               model,
               systemPrompt: ctx.finalSystemPrompt,
               chatHistory,
-              activeCharacterName: ctx.activeCharacterName || activeCharacterName,
-              geminiSafetyOff: settings.geminiSafetyOff ?? true
+              activeCharacterName: targetCharName,
+              geminiSafetyOff: true
             }
           },
           (res) => {
