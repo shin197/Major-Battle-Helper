@@ -224,13 +224,11 @@ export const ccf = {
 
   // ccf.ai
   ai: {
-    generateReply: (
-      apiKey: string,
-      systemPrompt: string,
-      chatHistory: Array<{ role: "system" | "user" | "assistant"; content: string; name?: string }>,
-      model?: string,
-      characterId?: string
-    ) => ccfoliaRPC<string>("ai.generateReply", apiKey, systemPrompt, chatHistory, model, characterId)
+    getContext: (systemPrompt: string) =>
+      ccfoliaRPC<{ finalSystemPrompt: string; activeCharacterName: string }>(
+        "ai.getContext",
+        systemPrompt
+      )
   },
 
   // ccf.notes

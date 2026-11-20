@@ -13,7 +13,6 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
 })
 
-// background.ts
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "LOG_CHARS") {
     chrome.tabs.sendMessage(
@@ -24,4 +23,215 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       }
     )
   }
+})
+
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant"
+  content: string
+  name?: string
+}
+
+export interface AiGeneratePayload {
+  provider: string
+  apiKey: string
+  model: string
+  systemPrompt: string
+  chatHistory: AiChatMessage[]
+  activeCharacterName?: string
+}
+
+function stripSpeakerPrefix(reply: string, activeCharacterName?: string): string {
+  let cleaned = reply.trim()
+  // 1. [아무이름]: 패턴 제거 (예: [메튜]: "안녕")
+  cleaned = cleaned.replace(/^\[[^\n\]]+\]\s*:\s*/, "")
+  // 2. 활성화된 캐릭터명: 패턴 제거 (예: 메튜: "안녕")
+  if (activeCharacterName) {
+    const escaped = activeCharacterName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const nameRegex = new RegExp(`^${escaped}\\s*:\\s*`, "i")
+    cleaned = cleaned.replace(nameRegex, "")
+  }
+  return cleaned.trim()
+}
+
+async function callOpenAiCompatible(
+  endpoint: string,
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  chatHistory: AiChatMessage[],
+  providerLabel: string
+): Promise<string> {
+  const messages: Array<{ role: string; content: string }> = []
+  if (systemPrompt) {
+    messages.push({ role: "system", content: systemPrompt })
+  }
+  for (const m of chatHistory) {
+    messages.push({ role: m.role, content: m.content })
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.7
+    })
+  })
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(errorData.error?.message || `${providerLabel} API Error: ${response.status}`)
+  }
+
+  const data = await response.json()
+  return data.choices?.[0]?.message?.content || ""
+}
+
+async function callAnthropic(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  chatHistory: AiChatMessage[]
+): Promise<string> {
+  const messages = chatHistory
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => ({ role: m.role, content: m.content }))
+
+  if (messages.length === 0) {
+    messages.push({ role: "user", content: "(장면에 맞는 대사와 행동을 작성해주세요.)" })
+  }
+
+  const body: Record<string, any> = {
+    model,
+    max_tokens: 1024,
+    temperature: 0.7,
+    messages
+  }
+  if (systemPrompt) {
+    body.system = systemPrompt
+  }
+
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01"
+    },
+    body: JSON.stringify(body)
+  })
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(errorData.error?.message || `Claude API Error: ${response.status}`)
+  }
+
+  const data = await response.json()
+  return (data.content || [])
+    .filter((b: any) => b.type === "text")
+    .map((b: any) => b.text || "")
+    .join("")
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  chatHistory: AiChatMessage[]
+): Promise<string> {
+  const contents = chatHistory.map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: m.content }]
+  }))
+
+  if (contents.length === 0) {
+    contents.push({
+      role: "user",
+      parts: [{ text: "(장면에 맞는 대사와 행동을 작성해주세요.)" }]
+    })
+  }
+
+  const body: Record<string, any> = {
+    contents,
+    generationConfig: { temperature: 0.7 }
+  }
+  if (systemPrompt) {
+    body.systemInstruction = { parts: [{ text: systemPrompt }] }
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  })
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(errorData.error?.message || `Gemini API Error: ${response.status}`)
+  }
+
+  const data = await response.json()
+  const blockReason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason
+  const text = (data.candidates?.[0]?.content?.parts || [])
+    .map((p: any) => p.text || "")
+    .join("")
+
+  if (!text && blockReason && blockReason !== "STOP") {
+    throw new Error(`Gemini 응답이 차단되었습니다 (${blockReason}).`)
+  }
+  return text
+}
+
+async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string> {
+  const { provider, apiKey, model, systemPrompt, chatHistory, activeCharacterName } = payload
+
+  if (!apiKey) {
+    throw new Error("API 키가 등록되어 있지 않습니다.")
+  }
+
+  let rawReply = ""
+  if (provider === "gemini") {
+    rawReply = await callGemini(apiKey, model, systemPrompt, chatHistory)
+  } else if (provider === "claude") {
+    rawReply = await callAnthropic(apiKey, model, systemPrompt, chatHistory)
+  } else if (provider === "grok") {
+    rawReply = await callOpenAiCompatible(
+      "https://api.x.ai/v1/chat/completions",
+      apiKey,
+      model,
+      systemPrompt,
+      chatHistory,
+      "Grok"
+    )
+  } else {
+    rawReply = await callOpenAiCompatible(
+      "https://api.openai.com/v1/chat/completions",
+      apiKey,
+      model,
+      systemPrompt,
+      chatHistory,
+      "OpenAI"
+    )
+  }
+
+  return stripSpeakerPrefix(rawReply, activeCharacterName)
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type !== "AI_GENERATE_REPLY") return false
+
+  handleAiGenerateReply(msg.payload as AiGeneratePayload)
+    .then((reply) => sendResponse({ ok: true, reply }))
+    .catch((err: any) =>
+      sendResponse({ ok: false, error: err?.message || "AI 제안에 실패했습니다." })
+    )
+
+  return true
 })

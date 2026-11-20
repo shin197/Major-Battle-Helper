@@ -301,11 +301,9 @@ const DEFAULT_SYSTEM_PROMPT = `당신은 TTRPG 세션에서 NPC를 연기합니�
 - 대사는 5문장 이내로 제한한다. 큰 따옴표로 감싼다. 연속되는 대사는 따옴표를 닫지 않고 이어서 작성한다.
 - 필요하다면, 내면의 생각 묘사는 소괄호와 작은 따옴표로 감싼다. ('내면의 생각 묘사')
 - 필요하다면, 행동 묘사는 대사나 내면의 생각 묘사 뒤에 짧게 작성하며, 따옴표로 감싸지 않는다.
-- 대사, 생각 묘사, 행동 묘사를 전환할 때는 개행 (\n)을 붙인다.
-- 판정이나 룰 확인이 필요하면 대사, 행동 묘사, 생각 묘사를 일절 하지 않고 바로 [GM 확인: ...]을 붙인다.`;
+- 대사, 생각 묘사, 행동 묘사를 전환할 때는 개행 (\n)을 붙인다.`;
 
 const AI_MODELS = [
-  { id: "gpt-4.1-mini", name: "GPT-4.1 Mini", provider: "openai" },
   { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", provider: "openai" },
   { id: "gpt-5.5", name: "GPT-5.5", provider: "openai" },
   { id: "gemini-1.5-pro", name: "Gemini 1.5 Pro", provider: "gemini" },
