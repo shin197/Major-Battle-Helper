@@ -38,6 +38,25 @@ export interface AiGeneratePayload {
   systemPrompt: string
   chatHistory: AiChatMessage[]
   activeCharacterName?: string
+  geminiSafetyOff?: boolean
+}
+
+function normalizeChatTurns(
+  chatHistory: AiChatMessage[]
+): Array<{ role: "user" | "assistant"; content: string }> {
+  const normalized: Array<{ role: "user" | "assistant"; content: string }> = []
+  for (const m of chatHistory) {
+    if (m.role !== "user" && m.role !== "assistant") continue
+    const text = (m.content || "").trim()
+    if (!text) continue
+    const prev = normalized[normalized.length - 1]
+    if (prev && prev.role === m.role) {
+      prev.content += `\n${text}`
+    } else {
+      normalized.push({ role: m.role, content: text })
+    }
+  }
+  return normalized
 }
 
 function stripSpeakerPrefix(reply: string, activeCharacterName?: string): string {
@@ -97,9 +116,7 @@ async function callAnthropic(
   systemPrompt: string,
   chatHistory: AiChatMessage[]
 ): Promise<string> {
-  const messages = chatHistory
-    .filter((m) => m.role === "user" || m.role === "assistant")
-    .map((m) => ({ role: m.role, content: m.content }))
+  const messages = normalizeChatTurns(chatHistory)
 
   if (messages.length === 0) {
     messages.push({ role: "user", content: "(장면에 맞는 대사와 행동을 작성해주세요.)" })
@@ -141,9 +158,11 @@ async function callGemini(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  chatHistory: AiChatMessage[]
+  chatHistory: AiChatMessage[],
+  geminiSafetyOff = true
 ): Promise<string> {
-  const contents = chatHistory.map((m) => ({
+  const normalized = normalizeChatTurns(chatHistory)
+  const contents = normalized.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }]
   }))
@@ -162,6 +181,14 @@ async function callGemini(
   if (systemPrompt) {
     body.systemInstruction = { parts: [{ text: systemPrompt }] }
   }
+  if (geminiSafetyOff) {
+    body.safetySettings = [
+      { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }
+    ]
+  }
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
   const response = await fetch(endpoint, {
@@ -179,7 +206,9 @@ async function callGemini(
 
   const data = await response.json()
   const blockReason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason
-  const text = (data.candidates?.[0]?.content?.parts || [])
+  const parts = data.candidates?.[0]?.content?.parts || []
+  const answerParts = parts.filter((p: any) => !p.thought && typeof p.text === "string")
+  const text = (answerParts.length > 0 ? answerParts : parts)
     .map((p: any) => p.text || "")
     .join("")
 
@@ -190,7 +219,15 @@ async function callGemini(
 }
 
 async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string> {
-  const { provider, apiKey, model, systemPrompt, chatHistory, activeCharacterName } = payload
+  const {
+    provider,
+    apiKey,
+    model,
+    systemPrompt,
+    chatHistory,
+    activeCharacterName,
+    geminiSafetyOff
+  } = payload
 
   if (!apiKey) {
     throw new Error("API 키가 등록되어 있지 않습니다.")
@@ -198,7 +235,7 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
 
   let rawReply = ""
   if (provider === "gemini") {
-    rawReply = await callGemini(apiKey, model, systemPrompt, chatHistory)
+    rawReply = await callGemini(apiKey, model, systemPrompt, chatHistory, geminiSafetyOff ?? true)
   } else if (provider === "claude") {
     rawReply = await callAnthropic(apiKey, model, systemPrompt, chatHistory)
   } else if (provider === "grok") {

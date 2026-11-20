@@ -1,6 +1,7 @@
 import { ccf } from "~core/isolated/ccfolia-api"
+import { getProviderGroup, resolveProviderAndModel } from "~utils/ai-models"
 import type { AiSettings } from "~utils/types"
-import { setNativeValue, sleep } from "~utils/utils"
+import { setNativeValue } from "~utils/utils"
 import { getCurrentCharacterName } from "./slot-shortcut"
 
 export async function initAiChatBtn() {
@@ -47,18 +48,15 @@ export async function initAiChatBtn() {
 
       const settings = await getSettings()
 
-      const model = settings.model || "gpt-4.1-mini"
-      let provider = "openai"
-      if (model.includes("gemini")) provider = "gemini"
-      else if (model.includes("claude")) provider = "claude"
-      else if (model.includes("grok")) provider = "grok"
+      const { provider, model } = resolveProviderAndModel(settings)
+      const providerLabel = getProviderGroup(provider).name
 
       const apiKey =
         provider === "openai"
           ? settings.apiKeys?.["openai"] || settings.apiKey
           : settings.apiKeys?.[provider]
       if (!apiKey) {
-        throw new Error(`설정에서 ${provider.toUpperCase()} API 키를 먼저 등록해주세요.`)
+        throw new Error(`설정에서 ${providerLabel} API 키를 먼저 등록해주세요.`)
       }
 
       // Fetch recent valid messages
@@ -75,7 +73,7 @@ export async function initAiChatBtn() {
       })
 
       // We append the GM hint to the system prompt, then enrich with CCFolia room/character context (no apiKey sent to MAIN world)
-      const basePrompt = settings.systemPrompt;
+      const basePrompt = settings.systemPrompt || ""
       const promptWithHint = hint ? `${basePrompt}\n\n${hint}` : basePrompt
       const ctx = await ccf.ai.getContext(promptWithHint)
 
@@ -89,7 +87,8 @@ export async function initAiChatBtn() {
               model,
               systemPrompt: ctx.finalSystemPrompt,
               chatHistory,
-              activeCharacterName: ctx.activeCharacterName || activeCharacterName
+              activeCharacterName: ctx.activeCharacterName || activeCharacterName,
+              geminiSafetyOff: settings.geminiSafetyOff ?? true
             }
           },
           (res) => {

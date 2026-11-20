@@ -87,12 +87,16 @@ export type CcReq = {
   args: any[]
 }
 
+export type AiProviderId = "openai" | "gemini" | "claude" | "grok"
+
 export interface AiSettings {
   apiKey?: string
   apiKeys?: { [provider: string]: string }
+  provider?: AiProviderId
   systemPrompt: string
   model?: string
   historyCount?: number
+  geminiSafetyOff?: boolean
 }
 
 export type CcRes =

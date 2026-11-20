@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react"
 
 import { useStorage } from "@plasmohq/storage/hook"
 
+import { AI_PROVIDER_GROUPS, getProviderGroup, resolveProviderAndModel } from "~utils/ai-models"
+import type { AiProviderId } from "~utils/types"
+
 // ==========================================
 // 1. 간단한 마크다운 렌더러 (별도 라이브러리 없이 구현)
 // ==========================================
@@ -301,21 +304,22 @@ const DEFAULT_SYSTEM_PROMPT = `당신은 TTRPG 세션에서 NPC를 연기합니�
 - 대사는 5문장 이내로 제한한다. 큰 따옴표로 감싼다. 연속되는 대사는 따옴표를 닫지 않고 이어서 작성한다.
 - 필요하다면, 내면의 생각 묘사는 소괄호와 작은 따옴표로 감싼다. ('내면의 생각 묘사')
 - 필요하다면, 행동 묘사는 대사나 내면의 생각 묘사 뒤에 짧게 작성하며, 따옴표로 감싸지 않는다.
-- 대사, 생각 묘사, 행동 묘사를 전환할 때는 개행 (\n)을 붙인다.`;
+- 대사, 생각 묘사, 행동 묘사를 전환할 때는 개행 (\n)을 붙인다.
+- 상대의 직전 대사나 행동을 그대로 되풀이하며 확인하지 말고, 곧바로 이 캐릭터의 반응·감정·반론으로 이어간다.
+- '피식 웃으며', '입꼬리를 올리며', '눈을 가늘게 뜨며' 같은 상투적 표현 대신, 손짓·시선 처리·주변 사물 활용 등 구체적인 동작을 묘사한다.
 
-const AI_MODELS = [
-  { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", provider: "openai" },
-  { id: "gpt-5.5", name: "GPT-5.5", provider: "openai" },
-  { id: "gemini-1.5-pro", name: "Gemini 1.5 Pro", provider: "gemini" },
-  { id: "claude-3-opus", name: "Claude 3 Opus", provider: "claude" },
-  { id: "grok-1.5", name: "Grok 1.5", provider: "grok" },
-]
+[예제 출력]
+"그럼 금방 갔다올게. 문제 생기면 나한테 꼭 말해야 해!"
+('뭔가 걱정되긴 한데... 괜찮겠지?')
+운전석에 올라탄 뒤, 차 문을 닫는다.`;
 
 function AiSettingsView({ onBack }: { onBack: () => void }) {
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({})
   const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT)
-  const [model, setModel] = useState("gpt-4.1-mini")
+  const [provider, setProvider] = useState<AiProviderId>("openai")
+  const [model, setModel] = useState("gpt-5.4-mini")
   const [historyCount, setHistoryCount] = useState(30)
+  const [geminiSafetyOff, setGeminiSafetyOff] = useState(true)
 
   const [backup, setBackup] = useState<any>(null)
 
@@ -328,17 +332,34 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           keys["openai"] = data.apiKey
         }
         const prompt = data.systemPrompt || DEFAULT_SYSTEM_PROMPT
-        const m = data.model || "gpt-4.1-mini"
+        const resolved = resolveProviderAndModel(data)
         const hc = data.historyCount ?? 30
+        const safetyOff = data.geminiSafetyOff ?? true
 
         setApiKeys(keys)
         setSystemPrompt(prompt)
-        setModel(m)
+        setProvider(resolved.provider)
+        setModel(resolved.model)
         setHistoryCount(hc)
+        setGeminiSafetyOff(safetyOff)
 
-        setBackup({ apiKeys: keys, systemPrompt: prompt, model: m, historyCount: hc })
+        setBackup({
+          apiKeys: keys,
+          systemPrompt: prompt,
+          provider: resolved.provider,
+          model: resolved.model,
+          historyCount: hc,
+          geminiSafetyOff: safetyOff
+        })
       } else {
-        setBackup({ apiKeys: {}, systemPrompt: DEFAULT_SYSTEM_PROMPT, model: "gpt-4.1-mini", historyCount: 30 })
+        setBackup({
+          apiKeys: {},
+          systemPrompt: DEFAULT_SYSTEM_PROMPT,
+          provider: "openai" as AiProviderId,
+          model: "gpt-5.4-mini",
+          historyCount: 30,
+          geminiSafetyOff: true
+        })
       }
     })
   }, [])
@@ -346,17 +367,27 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (backup !== null) {
       chrome.storage.local.set({
-        "ai_settings_global": { apiKeys, systemPrompt, model, historyCount, apiKey: apiKeys["openai"] || "" }
+        ai_settings_global: {
+          apiKeys,
+          provider,
+          model,
+          systemPrompt,
+          historyCount,
+          geminiSafetyOff,
+          apiKey: apiKeys["openai"] || ""
+        }
       })
     }
-  }, [apiKeys, systemPrompt, model, historyCount, backup])
+  }, [apiKeys, provider, model, systemPrompt, historyCount, geminiSafetyOff, backup])
 
   const handleCancel = () => {
     if (backup) {
       setApiKeys(backup.apiKeys)
       setSystemPrompt(backup.systemPrompt)
+      setProvider(backup.provider)
       setModel(backup.model)
       setHistoryCount(backup.historyCount)
+      setGeminiSafetyOff(backup.geminiSafetyOff ?? true)
     }
   }
 
@@ -364,6 +395,7 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
     if (!confirm("시스템 프롬프트와 옵션을 기본값으로 초기화하시겠습니까?")) return
     setSystemPrompt(DEFAULT_SYSTEM_PROMPT)
     setHistoryCount(30)
+    setGeminiSafetyOff(true)
   }
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -379,11 +411,15 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
     reader.readAsText(file)
   }
 
-  const currentProvider = AI_MODELS.find(m => m.id === model)?.provider || "openai"
-  const currentProviderName = currentProvider.charAt(0).toUpperCase() + currentProvider.slice(1)
+  const currentGroup = getProviderGroup(provider)
+
+  const handleProviderChange = (newProvider: AiProviderId) => {
+    setProvider(newProvider)
+    setModel(getProviderGroup(newProvider).defaultModel)
+  }
 
   const handleApiKeyChange = (val: string) => {
-    setApiKeys(prev => ({ ...prev, [currentProvider]: val }))
+    setApiKeys((prev) => ({ ...prev, [provider]: val }))
   }
 
   return (
@@ -404,11 +440,59 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
         </h3>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        {/* 1단 메뉴: 프로바이더 & 메시지 수 */}
+        <div style={{ display: "flex", gap: "10px" }}>
+          <div style={{ flex: 1 }}>
+            <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
+              AI 제공자 (프로바이더)
+            </label>
+            <select
+              value={provider}
+              onChange={(e) => handleProviderChange(e.target.value as AiProviderId)}
+              style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+            >
+              {AI_PROVIDER_GROUPS.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
+          </div>
+          <div style={{ width: "86px" }}>
+            <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
+              메시지 수
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={historyCount}
+              onChange={(e) => setHistoryCount(Number(e.target.value))}
+              style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+            />
+          </div>
+        </div>
+
+        {/* 2단 메뉴: 선택된 프로바이더의 세부 모델 */}
+        <div>
+          <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
+            세부 모델 선택
+          </label>
+          <select
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+          >
+            {currentGroup.models.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* 선택된 프로바이더의 API 키 */}
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
             <label style={{ fontSize: "13px", fontWeight: "600" }}>
-              {currentProviderName} API 키 (전역 설정)
+              {currentGroup.name} API 키
             </label>
             <button
               onClick={() => {
@@ -421,41 +505,21 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           </div>
           <input
             type="password"
-            value={apiKeys[currentProvider] || ""}
-            onChange={e => handleApiKeyChange(e.target.value)}
-            placeholder={`${currentProviderName} API Key...`}
+            value={apiKeys[provider] || ""}
+            onChange={(e) => handleApiKeyChange(e.target.value)}
+            placeholder={`${currentGroup.name} API Key (${currentGroup.keyPlaceholder})`}
             style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
           />
-        </div>
-
-        <div style={{ display: "flex", gap: "12px" }}>
-          <div style={{ flex: 1 }}>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
-              모델 선택
+          {provider === "gemini" && (
+            <label style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "8px", fontSize: "12px", color: "#475569", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={geminiSafetyOff}
+                onChange={(e) => setGeminiSafetyOff(e.target.checked)}
+              />
+              <span>안전 필터 완화 (BLOCK_NONE · TRPG 전투/공포 묘사용)</span>
             </label>
-            <select
-              value={model}
-              onChange={e => setModel(e.target.value)}
-              style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
-            >
-              {AI_MODELS.map(m => (
-                <option key={m.id} value={m.id}>{m.name}</option>
-              ))}
-            </select>
-          </div>
-          <div style={{ width: "100px" }}>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
-              메시지 수
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={historyCount}
-              onChange={e => setHistoryCount(Number(e.target.value))}
-              style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
-            />
-          </div>
+          )}
         </div>
 
         <div>
@@ -476,13 +540,13 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           </div>
           <textarea
             value={systemPrompt}
-            onChange={e => setSystemPrompt(e.target.value)}
+            onChange={(e) => setSystemPrompt(e.target.value)}
             placeholder="AI에게 부여할 역할이나 세계관, NPC의 성격 등을 적어주세요."
-            style={{ width: "100%", height: "160px", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box", resize: "none" }}
+            style={{ width: "100%", height: "150px", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box", resize: "none" }}
           />
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: "4px" }}>
           <button
             onClick={handleResetToDefault}
             style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #ef4444", color: "#ef4444", background: "none", cursor: "pointer", fontSize: "13px" }}
