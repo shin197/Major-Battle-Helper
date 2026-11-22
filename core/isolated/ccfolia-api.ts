@@ -1,4 +1,10 @@
-import type { CcfoliaCharacter } from "../../utils/types"
+import type {
+  BoardStructStoreData,
+  BoardToken,
+  CcfoliaCharacter,
+  HoveredTokenHit,
+  ResolvedBoardStruct
+} from "../../utils/types"
 
 function uuid() {
   return `${Date.now()}_${Math.random().toString(36).slice(2)}`
@@ -241,5 +247,18 @@ export const ccf = {
     addRoomNote: () => ccfoliaRPC<void>("notes.addRoomNote"),
     updateRoomNote: (noteId: string, item: Record<string, any>) => ccfoliaRPC<void>("notes.updateRoomNote", noteId, item),
     deleteRoomNote: (noteId: string) => ccfoliaRPC<void>("notes.deleteRoomNote", noteId)
+  },
+
+  // ccf.structs
+  structs: {
+    getNormalizedTokens: () => ccfoliaRPC<BoardToken[]>("structs.getNormalizedTokens"),
+    loadStore: () => ccfoliaRPC<BoardStructStoreData>("structs.loadStore"),
+    saveStore: (data: BoardStructStoreData) => ccfoliaRPC<boolean>("structs.saveStore", data),
+    resolveAll: (overrideData?: BoardStructStoreData) =>
+      ccfoliaRPC<ResolvedBoardStruct[]>("structs.resolveAll", overrideData),
+    resolveStruct: (structId: string) =>
+      ccfoliaRPC<ResolvedBoardStruct | null>("structs.resolveStruct", structId),
+    getTokenAtPoint: (clientX: number, clientY: number) =>
+      ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }
 }

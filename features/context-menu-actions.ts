@@ -1,4 +1,5 @@
 import { ccf } from "~core/isolated/ccfolia-api"
+import { openStructRegisterFromSelection } from "~features/struct-manager"
 import { showToast } from "~utils/isolated/toast"
 
 const POPOVER_SELECTOR = "div.MuiPopover-root.MuiMenu-root"
@@ -265,6 +266,19 @@ async function injectContextMenuItems(paper: HTMLElement) {
       await promptOverlapPriority(validTokensInfo)
     }, "Z"))
   }
+
+  // ==========================================
+  // [4] "구조체로 등록..." 버튼 (다중 선택)
+  // ==========================================
+  const hrStruct = document.createElement("hr")
+  hrStruct.style.margin = "4px 0"
+  hrStruct.style.border = "none"
+  hrStruct.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
+  ul.append(hrStruct)
+
+  ul.append(createBtn("구조체로 등록...", async () => {
+    openStructRegisterFromSelection(selectedObjects)
+  }))
 }
 
 async function promptOverlapPriority(validTokensInfo: Array<{ id: string; _type: string }>) {

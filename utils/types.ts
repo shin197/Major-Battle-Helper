@@ -99,6 +99,83 @@ export interface AiSettings {
   geminiSafetyOff?: boolean
 }
 
+export type BoardTokenType =
+  | "roomItem"
+  | "roomCharacter"
+  | "roomMarker"
+  | "roomDeck"
+  | "roomDice"
+
+export interface BoardToken {
+  id: string
+  type: BoardTokenType
+  x: number
+  y: number
+  width: number
+  height: number
+  z: number
+  label: string
+  imageUrl?: string
+  memo?: string
+  active?: boolean
+}
+
+export interface StructFieldDef {
+  key: string
+  label: string
+  allowedTypes?: BoardTokenType[]
+  isContainer?: boolean
+  optional?: boolean
+}
+
+export interface BoardStructSchema {
+  id: string
+  name: string
+  description?: string
+  fields: StructFieldDef[]
+}
+
+export interface BoardStructPartRef {
+  tokenId: string
+  tokenType?: BoardTokenType
+  lastLabel?: string
+  lastImageUrl?: string
+}
+
+export interface BoardStructInstance {
+  id: string
+  schemaId: string
+  name: string
+  parts: Record<string, BoardStructPartRef | null>
+  tags?: string[]
+  updatedAt?: number
+}
+
+export interface BoardStructStoreData {
+  version: number
+  schemas: BoardStructSchema[]
+  structs: BoardStructInstance[]
+}
+
+export interface ResolvedStructPart {
+  field: StructFieldDef
+  status: "active" | "offscene" | "empty"
+  ref: BoardStructPartRef | null
+  token: BoardToken | null
+  children: BoardToken[]
+}
+
+export interface ResolvedBoardStruct {
+  struct: BoardStructInstance
+  schema: BoardStructSchema | null
+  parts: Record<string, ResolvedStructPart>
+}
+
+export interface HoveredTokenHit {
+  token: BoardToken
+  rect: { left: number; top: number; width: number; height: number }
+}
+
 export type CcRes =
   | { id: string; type: "ccfolia:result"; ok: true; value: any }
   | { id: string; type: "ccfolia:result"; ok: false; error: string }

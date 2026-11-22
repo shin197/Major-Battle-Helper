@@ -11,6 +11,7 @@ import { diceTokens } from "./dice-tokens"
 import { room } from "./room"
 import { ai } from "./ai"
 import { notes } from "./notes"
+import { structs } from "./structs"
 
 export const buildAPI = () => {
   return {
@@ -20,6 +21,7 @@ export const buildAPI = () => {
     room,
     ai,
     notes,
+    structs,
     getReduxState: () => {
       const { store } = getServices()
       return store.getState()
