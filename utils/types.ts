@@ -124,8 +124,11 @@ export interface BoardToken {
 export interface StructFieldDef {
   key: string
   label: string
+  targetType?: "token" | "struct"
+  targetSchemaId?: string
   allowedTypes?: BoardTokenType[]
   isContainer?: boolean
+  multiple?: boolean
   optional?: boolean
 }
 
@@ -137,17 +140,20 @@ export interface BoardStructSchema {
 }
 
 export interface BoardStructPartRef {
-  tokenId: string
+  tokenId?: string
   tokenType?: BoardTokenType
+  structId?: string
   lastLabel?: string
   lastImageUrl?: string
 }
+
+export type BoardStructPartValue = BoardStructPartRef | BoardStructPartRef[] | null
 
 export interface BoardStructInstance {
   id: string
   schemaId: string
   name: string
-  parts: Record<string, BoardStructPartRef | null>
+  parts: Record<string, BoardStructPartValue>
   tags?: string[]
   updatedAt?: number
 }
@@ -158,12 +164,21 @@ export interface BoardStructStoreData {
   structs: BoardStructInstance[]
 }
 
+export interface ResolvedPartItem {
+  status: "active" | "offscene"
+  ref: BoardStructPartRef
+  token: BoardToken | null
+  linkedStruct?: BoardStructInstance | null
+  children: BoardToken[]
+}
+
 export interface ResolvedStructPart {
   field: StructFieldDef
   status: "active" | "offscene" | "empty"
   ref: BoardStructPartRef | null
   token: BoardToken | null
   children: BoardToken[]
+  items: ResolvedPartItem[]
 }
 
 export interface ResolvedBoardStruct {

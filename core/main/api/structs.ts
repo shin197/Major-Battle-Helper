@@ -1,12 +1,15 @@
 import { findItemIdFromDom } from "~utils/main/token"
 import type {
   BoardStructInstance,
+  BoardStructPartRef,
+  BoardStructPartValue,
   BoardStructSchema,
   BoardStructStoreData,
   BoardToken,
   BoardTokenType,
   HoveredTokenHit,
   ResolvedBoardStruct,
+  ResolvedPartItem,
   ResolvedStructPart
 } from "~utils/types"
 
@@ -26,40 +29,71 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
       {
         key: "portrait",
         label: "캐릭터 토큰",
+        targetType: "token",
         allowedTypes: ["roomCharacter"],
-        isContainer: false
+        isContainer: false,
+        multiple: false
       },
       {
         key: "avatar",
         label: "SD 토큰",
+        targetType: "token",
         allowedTypes: ["roomItem", "roomMarker", "roomCharacter"],
         isContainer: false,
+        multiple: false,
         optional: true
       },
       {
         key: "buff_slot",
         label: "버프 슬롯",
+        targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        multiple: false,
         optional: true
       },
       {
         key: "debuff_slot",
         label: "디버프 슬롯",
+        targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        multiple: false,
         optional: true
       },
       {
         key: "item_slot",
         label: "아이템 슬롯",
+        targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        multiple: false,
         optional: true
+      }
+    ]
+  },
+  {
+    id: "schema_battlefield_terrains",
+    name: "전장 지형 세트",
+    description: "전장에 배치된 가변 개수의 지형 패널(컨테이너) 묶음",
+    fields: [
+      {
+        key: "terrains",
+        label: "지형 패널",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: true,
+        multiple: true
       }
     ]
   }
 ]
+
+export function normalizePartRefs(val: BoardStructPartValue | undefined): BoardStructPartRef[] {
+  if (!val) return []
+  const arr = Array.isArray(val) ? val : [val]
+  return arr.filter((r): r is BoardStructPartRef => !!r && !!(r.tokenId || r.structId))
+}
 
 function createDefaultStore(): BoardStructStoreData {
   return {
@@ -357,17 +391,40 @@ export const structs = {
       schemaById.set(s.id, s)
     }
 
-    // 구조체 파츠로 직접 바인딩된 모든 토큰 ID (컨테이너 내부 자식 집계 시 파츠 자기 자신/타 슬롯 제외용)
-    const boundPartTokenIds = new Set<string>()
+    const structById = new Map<string, BoardStructInstance>()
+    for (const st of storeData.structs) {
+      structById.set(st.id, st)
+    }
+
+    // 컨테이너 슬롯(isContainer: true)으로 바인딩된 모든 토큰 ID
+    // (컨테이너 내부 자식 집계 시 컨테이너 자기 자신 및 타 컨테이너 슬롯은 제외하고,
+    //  다른 구조체의 일반 파츠(SD 토큰, 캐릭터 토큰 등)는 컨테이너에 포함될 수 있도록 함)
+    const containerTokenIds = new Set<string>()
     for (const st of storeData.structs) {
       const schema = schemaById.get(st.schemaId)
       if (!schema) continue
       for (const field of schema.fields) {
-        const ref = st.parts?.[field.key]
-        if (ref?.tokenId) {
-          boundPartTokenIds.add(ref.tokenId)
+        if ((field.targetType || "token") !== "token" || !field.isContainer) continue
+        const refs = normalizePartRefs(st.parts?.[field.key])
+        for (const r of refs) {
+          if (r.tokenId) containerTokenIds.add(r.tokenId)
         }
       }
+    }
+
+    const computeChildrenForContainer = (containerToken: BoardToken): BoardToken[] => {
+      return visibleTokens
+        .filter((cand) => {
+          if (cand.id === containerToken.id) return false
+          if (containerTokenIds.has(cand.id)) return false
+          if (!cand.visible) return false
+          return isChildInsideContainer(cand, containerToken, domRects)
+        })
+        .sort((a, b) => {
+          const ga = getTokenGridBounds(a)
+          const gb = getTokenGridBounds(b)
+          return ga.left !== gb.left ? ga.left - gb.left : ga.top - gb.top
+        })
     }
 
     return storeData.structs.map((st: BoardStructInstance) => {
@@ -376,66 +433,97 @@ export const structs = {
 
       const fields = schema ? schema.fields : []
       for (const field of fields) {
-        const ref = st.parts?.[field.key] || null
-        if (!ref || !ref.tokenId) {
+        const rawRefs = normalizePartRefs(st.parts?.[field.key])
+        const targetType = field.targetType || "token"
+
+        if (rawRefs.length === 0) {
           resolvedParts[field.key] = {
             field,
             status: "empty",
             ref: null,
             token: null,
-            children: []
+            children: [],
+            items: []
           }
           continue
         }
 
-        const liveToken = tokensById.get(ref.tokenId) || null
-        if (!liveToken) {
-          // Redux에 원본 데이터가 존재하는데 숨김(visible: false / active: false) 처리된 경우 -> 구조체에서 제외
-          const rawEntity = rawById.get(ref.tokenId)
-          if (rawEntity && !isRawTokenVisible(rawEntity)) {
-            resolvedParts[field.key] = {
-              field,
-              status: "empty",
-              ref: null,
-              token: null,
-              children: []
-            }
-            continue
-          }
+        const resolvedItems: ResolvedPartItem[] = []
 
-          // 장면 전환으로 사라진 마커 패널 등은 offscene 상태로 유지
+        if (targetType === "struct") {
+          for (const ref of rawRefs) {
+            if (!ref.structId) continue
+            const targetStruct = structById.get(ref.structId) || null
+            if (!targetStruct) continue
+            resolvedItems.push({
+              status: "active",
+              ref,
+              token: null,
+              linkedStruct: targetStruct,
+              children: []
+            })
+          }
+        } else {
+          for (const ref of rawRefs) {
+            if (!ref.tokenId) continue
+            const liveToken = tokensById.get(ref.tokenId) || null
+            if (!liveToken) {
+              // Redux에 원본 데이터가 존재하는데 숨김(visible: false / active: false) 처리된 경우 -> 구조체에서 제외
+              const rawEntity = rawById.get(ref.tokenId)
+              if (rawEntity && !isRawTokenVisible(rawEntity)) {
+                continue
+              }
+              // 장면 전환으로 사라진 마커 패널 등은 offscene 상태로 유지
+              resolvedItems.push({
+                status: "offscene",
+                ref,
+                token: null,
+                children: []
+              })
+              continue
+            }
+
+            const children = field.isContainer ? computeChildrenForContainer(liveToken) : []
+            resolvedItems.push({
+              status: "active",
+              ref,
+              token: liveToken,
+              children
+            })
+          }
+        }
+
+        if (resolvedItems.length === 0) {
           resolvedParts[field.key] = {
             field,
-            status: "offscene",
-            ref,
+            status: "empty",
+            ref: null,
             token: null,
-            children: []
+            children: [],
+            items: []
           }
           continue
         }
 
-        let children: BoardToken[] = []
-        if (field.isContainer) {
-          children = visibleTokens
-            .filter((cand) => {
-              if (cand.id === liveToken.id) return false
-              if (boundPartTokenIds.has(cand.id)) return false
-              if (!cand.visible) return false
-              return isChildInsideContainer(cand, liveToken, domRects)
-            })
-            .sort((a, b) => {
-              const ga = getTokenGridBounds(a)
-              const gb = getTokenGridBounds(b)
-              return ga.left !== gb.left ? ga.left - gb.left : ga.top - gb.top
-            })
+        const firstActive = resolvedItems.find((it) => it.status === "active") || resolvedItems[0]
+        const allChildren: BoardToken[] = []
+        const seenChildIds = new Set<string>()
+        for (const it of resolvedItems) {
+          for (const ch of it.children) {
+            if (!seenChildIds.has(ch.id)) {
+              seenChildIds.add(ch.id)
+              allChildren.push(ch)
+            }
+          }
         }
 
         resolvedParts[field.key] = {
           field,
-          status: "active",
-          ref,
-          token: liveToken,
-          children
+          status: resolvedItems.some((it) => it.status === "active") ? "active" : "offscene",
+          ref: firstActive.ref,
+          token: firstActive.token,
+          children: allChildren,
+          items: resolvedItems
         }
       }
 
