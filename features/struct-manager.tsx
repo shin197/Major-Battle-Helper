@@ -158,13 +158,75 @@ function getForbiddenTargetStructIds(
   return forbidden
 }
 
+function findTokenOwnerInList(
+  structsList: BoardStructInstance[],
+  schemasList: BoardStructSchema[],
+  tokenId: string
+): { struct: BoardStructInstance; schema: BoardStructSchema | null; field: StructFieldDef } | null {
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const s of schemasList) schemaById.set(s.id, s)
+
+  for (const st of structsList) {
+    const schema = schemaById.get(st.schemaId) || null
+    if (!schema) continue
+    for (const field of schema.fields) {
+      if ((field.targetType || "token") !== "token") continue
+      const refs = normalizePartRefs(st.parts?.[field.key])
+      if (refs.some((r) => r.tokenId === tokenId)) {
+        return { struct: st, schema, field }
+      }
+    }
+  }
+  return null
+}
+
+function stripTokenIdsFromStructs(
+  structsList: BoardStructInstance[],
+  schemasList: BoardStructSchema[],
+  tokenIdsToRemove: Set<string>
+): BoardStructInstance[] {
+  if (tokenIdsToRemove.size === 0) return structsList
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const s of schemasList) schemaById.set(s.id, s)
+
+  return structsList.map((st) => {
+    const schema = schemaById.get(st.schemaId)
+    let changed = false
+    const nextParts: Record<string, BoardStructPartValue> = { ...(st.parts || {}) }
+
+    for (const [key, val] of Object.entries(nextParts)) {
+      const field = schema?.fields.find((f) => f.key === key)
+      if (field && field.targetType === "struct") continue
+      const refs = normalizePartRefs(val)
+      const filtered = refs.filter((r) => !r.tokenId || !tokenIdsToRemove.has(r.tokenId))
+      if (filtered.length !== refs.length) {
+        changed = true
+        nextParts[key] = packPartValue(filtered, field?.multiple ?? Array.isArray(val))
+      }
+    }
+
+    return changed ? { ...st, parts: nextParts, updatedAt: Date.now() } : st
+  })
+}
+
 function autoMapTokensToSchema(
   selectedTokens: BoardToken[],
-  schema: BoardStructSchema
+  schema: BoardStructSchema,
+  existingStructs: BoardStructInstance[] = [],
+  existingSchemas: BoardStructSchema[] = []
 ): Record<string, BoardStructPartValue> {
   const result: Record<string, BoardStructPartValue> = {}
   const used = new Set<string>()
   let charName = ""
+
+  // 이미 다른 구조체가 소유 중인 토큰은 자동 매핑에서 제외 (수동 드래그/선택 시 소유권 이전 확인)
+  const ownedIds = new Set<string>()
+  for (const t of selectedTokens) {
+    if (findTokenOwnerInList(existingStructs, existingSchemas, t.id)) {
+      ownedIds.add(t.id)
+    }
+  }
+  const availableTokens = selectedTokens.filter((t) => !ownedIds.has(t.id))
 
   // 구조체 참조 필드는 빈 값으로 초기화
   for (const field of schema.fields) {
@@ -175,19 +237,20 @@ function autoMapTokensToSchema(
 
   const tokenFields = schema.fields.filter((f) => (f.targetType || "token") === "token")
 
-  // 1차: 캐릭터 토큰 등 단일(multiple !== true)이면서 타입이 1종으로 제한된 필드를 우선 매칭
+  // 1차: 캐릭터 대표 토큰 필드('캐릭터' / portrait) 우선 매칭
   for (const field of tokenFields) {
-    if (field.multiple) continue
-    if (field.allowedTypes && field.allowedTypes.length === 1) {
-      const targetType = field.allowedTypes[0]
-      const found = selectedTokens.find((t) => !used.has(t.id) && t.type === targetType)
-      if (found) {
-        result[field.key] = toPartRef(found)
-        used.add(found.id)
-        if (found.type === "roomCharacter" && found.label) {
-          charName = found.label.trim()
-        }
-      }
+    if (field.multiple || field.isContainer) continue
+    const looksLikeCharacter =
+      field.key === "portrait" ||
+      field.label.includes("캐릭터") ||
+      field.label.toLowerCase().includes("character")
+    if (!looksLikeCharacter) continue
+
+    const found = availableTokens.find((t) => !used.has(t.id) && t.type === "roomCharacter")
+    if (found) {
+      result[field.key] = toPartRef(found)
+      used.add(found.id)
+      if (found.label) charName = found.label.trim()
     }
   }
 
@@ -195,17 +258,9 @@ function autoMapTokensToSchema(
   if (charName) {
     for (const field of tokenFields) {
       if (field.multiple || result[field.key] || field.isContainer) continue
-      const matchByName = selectedTokens.find((t) => {
-        if (used.has(t.id)) return false
-        if (
-          field.allowedTypes &&
-          field.allowedTypes.length > 0 &&
-          !field.allowedTypes.includes(t.type)
-        ) {
-          return false
-        }
-        return t.label.trim() === charName
-      })
+      const matchByName = availableTokens.find(
+        (t) => !used.has(t.id) && t.label.trim() === charName
+      )
       if (matchByName) {
         result[field.key] = toPartRef(matchByName)
         used.add(matchByName.id)
@@ -214,20 +269,27 @@ function autoMapTokensToSchema(
   }
 
   // 3차: 남은 토큰들을 위->아래(y), 왼->오른(x) 순으로 정렬
-  const remaining = selectedTokens
+  const remaining = availableTokens
     .filter((t) => !used.has(t.id))
     .sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x))
+
+  const pickNextForField = (field: StructFieldDef): BoardToken | null => {
+    const candidates = remaining.filter((t) => !used.has(t.id))
+    if (candidates.length === 0) return null
+    if (field.isContainer) {
+      // 컨테이너 슬롯 자체는 패널(스크린/마커)을 우선 배정
+      return (
+        candidates.find((t) => t.type === "roomItem" || t.type === "roomMarker") || candidates[0]
+      )
+    }
+    return candidates[0]
+  }
 
   // 3-1차: 단일 토큰 필드부터 순서대로 매칭
   for (const field of tokenFields) {
     if (field.multiple || result[field.key]) continue
-    const idx = remaining.findIndex((t) => {
-      if (used.has(t.id)) return false
-      if (!field.allowedTypes || field.allowedTypes.length === 0) return true
-      return field.allowedTypes.includes(t.type)
-    })
-    if (idx >= 0) {
-      const chosen = remaining[idx]
+    const chosen = pickNextForField(field)
+    if (chosen) {
       result[field.key] = toPartRef(chosen)
       used.add(chosen.id)
     } else {
@@ -235,17 +297,13 @@ function autoMapTokensToSchema(
     }
   }
 
-  // 3-2차: 다중 파츠(multiple: true) 토큰 필드에 남은 호환 토큰들을 모두 배정
+  // 3-2차: 다중 파츠(multiple: true) 토큰 필드에 남은 토큰 배정
   for (const field of tokenFields) {
     if (!field.multiple) continue
     const matched: BoardStructPartRef[] = []
     for (const t of remaining) {
       if (used.has(t.id)) continue
-      if (
-        field.allowedTypes &&
-        field.allowedTypes.length > 0 &&
-        !field.allowedTypes.includes(t.type)
-      ) {
+      if (field.isContainer && t.type !== "roomItem" && t.type !== "roomMarker") {
         continue
       }
       matched.push(toPartRef(t))
@@ -374,6 +432,31 @@ function StructManagerApp() {
   const [dragState, setDragState] = useState<PointerDragState | null>(null)
   const [dragOverFieldKey, setDragOverFieldKey] = useState<string | null>(null)
   const dragStateRef = useRef<PointerDragState | null>(null)
+  const regConfirmedTransfersRef = useRef<Set<string>>(new Set())
+
+  // 1:1 토큰 소유권 역추적 맵 (tokenId -> { struct, schema, field })
+  const tokenOwnerMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { struct: BoardStructInstance; schema: BoardStructSchema | null; field: StructFieldDef }
+    >()
+    const schemaById = new Map<string, BoardStructSchema>()
+    for (const s of storeData.schemas) schemaById.set(s.id, s)
+
+    for (const st of storeData.structs) {
+      const schema = schemaById.get(st.schemaId) || null
+      if (!schema) continue
+      for (const field of schema.fields) {
+        if ((field.targetType || "token") !== "token") continue
+        for (const r of normalizePartRefs(st.parts?.[field.key])) {
+          if (r.tokenId && !map.has(r.tokenId)) {
+            map.set(r.tokenId, { struct: st, schema, field })
+          }
+        }
+      }
+    }
+    return map
+  }, [storeData.structs, storeData.schemas])
 
   const activeRegSchema = useMemo(
     () => storeData.schemas.find((s) => s.id === regSchemaId) || null,
@@ -384,6 +467,15 @@ function StructManagerApp() {
     (fieldKey: string, tk: BoardToken) => {
       const targetField = activeRegSchema?.fields.find((f) => f.key === fieldKey)
       if (!targetField || targetField.targetType === "struct") return
+
+      const existingOwner = tokenOwnerMap.get(tk.id)
+      if (existingOwner && !regConfirmedTransfersRef.current.has(tk.id)) {
+        const ok = confirm(
+          `'${tokenDisplayName(tk)}' 토큰은 이미 구조체 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.\n\n기존 구조체에서 연결을 해제하고 새 구조체로 소유권을 이전하시겠습니까?`
+        )
+        if (!ok) return
+        regConfirmedTransfersRef.current.add(tk.id)
+      }
 
       setRegParts((prev) => {
         const next: Record<string, BoardStructPartValue> = { ...prev }
@@ -406,7 +498,7 @@ function StructManagerApp() {
         return next
       })
     },
-    [activeRegSchema]
+    [activeRegSchema, tokenOwnerMap]
   )
 
   // 보드 픽커(호버링/클릭) 모드 상태
@@ -448,6 +540,7 @@ function StructManagerApp() {
       const { loadedStore, tokensList } = res
 
       if (req.mode === "register") {
+        regConfirmedTransfersRef.current.clear()
         const selectedIdSet = new Set(req.selectedObjects.map((o) => o.id))
         const matchedTokens = tokensList.filter((t) => selectedIdSet.has(t.id))
         const defaultSchema = loadedStore.schemas[0]
@@ -462,7 +555,14 @@ function StructManagerApp() {
         setRegName(suggestedName)
         if (defaultSchema) {
           setRegSchemaId(defaultSchema.id)
-          setRegParts(autoMapTokensToSchema(matchedTokens, defaultSchema))
+          setRegParts(
+            autoMapTokensToSchema(
+              matchedTokens,
+              defaultSchema,
+              loadedStore.structs,
+              loadedStore.schemas
+            )
+          )
         } else {
           setRegSchemaId("")
           setRegParts({})
@@ -647,14 +747,30 @@ function StructManagerApp() {
     [storeData.schemas, selectedSchemaId]
   )
 
+  const syncResolvedDraft = useCallback(async (nextData: BoardStructStoreData) => {
+    try {
+      const resolved = await ccf.structs.resolveAll(nextData)
+      const rMap: Record<string, ResolvedBoardStruct> = {}
+      for (const r of resolved) rMap[r.struct.id] = r
+      setResolvedMap(rMap)
+    } catch {
+      // ignore transient errors
+    }
+  }, [])
+
   const updateStructDraft = (
     structId: string,
-    updater: (s: BoardStructInstance) => BoardStructInstance
+    updater: (s: BoardStructInstance) => BoardStructInstance,
+    reResolve = false
   ) => {
-    setStoreData((prev) => ({
-      ...prev,
-      structs: prev.structs.map((s) => (s.id === structId ? updater(s) : s))
-    }))
+    setStoreData((prev) => {
+      const next = {
+        ...prev,
+        structs: prev.structs.map((s) => (s.id === structId ? updater(s) : s))
+      }
+      if (reResolve) void syncResolvedDraft(next)
+      return next
+    })
   }
 
   const handleCreateStruct = (preferredSchemaId?: string) => {
@@ -706,7 +822,8 @@ function StructManagerApp() {
   // ── 스키마 CRUD 핸들러 (편집 시 해당 스키마의 모든 구조체에 자동 반영 / 삭제 시 해당 스키마의 모든 구조체 일괄 삭제) ──
   const updateSchemaDraft = (
     schemaId: string,
-    updater: (sc: BoardStructSchema) => BoardStructSchema
+    updater: (sc: BoardStructSchema) => BoardStructSchema,
+    reResolve = false
   ) => {
     setStoreData((prev) => {
       let updatedSchema: BoardStructSchema | null = null
@@ -720,11 +837,13 @@ function StructManagerApp() {
       const nextStructs = updatedSchema
         ? syncStructsWithSchema(prev.structs, updatedSchema)
         : prev.structs
-      return {
+      const next = {
         ...prev,
         schemas: nextSchemas,
         structs: nextStructs
       }
+      if (reResolve) void syncResolvedDraft(next)
+      return next
     })
   }
 
@@ -766,9 +885,12 @@ function StructManagerApp() {
       .filter((s) => s.id !== schemaId)
       .map((sc) => ({
         ...sc,
-        fields: sc.fields.map((f) =>
-          f.targetSchemaId === schemaId ? { ...f, targetSchemaId: "" } : f
-        )
+        fields: sc.fields.map((f) => ({
+          ...f,
+          targetSchemaId: f.targetSchemaId === schemaId ? "" : f.targetSchemaId,
+          containerTargetSchemaId:
+            f.containerTargetSchemaId === schemaId ? "" : f.containerTargetSchemaId
+        }))
       }))
 
     const nextStructs = storeData.structs
@@ -805,7 +927,7 @@ function StructManagerApp() {
     )
   }
 
-  // ── 다중 선택 등록 저장 핸들러 ──
+  // ── 다중 선택 등록 저장 핸들러 (1:1 단일 소유권 적용) ──
   const handleConfirmRegister = async () => {
     if (!regSchemaId) {
       showToast("❗ 스키마를 선택해주세요.")
@@ -818,9 +940,23 @@ function StructManagerApp() {
       parts: regParts,
       updatedAt: Date.now()
     }
+
+    // 새 구조체에 배정된 모든 보드 토큰 ID를 기존 구조체에서 해제 (1:1 소유권 보장)
+    const claimedTokenIds = new Set<string>()
+    for (const val of Object.values(regParts || {})) {
+      for (const r of normalizePartRefs(val)) {
+        if (r.tokenId) claimedTokenIds.add(r.tokenId)
+      }
+    }
+    const cleanedExistingStructs = stripTokenIdsFromStructs(
+      storeData.structs,
+      storeData.schemas,
+      claimedTokenIds
+    )
+
     const nextData: BoardStructStoreData = {
       ...storeData,
-      structs: [...storeData.structs, newStruct]
+      structs: [...cleanedExistingStructs, newStruct]
     }
     await persistStore(nextData, `✅ '${newStruct.name}' 구조체가 시나리오 텍스트에 등록되었습니다.`)
     setSelectedStructId(newStruct.id)
@@ -901,6 +1037,15 @@ function StructManagerApp() {
                   ID: {hoveredHit.token.id.slice(0, 12)} · ({Math.round(hoveredHit.token.x)},{" "}
                   {Math.round(hoveredHit.token.y)})
                 </span>
+                {(() => {
+                  const hoverOwner = tokenOwnerMap.get(hoveredHit.token.id)
+                  if (!hoverOwner) return null
+                  return (
+                    <span style={{ fontSize: "10.5px", color: "#fcd34d", fontWeight: 600 }}>
+                      🧩 현재 소속: {hoverOwner.struct.name} ({hoverOwner.field.label})
+                    </span>
+                  )
+                })()}
               </div>
             </div>
           </>
@@ -1037,6 +1182,18 @@ function StructManagerApp() {
                           >
                             {TOKEN_TYPE_LABELS[t.type]}
                           </span>
+                          {(() => {
+                            const existingOwner = tokenOwnerMap.get(t.id)
+                            if (!existingOwner) return null
+                            return (
+                              <span
+                                className="mb-st-badge mb-st-badge-warn"
+                                title={`이미 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.`}
+                              >
+                                소속: {existingOwner.struct.name}
+                              </span>
+                            )
+                          })()}
                           {assignedField && (
                             <span
                               className="mb-st-badge"
@@ -1080,7 +1237,16 @@ function StructManagerApp() {
                       const nextId = e.target.value
                       setRegSchemaId(nextId)
                       const sc = storeData.schemas.find((s) => s.id === nextId)
-                      if (sc) setRegParts(autoMapTokensToSchema(regTokens, sc))
+                      if (sc) {
+                        setRegParts(
+                          autoMapTokensToSchema(
+                            regTokens,
+                            sc,
+                            storeData.structs,
+                            storeData.schemas
+                          )
+                        )
+                      }
                     }}
                   >
                     {storeData.schemas.map((sc) => (
@@ -1555,11 +1721,15 @@ function StructManagerApp() {
                         style={{ width: "100%" }}
                         value={selectedStruct.schemaId}
                         onChange={(e) =>
-                          updateStructDraft(selectedStruct.id, (s) => ({
-                            ...s,
-                            schemaId: e.target.value,
-                            updatedAt: Date.now()
-                          }))
+                          updateStructDraft(
+                            selectedStruct.id,
+                            (s) => ({
+                              ...s,
+                              schemaId: e.target.value,
+                              updatedAt: Date.now()
+                            }),
+                            true
+                          )
                         }
                       >
                         {storeData.schemas.map((sc) => (
@@ -1632,9 +1802,21 @@ function StructManagerApp() {
                                 </span>
                               ) : (
                                 field.isContainer && (
-                                  <span className="mb-st-badge" style={{ color: "#86efac" }}>
-                                    컨테이너
-                                  </span>
+                                  <>
+                                    <span className="mb-st-badge" style={{ color: "#86efac" }}>
+                                      컨테이너
+                                    </span>
+                                    {field.containerTargetType === "struct" && (
+                                      <span className="mb-st-badge" style={{ color: "#c084fc" }}>
+                                        역추적:{" "}
+                                        {field.containerTargetSchemaId
+                                          ? storeData.schemas.find(
+                                              (s) => s.id === field.containerTargetSchemaId
+                                            )?.name || "지정 스키마"
+                                          : "전체 스키마"}
+                                      </span>
+                                    )}
+                                  </>
                                 )
                               )}
                               {field.multiple && (
@@ -1652,21 +1834,56 @@ function StructManagerApp() {
                                     setPickerTarget({
                                       label: `[${selectedStruct.name}]의 "${field.label}"`,
                                       onPick: (picked) => {
-                                        updateStructDraft(selectedStruct.id, (s) => {
-                                          const cur = normalizePartRefs(s.parts?.[field.key])
-                                          const nextVal = field.multiple
-                                            ? cur.some((r) => r.tokenId === picked.id)
-                                              ? cur
-                                              : [...cur, toPartRef(picked)]
-                                            : toPartRef(picked)
-                                          return {
-                                            ...s,
-                                            parts: { ...s.parts, [field.key]: nextVal },
-                                            updatedAt: Date.now()
+                                        const existingOwner = findTokenOwnerInList(
+                                          storeData.structs,
+                                          storeData.schemas,
+                                          picked.id
+                                        )
+                                        if (
+                                          existingOwner &&
+                                          existingOwner.struct.id !== selectedStruct.id
+                                        ) {
+                                          const ok = confirm(
+                                            `'${tokenDisplayName(picked)}' 토큰은 이미 구조체 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.\n\n기존 구조체에서 연결을 해제하고 '${selectedStruct.name}'의 '${field.label}'(으)로 소유권을 이전하시겠습니까?`
+                                          )
+                                          if (!ok) {
+                                            showToast("소유권 이전이 취소되었습니다.")
+                                            return
                                           }
+                                        }
+
+                                        setStoreData((prev) => {
+                                          // 1:1 소유권 보장: 기존 소유 구조체 및 동일 구조체 내 다른 필드에서 먼저 제거
+                                          const stripped = stripTokenIdsFromStructs(
+                                            prev.structs,
+                                            prev.schemas,
+                                            new Set([picked.id])
+                                          )
+                                          const next: BoardStructStoreData = {
+                                            ...prev,
+                                            structs: stripped.map((s) => {
+                                              if (s.id !== selectedStruct.id) return s
+                                              const cur = normalizePartRefs(s.parts?.[field.key])
+                                              const nextVal = field.multiple
+                                                ? cur.some((r) => r.tokenId === picked.id)
+                                                  ? cur
+                                                  : [...cur, toPartRef(picked)]
+                                                : toPartRef(picked)
+                                              return {
+                                                ...s,
+                                                parts: { ...s.parts, [field.key]: nextVal },
+                                                updatedAt: Date.now()
+                                              }
+                                            })
+                                          }
+                                          void syncResolvedDraft(next)
+                                          return next
                                         })
                                         showToast(
-                                          `🎯 '${selectedStruct.name}' → ${field.label}에 '${tokenDisplayName(picked)}' 지정됨`
+                                          existingOwner &&
+                                            existingOwner.struct.id !== selectedStruct.id
+                                            ? `🔄 '${existingOwner.struct.name}' → '${selectedStruct.name}' (${field.label})로 소유권 이전됨`
+                                            : `🎯 '${selectedStruct.name}' → ${field.label}에 '${tokenDisplayName(picked)}' 지정됨`
                                         )
                                       }
                                     })
@@ -1678,14 +1895,18 @@ function StructManagerApp() {
                                   <button
                                     className="mb-st-btn"
                                     onClick={() =>
-                                      updateStructDraft(selectedStruct.id, (s) => ({
-                                        ...s,
-                                        parts: {
-                                          ...s.parts,
-                                          [field.key]: field.multiple ? [] : null
-                                        },
-                                        updatedAt: Date.now()
-                                      }))
+                                      updateStructDraft(
+                                        selectedStruct.id,
+                                        (s) => ({
+                                          ...s,
+                                          parts: {
+                                            ...s.parts,
+                                            [field.key]: field.multiple ? [] : null
+                                          },
+                                          updatedAt: Date.now()
+                                        }),
+                                        true
+                                      )
                                     }
                                   >
                                     {field.multiple ? "전체 해제" : "해제"}
@@ -2008,16 +2229,20 @@ function StructManagerApp() {
                                           className="mb-st-btn"
                                           style={{ padding: "4px 8px", fontSize: "11px" }}
                                           onClick={() =>
-                                            updateStructDraft(selectedStruct.id, (s) => ({
-                                              ...s,
-                                              parts: {
-                                                ...s.parts,
-                                                [field.key]: normalizePartRefs(
-                                                  s.parts?.[field.key]
-                                                ).filter((x) => x.tokenId !== ref.tokenId)
-                                              },
-                                              updatedAt: Date.now()
-                                            }))
+                                            updateStructDraft(
+                                              selectedStruct.id,
+                                              (s) => ({
+                                                ...s,
+                                                parts: {
+                                                  ...s.parts,
+                                                  [field.key]: normalizePartRefs(
+                                                    s.parts?.[field.key]
+                                                  ).filter((x) => x.tokenId !== ref.tokenId)
+                                                },
+                                                updatedAt: Date.now()
+                                              }),
+                                              true
+                                            )
                                           }
                                         >
                                           제거
@@ -2025,54 +2250,168 @@ function StructManagerApp() {
                                       )}
                                     </div>
 
-                                    {/* 컨테이너인 경우 현재 위에 놓인 자식 토큰 표시 (다른 구조체 파츠 포함, 컨테이너 자신 및 타 컨테이너 제외) */}
+                                    {/* 컨테이너인 경우 현재 위에 놓인 자식 요소 표시 */}
                                     {field.isContainer && !isOffscene && (
                                       <div
                                         style={{
-                                          padding: "6px 9px",
+                                          padding: "7px 10px",
                                           borderRadius: "6px",
                                           background: "rgba(15,23,42,.55)",
                                           fontSize: "11.5px",
                                           color: "#cbd5e1",
                                           display: "flex",
-                                          flexWrap: "wrap",
-                                          gap: "6px",
-                                          alignItems: "center"
+                                          flexDirection: "column",
+                                          gap: "6px"
                                         }}
                                       >
-                                        <span style={{ color: "#94a3b8" }}>
-                                          위에 놓인 토큰 ({item.children.length}개):
-                                        </span>
-                                        {item.children.length === 0 ? (
-                                          <span style={{ color: "#64748b" }}>없음</span>
-                                        ) : (
-                                          item.children.map((ch) => (
-                                            <span
-                                              key={ch.id}
-                                              className="mb-st-badge"
+                                        {field.containerTargetType === "struct" ? (
+                                          <>
+                                            <div
                                               style={{
-                                                display: "inline-flex",
-                                                alignItems: "center",
-                                                gap: "5px",
-                                                padding: "3px 8px"
+                                                display: "flex",
+                                                flexWrap: "wrap",
+                                                gap: "6px",
+                                                alignItems: "center"
                                               }}
                                             >
-                                              {ch.imageUrl && (
-                                                <img
-                                                  src={ch.imageUrl}
-                                                  alt=""
-                                                  style={{
-                                                    width: "18px",
-                                                    height: "18px",
-                                                    borderRadius: "4px",
-                                                    objectFit: "contain",
-                                                    background: "#0f1117"
-                                                  }}
-                                                />
+                                              <span style={{ color: "#c4b5fd", fontWeight: 600 }}>
+                                                역추적된 구조체 ({item.childStructs.length}개):
+                                              </span>
+                                              {item.childStructs.length === 0 ? (
+                                                <span style={{ color: "#64748b" }}>없음</span>
+                                              ) : (
+                                                item.childStructs.map((hit) => (
+                                                  <button
+                                                    key={hit.struct.id}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setSelectedStructId(hit.struct.id)
+                                                    }
+                                                    title="클릭하여 해당 구조체로 이동"
+                                                    style={{
+                                                      display: "inline-flex",
+                                                      alignItems: "center",
+                                                      gap: "5px",
+                                                      padding: "3px 9px",
+                                                      borderRadius: "999px",
+                                                      background: "rgba(192,132,252,.18)",
+                                                      border: "1px solid rgba(192,132,252,.45)",
+                                                      color: "#e9d5ff",
+                                                      fontSize: "11.5px",
+                                                      fontWeight: 600,
+                                                      cursor: "pointer"
+                                                    }}
+                                                  >
+                                                    <span>🧩 {hit.struct.name}</span>
+                                                    {hit.schema && (
+                                                      <span
+                                                        style={{
+                                                          color: "#c4b5fd",
+                                                          fontSize: "10.5px",
+                                                          fontWeight: 500
+                                                        }}
+                                                      >
+                                                        ({hit.schema.name})
+                                                      </span>
+                                                    )}
+                                                    <span
+                                                      style={{
+                                                        color: "#94a3b8",
+                                                        fontSize: "10.5px",
+                                                        fontWeight: 400
+                                                      }}
+                                                    >
+                                                      ·{" "}
+                                                      {hit.matchedTokens
+                                                        .map((mt) => tokenDisplayName(mt))
+                                                        .join(", ")}
+                                                    </span>
+                                                  </button>
+                                                ))
                                               )}
-                                              <span>{tokenDisplayName(ch)}</span>
+                                            </div>
+                                            {(() => {
+                                              const matchedTokenIds = new Set<string>()
+                                              for (const hit of item.childStructs) {
+                                                for (const mt of hit.matchedTokens) {
+                                                  matchedTokenIds.add(mt.id)
+                                                }
+                                              }
+                                              const unmatchedCount = item.children.filter(
+                                                (ch) => !matchedTokenIds.has(ch.id)
+                                              ).length
+                                              if (unmatchedCount === 0) return null
+                                              return (
+                                                <div style={{ fontSize: "10.5px", color: "#64748b" }}>
+                                                  (구조체 미소속 또는 스키마 필터 제외 토큰{" "}
+                                                  {unmatchedCount}개 감지됨)
+                                                </div>
+                                              )
+                                            })()}
+                                          </>
+                                        ) : (
+                                          <div
+                                            style={{
+                                              display: "flex",
+                                              flexWrap: "wrap",
+                                              gap: "6px",
+                                              alignItems: "center"
+                                            }}
+                                          >
+                                            <span style={{ color: "#94a3b8" }}>
+                                              위에 놓인 토큰 ({item.children.length}개):
                                             </span>
-                                          ))
+                                            {item.children.length === 0 ? (
+                                              <span style={{ color: "#64748b" }}>없음</span>
+                                            ) : (
+                                              item.children.map((ch) => {
+                                                const owner = tokenOwnerMap.get(ch.id)
+                                                return (
+                                                  <span
+                                                    key={ch.id}
+                                                    className="mb-st-badge"
+                                                    style={{
+                                                      display: "inline-flex",
+                                                      alignItems: "center",
+                                                      gap: "5px",
+                                                      padding: "3px 8px"
+                                                    }}
+                                                  >
+                                                    {ch.imageUrl && (
+                                                      <img
+                                                        src={ch.imageUrl}
+                                                        alt=""
+                                                        style={{
+                                                          width: "18px",
+                                                          height: "18px",
+                                                          borderRadius: "4px",
+                                                          objectFit: "contain",
+                                                          background: "#0f1117"
+                                                        }}
+                                                      />
+                                                    )}
+                                                    <span>{tokenDisplayName(ch)}</span>
+                                                    {owner && (
+                                                      <span
+                                                        onClick={() =>
+                                                          setSelectedStructId(owner.struct.id)
+                                                        }
+                                                        title={`소속 구조체 '${owner.struct.name}'로 이동`}
+                                                        style={{
+                                                          color: "#c4b5fd",
+                                                          fontSize: "10.5px",
+                                                          cursor: "pointer",
+                                                          marginLeft: "2px"
+                                                        }}
+                                                      >
+                                                        (🧩 {owner.struct.name})
+                                                      </span>
+                                                    )}
+                                                  </span>
+                                                )
+                                              })
+                                            )}
+                                          </div>
                                         )}
                                       </div>
                                     )}
@@ -2219,11 +2558,15 @@ function StructManagerApp() {
 
                   {selectedSchema.fields.map((field, idx) => {
                     const targetType = field.targetType || "token"
-                    const patchField = (patch: Partial<StructFieldDef>) => {
-                      updateSchemaDraft(selectedSchema.id, (sc) => ({
-                        ...sc,
-                        fields: sc.fields.map((f, i) => (i === idx ? { ...f, ...patch } : f))
-                      }))
+                    const patchField = (patch: Partial<StructFieldDef>, reResolve = false) => {
+                      updateSchemaDraft(
+                        selectedSchema.id,
+                        (sc) => ({
+                          ...sc,
+                          fields: sc.fields.map((f, i) => (i === idx ? { ...f, ...patch } : f))
+                        }),
+                        reResolve
+                      )
                     }
 
                     return (
@@ -2273,10 +2616,13 @@ function StructManagerApp() {
                               value={targetType}
                               onChange={(e) => {
                                 const nextType = e.target.value as "token" | "struct"
-                                patchField({
-                                  targetType: nextType,
-                                  isContainer: nextType === "token" ? field.isContainer : false
-                                })
+                                patchField(
+                                  {
+                                    targetType: nextType,
+                                    isContainer: nextType === "token" ? field.isContainer : false
+                                  },
+                                  true
+                                )
                               }}
                             >
                               <option value="token">보드 토큰</option>
@@ -2287,10 +2633,14 @@ function StructManagerApp() {
                           <button
                             className="mb-st-btn mb-st-btn-danger"
                             onClick={() =>
-                              updateSchemaDraft(selectedSchema.id, (sc) => ({
-                                ...sc,
-                                fields: sc.fields.filter((_, i) => i !== idx)
-                              }))
+                              updateSchemaDraft(
+                                selectedSchema.id,
+                                (sc) => ({
+                                  ...sc,
+                                  fields: sc.fields.filter((_, i) => i !== idx)
+                                }),
+                                true
+                              )
                             }
                           >
                             삭제
@@ -2319,84 +2669,38 @@ function StructManagerApp() {
                             <input
                               type="checkbox"
                               checked={!!field.multiple}
-                              onChange={(e) => patchField({ multiple: e.target.checked })}
+                              onChange={(e) => patchField({ multiple: e.target.checked }, true)}
                             />
                             <span>다중 파츠 허용 (여러 개 등록)</span>
                           </label>
 
                           {targetType === "token" ? (
-                            <>
-                              <label
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "5px",
-                                  cursor: "pointer",
-                                  color: "#cbd5e1"
-                                }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={!!field.isContainer}
-                                  onChange={(e) => patchField({ isContainer: e.target.checked })}
-                                />
-                                <span>컨테이너 슬롯 (위에 올려진 토큰 자동 집계)</span>
-                              </label>
-
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "6px",
-                                  marginLeft: "auto",
-                                  flexWrap: "wrap"
-                                }}
-                              >
-                                <span style={{ color: "#94a3b8", fontSize: "11px" }}>
-                                  허용 타입:
-                                </span>
-                                {ALL_TOKEN_TYPES.map((tp) => {
-                                  const checked =
-                                    !field.allowedTypes ||
-                                    field.allowedTypes.length === 0 ||
-                                    field.allowedTypes.includes(tp)
-                                  return (
-                                    <label
-                                      key={tp}
-                                      style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "3px",
-                                        fontSize: "11px",
-                                        cursor: "pointer",
-                                        color: checked ? TOKEN_TYPE_COLORS[tp] : "#64748b"
-                                      }}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={(e) => {
-                                          const base =
-                                            !field.allowedTypes || field.allowedTypes.length === 0
-                                              ? [...ALL_TOKEN_TYPES]
-                                              : [...field.allowedTypes]
-                                          const next = e.target.checked
-                                            ? Array.from(new Set([...base, tp]))
-                                            : base.filter((x) => x !== tp)
-                                          patchField({
-                                            allowedTypes:
-                                              next.length === ALL_TOKEN_TYPES.length
-                                                ? undefined
-                                                : next
-                                          })
-                                        }}
-                                      />
-                                      <span>{TOKEN_TYPE_LABELS[tp]}</span>
-                                    </label>
+                            <label
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "5px",
+                                cursor: "pointer",
+                                color: "#cbd5e1"
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={!!field.isContainer}
+                                onChange={(e) =>
+                                  patchField(
+                                    {
+                                      isContainer: e.target.checked,
+                                      containerTargetType: e.target.checked
+                                        ? field.containerTargetType || "token"
+                                        : undefined
+                                    },
+                                    true
                                   )
-                                })}
-                              </div>
-                            </>
+                                }
+                              />
+                              <span>컨테이너 슬롯 (위에 올려진 요소 자동 집계)</span>
+                            </label>
                           ) : (
                             <div
                               style={{
@@ -2414,7 +2718,7 @@ function StructManagerApp() {
                                 style={{ fontSize: "12px", padding: "4px 8px" }}
                                 value={field.targetSchemaId || ""}
                                 onChange={(e) =>
-                                  patchField({ targetSchemaId: e.target.value || undefined })
+                                  patchField({ targetSchemaId: e.target.value || undefined }, true)
                                 }
                               >
                                 <option value="">모든 스키마 허용</option>
@@ -2427,6 +2731,135 @@ function StructManagerApp() {
                             </div>
                           )}
                         </div>
+
+                        {/* 컨테이너 전용 옵션: 집계 대상(토큰 | 구조체 역추적), 스키마 필터, 감지 허용 보드 토큰 타입 */}
+                        {targetType === "token" && field.isContainer && (
+                          <div
+                            style={{
+                              padding: "10px 12px",
+                              borderRadius: "7px",
+                              background: "rgba(15,23,42,.5)",
+                              border: "1px solid rgba(134,239,172,.22)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "8px",
+                              fontSize: "12px"
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                gap: "10px"
+                              }}
+                            >
+                              <span style={{ color: "#86efac", fontWeight: 700, fontSize: "11.5px" }}>
+                                컨테이너 집계 설정:
+                              </span>
+                              <select
+                                className="mb-st-select"
+                                style={{ fontSize: "12px", padding: "4px 8px" }}
+                                value={field.containerTargetType || "token"}
+                                onChange={(e) =>
+                                  patchField(
+                                    {
+                                      containerTargetType: e.target.value as "token" | "struct"
+                                    },
+                                    true
+                                  )
+                                }
+                              >
+                                <option value="token">보드 토큰 (올려진 토큰 직접 집계)</option>
+                                <option value="struct">소속 구조체 (역추적하여 구조체로 집계)</option>
+                              </select>
+
+                              {field.containerTargetType === "struct" && (
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                  <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                                    스키마 필터:
+                                  </span>
+                                  <select
+                                    className="mb-st-select"
+                                    style={{ fontSize: "12px", padding: "4px 8px" }}
+                                    value={field.containerTargetSchemaId || ""}
+                                    onChange={(e) =>
+                                      patchField(
+                                        {
+                                          containerTargetSchemaId: e.target.value || undefined
+                                        },
+                                        true
+                                      )
+                                    }
+                                  >
+                                    <option value="">전체 스키마</option>
+                                    {storeData.schemas.map((sc) => (
+                                      <option key={sc.id} value={sc.id}>
+                                        {sc.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "8px",
+                                flexWrap: "wrap"
+                              }}
+                            >
+                              <span style={{ color: "#94a3b8", fontSize: "11px" }}>
+                                내부 감지 허용 토큰 타입:
+                              </span>
+                              {ALL_TOKEN_TYPES.map((tp) => {
+                                const checked =
+                                  field.allowedTypes === undefined
+                                    ? true
+                                    : field.allowedTypes.includes(tp)
+                                return (
+                                  <label
+                                    key={tp}
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "4px",
+                                      fontSize: "11.5px",
+                                      cursor: "pointer",
+                                      color: checked ? TOKEN_TYPE_COLORS[tp] : "#64748b"
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const base =
+                                          field.allowedTypes === undefined
+                                            ? [...ALL_TOKEN_TYPES]
+                                            : [...field.allowedTypes]
+                                        const next = e.target.checked
+                                          ? Array.from(new Set([...base, tp]))
+                                          : base.filter((x) => x !== tp)
+                                        patchField(
+                                          {
+                                            allowedTypes:
+                                              next.length === ALL_TOKEN_TYPES.length
+                                                ? undefined
+                                                : next
+                                          },
+                                          true
+                                        )
+                                      }}
+                                    />
+                                    <span>{TOKEN_TYPE_LABELS[tp]}</span>
+                                  </label>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )
                   })}

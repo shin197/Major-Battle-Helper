@@ -126,8 +126,13 @@ export interface StructFieldDef {
   label: string
   targetType?: "token" | "struct"
   targetSchemaId?: string
+  /** 컨테이너 슬롯일 때 물리적으로 감지를 허용할 보드 토큰 타입 (미지정 시 전체 허용) */
   allowedTypes?: BoardTokenType[]
   isContainer?: boolean
+  /** 컨테이너 집계 방식: "token"(보드 토큰, 기본) | "struct"(소유 구조체 역추적) */
+  containerTargetType?: "token" | "struct"
+  /** containerTargetType === "struct" 일 때 필터링할 구조체 스키마 ID (빈 문자열/미지정 시 전체 스키마) */
+  containerTargetSchemaId?: string
   multiple?: boolean
   optional?: boolean
 }
@@ -164,12 +169,19 @@ export interface BoardStructStoreData {
   structs: BoardStructInstance[]
 }
 
+export interface ResolvedContainerStructHit {
+  struct: BoardStructInstance
+  schema: BoardStructSchema | null
+  matchedTokens: BoardToken[]
+}
+
 export interface ResolvedPartItem {
   status: "active" | "offscene"
   ref: BoardStructPartRef
   token: BoardToken | null
   linkedStruct?: BoardStructInstance | null
   children: BoardToken[]
+  childStructs: ResolvedContainerStructHit[]
 }
 
 export interface ResolvedStructPart {
@@ -178,6 +190,7 @@ export interface ResolvedStructPart {
   ref: BoardStructPartRef | null
   token: BoardToken | null
   children: BoardToken[]
+  childStructs: ResolvedContainerStructHit[]
   items: ResolvedPartItem[]
 }
 

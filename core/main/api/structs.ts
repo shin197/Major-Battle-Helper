@@ -9,8 +9,10 @@ import type {
   BoardTokenType,
   HoveredTokenHit,
   ResolvedBoardStruct,
+  ResolvedContainerStructHit,
   ResolvedPartItem,
-  ResolvedStructPart
+  ResolvedStructPart,
+  StructFieldDef
 } from "~utils/types"
 
 import { getServices } from "../hijack"
@@ -30,7 +32,6 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         key: "portrait",
         label: "캐릭터 토큰",
         targetType: "token",
-        allowedTypes: ["roomCharacter"],
         isContainer: false,
         multiple: false
       },
@@ -38,7 +39,6 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         key: "avatar",
         label: "SD 토큰",
         targetType: "token",
-        allowedTypes: ["roomItem", "roomMarker", "roomCharacter"],
         isContainer: false,
         multiple: false,
         optional: true
@@ -49,6 +49,7 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        containerTargetType: "token",
         multiple: false,
         optional: true
       },
@@ -58,6 +59,7 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        containerTargetType: "token",
         multiple: false,
         optional: true
       },
@@ -67,6 +69,7 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         targetType: "token",
         allowedTypes: ["roomItem", "roomMarker"],
         isContainer: true,
+        containerTargetType: "token",
         multiple: false,
         optional: true
       }
@@ -81,8 +84,10 @@ const DEFAULT_SCHEMAS: BoardStructSchema[] = [
         key: "terrains",
         label: "지형 패널",
         targetType: "token",
-        allowedTypes: ["roomItem", "roomMarker"],
+        allowedTypes: ["roomCharacter", "roomItem", "roomMarker"],
         isContainer: true,
+        containerTargetType: "struct",
+        containerTargetSchemaId: "",
         multiple: true
       }
     ]
@@ -396,28 +401,43 @@ export const structs = {
       structById.set(st.id, st)
     }
 
+    // 단일 소유권 역추적 인덱스: tokenId -> 소유 구조체 & 필드 (1 토큰 = 최대 1 구조체)
+    const tokenOwnerMap = new Map<
+      string,
+      { struct: BoardStructInstance; schema: BoardStructSchema | null; field: StructFieldDef }
+    >()
     // 컨테이너 슬롯(isContainer: true)으로 바인딩된 모든 토큰 ID
-    // (컨테이너 내부 자식 집계 시 컨테이너 자기 자신 및 타 컨테이너 슬롯은 제외하고,
-    //  다른 구조체의 일반 파츠(SD 토큰, 캐릭터 토큰 등)는 컨테이너에 포함될 수 있도록 함)
     const containerTokenIds = new Set<string>()
     for (const st of storeData.structs) {
-      const schema = schemaById.get(st.schemaId)
+      const schema = schemaById.get(st.schemaId) || null
       if (!schema) continue
       for (const field of schema.fields) {
-        if ((field.targetType || "token") !== "token" || !field.isContainer) continue
+        if ((field.targetType || "token") !== "token") continue
         const refs = normalizePartRefs(st.parts?.[field.key])
         for (const r of refs) {
-          if (r.tokenId) containerTokenIds.add(r.tokenId)
+          if (!r.tokenId) continue
+          if (!tokenOwnerMap.has(r.tokenId)) {
+            tokenOwnerMap.set(r.tokenId, { struct: st, schema, field })
+          }
+          if (field.isContainer) {
+            containerTokenIds.add(r.tokenId)
+          }
         }
       }
     }
 
-    const computeChildrenForContainer = (containerToken: BoardToken): BoardToken[] => {
+    const computeChildrenForContainer = (
+      containerToken: BoardToken,
+      field: StructFieldDef
+    ): BoardToken[] => {
+      const allowedSet =
+        field.allowedTypes !== undefined ? new Set<BoardTokenType>(field.allowedTypes) : null
       return visibleTokens
         .filter((cand) => {
           if (cand.id === containerToken.id) return false
           if (containerTokenIds.has(cand.id)) return false
           if (!cand.visible) return false
+          if (allowedSet && !allowedSet.has(cand.type)) return false
           return isChildInsideContainer(cand, containerToken, domRects)
         })
         .sort((a, b) => {
@@ -425,6 +445,33 @@ export const structs = {
           const gb = getTokenGridBounds(b)
           return ga.left !== gb.left ? ga.left - gb.left : ga.top - gb.top
         })
+    }
+
+    const computeChildStructs = (
+      children: BoardToken[],
+      field: StructFieldDef
+    ): ResolvedContainerStructHit[] => {
+      const byStructId = new Map<string, ResolvedContainerStructHit>()
+      const filterSchemaId =
+        field.containerTargetType === "struct" ? field.containerTargetSchemaId || "" : ""
+
+      for (const ch of children) {
+        const owner = tokenOwnerMap.get(ch.id)
+        if (!owner) continue
+        if (filterSchemaId && owner.struct.schemaId !== filterSchemaId) continue
+
+        let hit = byStructId.get(owner.struct.id)
+        if (!hit) {
+          hit = {
+            struct: owner.struct,
+            schema: owner.schema,
+            matchedTokens: []
+          }
+          byStructId.set(owner.struct.id, hit)
+        }
+        hit.matchedTokens.push(ch)
+      }
+      return Array.from(byStructId.values())
     }
 
     return storeData.structs.map((st: BoardStructInstance) => {
@@ -443,6 +490,7 @@ export const structs = {
             ref: null,
             token: null,
             children: [],
+            childStructs: [],
             items: []
           }
           continue
@@ -460,7 +508,8 @@ export const structs = {
               ref,
               token: null,
               linkedStruct: targetStruct,
-              children: []
+              children: [],
+              childStructs: []
             })
           }
         } else {
@@ -478,17 +527,20 @@ export const structs = {
                 status: "offscene",
                 ref,
                 token: null,
-                children: []
+                children: [],
+                childStructs: []
               })
               continue
             }
 
-            const children = field.isContainer ? computeChildrenForContainer(liveToken) : []
+            const children = field.isContainer ? computeChildrenForContainer(liveToken, field) : []
+            const childStructs = field.isContainer ? computeChildStructs(children, field) : []
             resolvedItems.push({
               status: "active",
               ref,
               token: liveToken,
-              children
+              children,
+              childStructs
             })
           }
         }
@@ -500,6 +552,7 @@ export const structs = {
             ref: null,
             token: null,
             children: [],
+            childStructs: [],
             items: []
           }
           continue
@@ -508,11 +561,29 @@ export const structs = {
         const firstActive = resolvedItems.find((it) => it.status === "active") || resolvedItems[0]
         const allChildren: BoardToken[] = []
         const seenChildIds = new Set<string>()
+        const mergedChildStructsMap = new Map<string, ResolvedContainerStructHit>()
+
         for (const it of resolvedItems) {
           for (const ch of it.children) {
             if (!seenChildIds.has(ch.id)) {
               seenChildIds.add(ch.id)
               allChildren.push(ch)
+            }
+          }
+          for (const hit of it.childStructs) {
+            const existing = mergedChildStructsMap.get(hit.struct.id)
+            if (!existing) {
+              mergedChildStructsMap.set(hit.struct.id, {
+                struct: hit.struct,
+                schema: hit.schema,
+                matchedTokens: [...hit.matchedTokens]
+              })
+            } else {
+              for (const mt of hit.matchedTokens) {
+                if (!existing.matchedTokens.some((x) => x.id === mt.id)) {
+                  existing.matchedTokens.push(mt)
+                }
+              }
             }
           }
         }
@@ -523,6 +594,7 @@ export const structs = {
           ref: firstActive.ref,
           token: firstActive.token,
           children: allChildren,
+          childStructs: Array.from(mergedChildStructsMap.values()),
           items: resolvedItems
         }
       }
@@ -533,6 +605,31 @@ export const structs = {
         parts: resolvedParts
       }
     })
+  },
+
+  /**
+   * 특정 보드 토큰이 현재 어느 구조체/필드에 소속되어 있는지 역추적합니다. (1:1 단일 소유권)
+   */
+  findTokenOwner: (
+    tokenId: string,
+    overrideData?: BoardStructStoreData
+  ): { struct: BoardStructInstance; schema: BoardStructSchema | null; field: StructFieldDef } | null => {
+    const storeData = overrideData || structs.loadStore()
+    const schemaById = new Map<string, BoardStructSchema>()
+    for (const s of storeData.schemas) schemaById.set(s.id, s)
+
+    for (const st of storeData.structs) {
+      const schema = schemaById.get(st.schemaId) || null
+      if (!schema) continue
+      for (const field of schema.fields) {
+        if ((field.targetType || "token") !== "token") continue
+        const refs = normalizePartRefs(st.parts?.[field.key])
+        if (refs.some((r) => r.tokenId === tokenId)) {
+          return { struct: st, schema, field }
+        }
+      }
+    }
+    return null
   },
 
   /**
