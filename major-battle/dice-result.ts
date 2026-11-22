@@ -13,13 +13,12 @@ const KEY = "ccf:lastDiceResult"
 let memCache: DiceResult | null = null
 
 function load(): DiceResult | null {
-  if (memCache) return memCache
   try {
     const raw = window.localStorage.getItem(KEY)
     memCache = raw ? (JSON.parse(raw) as DiceResult) : null
     return memCache
   } catch {
-    return null
+    return memCache
   }
 }
 
@@ -36,6 +35,7 @@ function save(v: DiceResult | null) {
 /** 최신 판정 저장 */
 export function setLastDiceResult(res: DiceResult) {
   // 타입 방어
+  console.log(res)
   const safe: DiceResult = {
     S: res.S ?? null,
     crit: res.crit,
