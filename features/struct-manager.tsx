@@ -74,8 +74,9 @@ function autoMapTokensToSchema(
 ): Record<string, BoardStructPartRef | null> {
   const result: Record<string, BoardStructPartRef | null> = {}
   const used = new Set<string>()
+  let charName = ""
 
-  // 1차: 캐릭터 토큰 등 타입이 제한된 필드를 우선 매칭
+  // 1차: 캐릭터 토큰 등 타입이 1종으로 제한된 필드를 우선 매칭
   for (const field of schema.fields) {
     if (field.allowedTypes && field.allowedTypes.length === 1) {
       const targetType = field.allowedTypes[0]
@@ -83,11 +84,32 @@ function autoMapTokensToSchema(
       if (found) {
         result[field.key] = toPartRef(found)
         used.add(found.id)
+        if (found.type === "roomCharacter" && found.label) {
+          charName = found.label.trim()
+        }
       }
     }
   }
 
-  // 2차: 남은 토큰들을 위->아래(y), 왼->오른(x) 순으로 정렬해 빈 필드에 순서대로 매칭
+  // 2차: 비컨테이너 필드(SD 토큰 등)에 캐릭터 이름과 같은 라벨의 토큰 우선 매칭
+  if (charName) {
+    for (const field of schema.fields) {
+      if (result[field.key] || field.isContainer) continue
+      const matchByName = selectedTokens.find((t) => {
+        if (used.has(t.id)) return false
+        if (field.allowedTypes && field.allowedTypes.length > 0 && !field.allowedTypes.includes(t.type)) {
+          return false
+        }
+        return t.label.trim() === charName
+      })
+      if (matchByName) {
+        result[field.key] = toPartRef(matchByName)
+        used.add(matchByName.id)
+      }
+    }
+  }
+
+  // 3차: 남은 토큰들을 위->아래(y), 왼->오른(x) 순으로 정렬해 빈 필드에 순서대로 매칭
   const remaining = selectedTokens
     .filter((t) => !used.has(t.id))
     .sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x))
@@ -190,6 +212,15 @@ interface PickerTarget {
   onPick: (token: BoardToken) => void
 }
 
+interface PointerDragState {
+  token: BoardToken
+  startX: number
+  startY: number
+  x: number
+  y: number
+  active: boolean
+}
+
 function StructManagerApp() {
   const [isOpen, setIsOpen] = useState(false)
   const [viewMode, setViewMode] = useState<"manager" | "register">("manager")
@@ -214,6 +245,22 @@ function StructManagerApp() {
   const [regSchemaId, setRegSchemaId] = useState<string>("")
   const [regName, setRegName] = useState<string>("")
   const [regParts, setRegParts] = useState<Record<string, BoardStructPartRef | null>>({})
+  const [dragState, setDragState] = useState<PointerDragState | null>(null)
+  const [dragOverFieldKey, setDragOverFieldKey] = useState<string | null>(null)
+  const dragStateRef = useRef<PointerDragState | null>(null)
+
+  const assignRegTokenToField = useCallback((fieldKey: string, tk: BoardToken) => {
+    setRegParts((prev) => {
+      const next = { ...prev }
+      for (const k of Object.keys(next)) {
+        if (next[k]?.tokenId === tk.id) {
+          next[k] = null
+        }
+      }
+      next[fieldKey] = toPartRef(tk)
+      return next
+    })
+  }, [])
 
   // 보드 픽커(호버링/클릭) 모드 상태
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null)
@@ -364,6 +411,68 @@ function StructManagerApp() {
       window.removeEventListener("keydown", onKeyDown, true)
     }
   }, [pickerTarget])
+
+  // 포인터 기반 커스텀 드래그 앤 드롭 (HTML5 dragstart 간섭 회피)
+  useEffect(() => {
+    dragStateRef.current = dragState
+  }, [dragState])
+
+  useEffect(() => {
+    if (!dragState) return
+
+    const findSlotKeyAt = (x: number, y: number): string | null => {
+      const els = document.elementsFromPoint(x, y) as HTMLElement[]
+      for (const el of els) {
+        const slotEl = el?.closest?.("[data-mb-drop-slot]") as HTMLElement | null
+        if (slotEl) {
+          return slotEl.getAttribute("data-mb-drop-slot")
+        }
+      }
+      return null
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = dragStateRef.current
+      if (!cur) return
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY)
+      const isActive = cur.active || dist > 4
+      const next: PointerDragState = {
+        ...cur,
+        x: e.clientX,
+        y: e.clientY,
+        active: isActive
+      }
+      dragStateRef.current = next
+      setDragState(next)
+
+      if (isActive) {
+        setDragOverFieldKey(findSlotKeyAt(e.clientX, e.clientY))
+      }
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = dragStateRef.current
+      if (cur && cur.active) {
+        const dropKey = findSlotKeyAt(e.clientX, e.clientY)
+        if (dropKey) {
+          assignRegTokenToField(dropKey, cur.token)
+        }
+      }
+      dragStateRef.current = null
+      setDragState(null)
+      setDragOverFieldKey(null)
+    }
+
+    window.addEventListener("pointermove", onPointerMove, true)
+    window.addEventListener("pointerup", onPointerUp, true)
+    window.addEventListener("pointercancel", onPointerUp, true)
+
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove, true)
+      window.removeEventListener("pointerup", onPointerUp, true)
+      window.removeEventListener("pointercancel", onPointerUp, true)
+    }
+  }, [!!dragState, assignRegTokenToField])
 
   // 저장 헬퍼 (시나리오 텍스트 #MBH_STRUCTS에 기록)
   const persistStore = async (nextData: BoardStructStoreData, toastMsg?: string) => {
@@ -599,59 +708,104 @@ function StructManagerApp() {
         {/* Body */}
         {viewMode === "register" ? (
           <div className="mb-st-body">
-            {/* 왼쪽: 선택된 토큰 목록 */}
-            <div className="mb-st-sidebar" style={{ width: "260px" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8", marginBottom: "4px" }}>
+            {/* 왼쪽: 선택된 토큰 목록 (드래그 가능 카드) */}
+            <div className="mb-st-sidebar" style={{ width: "270px" }}>
+              <div style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8", marginBottom: "2px" }}>
                 선택된 토큰 ({regTokens.length}개)
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>
+                카드를 드래그해 오른쪽 슬롯에 놓으세요.
               </div>
               {regTokens.length === 0 ? (
                 <div style={{ fontSize: "12px", color: "#64748b" }}>
                   선택된 토큰 정보를 불러오지 못했습니다.
                 </div>
               ) : (
-                regTokens.map((t) => (
-                  <div
-                    key={t.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "7px 8px",
-                      borderRadius: "7px",
-                      background: "rgba(255,255,255,.03)",
-                      border: "1px solid rgba(255,255,255,.06)"
-                    }}
-                  >
-                    {t.imageUrl ? (
-                      <img className="mb-st-thumb" src={t.imageUrl} alt="" />
-                    ) : (
-                      <div className="mb-st-thumb" />
-                    )}
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          fontSize: "12.5px",
-                          fontWeight: 600,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap"
-                        }}
-                      >
-                        {tokenDisplayName(t)}
+                regTokens.map((t) => {
+                  const assignedField = activeRegSchema?.fields.find(
+                    (f) => regParts[f.key]?.tokenId === t.id
+                  )
+                  const isDragging = dragState?.active && dragState.token.id === t.id
+                  return (
+                    <div
+                      key={t.id}
+                      draggable={false}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const initial: PointerDragState = {
+                          token: t,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          x: e.clientX,
+                          y: e.clientY,
+                          active: false
+                        }
+                        dragStateRef.current = initial
+                        setDragState(initial)
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "8px 9px",
+                        borderRadius: "8px",
+                        cursor: isDragging ? "grabbing" : "grab",
+                        userSelect: "none",
+                        touchAction: "none",
+                        opacity: isDragging ? 0.45 : 1,
+                        background: assignedField
+                          ? "rgba(59,130,246,.12)"
+                          : "rgba(255,255,255,.04)",
+                        border: assignedField
+                          ? "1px solid rgba(59,130,246,.45)"
+                          : "1px solid rgba(255,255,255,.09)",
+                        transition: "opacity .12s, background .12s, border-color .12s"
+                      }}
+                    >
+                      <span style={{ color: "#64748b", fontSize: "13px" }}>⋮⋮</span>
+                      {t.imageUrl ? (
+                        <img className="mb-st-thumb" src={t.imageUrl} alt="" draggable={false} />
+                      ) : (
+                        <div className="mb-st-thumb" />
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: "12.5px",
+                            fontWeight: 600,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          {tokenDisplayName(t)}
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "4px", marginTop: "3px", flexWrap: "wrap" }}>
+                          <span
+                            className="mb-st-badge"
+                            style={{ color: TOKEN_TYPE_COLORS[t.type] }}
+                          >
+                            {TOKEN_TYPE_LABELS[t.type]}
+                          </span>
+                          {assignedField && (
+                            <span
+                              className="mb-st-badge"
+                              style={{ background: "rgba(59,130,246,.25)", color: "#bfdbfe" }}
+                            >
+                              → {assignedField.label}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span
-                        className="mb-st-badge"
-                        style={{ color: TOKEN_TYPE_COLORS[t.type], marginTop: "2px" }}
-                      >
-                        {TOKEN_TYPE_LABELS[t.type]}
-                      </span>
                     </div>
-                  </div>
-                ))
+                  )
+                })
               )}
             </div>
 
-            {/* 오른쪽: 스키마 선택 및 필드 매핑 */}
+            {/* 오른쪽: 스키마 선택 및 드롭 슬롯 매핑 */}
             <div className="mb-st-main">
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                 <div>
@@ -691,16 +845,31 @@ function StructManagerApp() {
               </div>
 
               <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#cbd5e1", marginTop: "4px" }}>
-                파츠별 토큰 지정
+                파츠별 슬롯 (왼쪽 토큰 카드를 드래그하여 슬롯에 놓으세요)
               </div>
 
               {activeRegSchema?.fields.map((field) => {
                 const currentRef = regParts[field.key] || null
                 const currentToken = currentRef
-                  ? allTokens.find((t) => t.id === currentRef.tokenId) || null
+                  ? regTokens.find((t) => t.id === currentRef.tokenId) ||
+                    allTokens.find((t) => t.id === currentRef.tokenId) ||
+                    null
                   : null
+                const isDragOver = dragOverFieldKey === field.key
+
                 return (
-                  <div key={field.key} className="mb-st-card">
+                  <div
+                    key={field.key}
+                    data-mb-drop-slot={field.key}
+                    className="mb-st-card"
+                    style={{
+                      border: isDragOver
+                        ? "2px dashed #38bdf8"
+                        : "1px solid rgba(255,255,255,.08)",
+                      background: isDragOver ? "rgba(56,189,248,.14)" : "#20242e",
+                      transition: "border-color .12s, background .12s"
+                    }}
+                  >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <span style={{ fontWeight: 700, fontSize: "13.5px" }}>{field.label}</span>
@@ -711,54 +880,88 @@ function StructManagerApp() {
                           </span>
                         )}
                       </div>
-                      <button
-                        className="mb-st-btn mb-st-btn-pick"
-                        onClick={() =>
-                          setPickerTarget({
-                            label: `[${regName || "새 구조체"}]의 "${field.label}"`,
-                            onPick: (picked) => {
-                              setRegParts((prev) => ({ ...prev, [field.key]: toPartRef(picked) }))
-                              if (!regTokens.some((rt) => rt.id === picked.id)) {
-                                setRegTokens((prev) => [...prev, picked])
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          className="mb-st-btn mb-st-btn-pick"
+                          onClick={() =>
+                            setPickerTarget({
+                              label: `[${regName || "새 구조체"}]의 "${field.label}"`,
+                              onPick: (picked) => {
+                                assignRegTokenToField(field.key, picked)
+                                if (!regTokens.some((rt) => rt.id === picked.id)) {
+                                  setRegTokens((prev) => [...prev, picked])
+                                }
                               }
+                            })
+                          }
+                        >
+                          🎯 보드에서 선택
+                        </button>
+                        {currentRef && (
+                          <button
+                            className="mb-st-btn"
+                            onClick={() =>
+                              setRegParts((prev) => ({ ...prev, [field.key]: null }))
                             }
-                          })
-                        }
-                      >
-                        🎯 보드에서 선택
-                      </button>
+                          >
+                            비우기
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      {currentToken?.imageUrl && (
-                        <img className="mb-st-thumb" src={currentToken.imageUrl} alt="" />
-                      )}
-                      <select
-                        className="mb-st-select"
-                        style={{ flex: 1 }}
-                        value={currentRef?.tokenId || ""}
-                        onChange={(e) => {
-                          const tid = e.target.value
-                          if (!tid) {
-                            setRegParts((prev) => ({ ...prev, [field.key]: null }))
-                          } else {
-                            const tk =
-                              regTokens.find((t) => t.id === tid) ||
-                              allTokens.find((t) => t.id === tid)
-                            if (tk) {
-                              setRegParts((prev) => ({ ...prev, [field.key]: toPartRef(tk) }))
-                            }
-                          }
+                    {/* 드롭 슬롯 영역 */}
+                    {currentToken ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "8px 10px",
+                          borderRadius: "7px",
+                          background: "rgba(15,23,42,.55)",
+                          border: "1px solid rgba(59,130,246,.35)"
                         }}
                       >
-                        <option value="">-- 미지정 --</option>
-                        {regTokens.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            [{TOKEN_TYPE_LABELS[t.type]}] {tokenDisplayName(t)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                        {currentToken.imageUrl ? (
+                          <img className="mb-st-thumb" src={currentToken.imageUrl} alt="" draggable={false} />
+                        ) : (
+                          <div className="mb-st-thumb" />
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span
+                              className="mb-st-badge"
+                              style={{ color: TOKEN_TYPE_COLORS[currentToken.type] }}
+                            >
+                              {TOKEN_TYPE_LABELS[currentToken.type]}
+                            </span>
+                            <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                              {tokenDisplayName(currentToken)}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
+                            다른 카드를 이곳에 드롭하면 교체됩니다.
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: "12px",
+                          borderRadius: "7px",
+                          border: "1.5px dashed rgba(255,255,255,.15)",
+                          background: "rgba(15,23,42,.35)",
+                          textAlign: "center",
+                          fontSize: "12px",
+                          color: isDragOver ? "#7dd3fc" : "#64748b"
+                        }}
+                      >
+                        {isDragOver
+                          ? "여기에 놓아 슬롯에 지정"
+                          : "왼쪽의 토큰 카드를 이곳으로 드래그해서 놓으세요"}
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -882,7 +1085,9 @@ function StructManagerApp() {
                         ? allTokens.find((t) => t.id === ref.tokenId) || null
                         : null
                       const resolvedPart = resolved?.parts?.[field.key]
-                      const isOffscene = !!ref?.tokenId && !liveToken
+                      const isHiddenRemoved =
+                        !!ref?.tokenId && !liveToken && resolvedPart?.status === "empty"
+                      const isOffscene = !!ref?.tokenId && !liveToken && !isHiddenRemoved
 
                       return (
                         <div key={field.key} className="mb-st-card">
@@ -936,7 +1141,7 @@ function StructManagerApp() {
                           </div>
 
                           {/* 바인딩 상태 표시 */}
-                          {!ref?.tokenId ? (
+                          {!ref?.tokenId || isHiddenRemoved ? (
                             <div style={{ fontSize: "12.5px", color: "#64748b" }}>
                               미지정 — 우측 <b>보드에서 선택</b> 버튼을 눌러 토큰을 지정하세요.
                             </div>
@@ -1019,8 +1224,30 @@ function StructManagerApp() {
                                     <span style={{ color: "#64748b" }}>없음</span>
                                   ) : (
                                     resolvedPart.children.map((ch) => (
-                                      <span key={ch.id} className="mb-st-badge">
-                                        {tokenDisplayName(ch)}
+                                      <span
+                                        key={ch.id}
+                                        className="mb-st-badge"
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "5px",
+                                          padding: "3px 8px"
+                                        }}
+                                      >
+                                        {ch.imageUrl && (
+                                          <img
+                                            src={ch.imageUrl}
+                                            alt=""
+                                            style={{
+                                              width: "18px",
+                                              height: "18px",
+                                              borderRadius: "4px",
+                                              objectFit: "contain",
+                                              background: "#0f1117"
+                                            }}
+                                          />
+                                        )}
+                                        <span>{tokenDisplayName(ch)}</span>
                                       </span>
                                     ))
                                   )}
@@ -1282,6 +1509,52 @@ function StructManagerApp() {
           </div>
         </div>
       </div>
+
+      {/* 포인터 드래그 중 커서를 따라다니는 플로팅 카드 */}
+      {dragState?.active && (
+        <div
+          style={{
+            position: "fixed",
+            left: `${dragState.x + 12}px`,
+            top: `${dragState.y + 12}px`,
+            zIndex: 20010,
+            pointerEvents: "none",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "8px 11px",
+            borderRadius: "8px",
+            background: "rgba(15,23,42,.95)",
+            border: "1.5px solid #38bdf8",
+            boxShadow: "0 10px 28px rgba(0,0,0,.65)",
+            color: "#f8fafc",
+            maxWidth: "240px"
+          }}
+        >
+          {dragState.token.imageUrl && (
+            <img className="mb-st-thumb" src={dragState.token.imageUrl} alt="" />
+          )}
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontSize: "12.5px",
+                fontWeight: 700,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
+              }}
+            >
+              {tokenDisplayName(dragState.token)}
+            </div>
+            <span
+              className="mb-st-badge"
+              style={{ color: TOKEN_TYPE_COLORS[dragState.token.type], marginTop: "2px" }}
+            >
+              {TOKEN_TYPE_LABELS[dragState.token.type]}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

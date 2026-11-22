@@ -118,6 +118,7 @@ export interface BoardToken {
   imageUrl?: string
   memo?: string
   active?: boolean
+  visible?: boolean
 }
 
 export interface StructFieldDef {

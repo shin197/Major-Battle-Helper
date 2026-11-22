@@ -42,7 +42,7 @@ const deselectPanel = (p: HTMLElement) => {
 const isEventInsideSelectionArea = (e: Event): boolean => {
   if (!(e.target instanceof Element)) return false
   const isUI = e.target.closest(
-    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, input, textarea, button"
+    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, #mb-struct-overlay, #mb-struct-picker-banner, input, textarea, button"
   )
   if (isUI) return false
   return true
