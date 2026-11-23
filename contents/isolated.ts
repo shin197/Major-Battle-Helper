@@ -60,7 +60,7 @@ const isolatedFeatures: FeatureDefinition[] = [
   { id: "more-menu", name: "더 나은 로그 출력", init: initLogExport },
   { id: "home-history", name: "홈 방문 기록", init: initHomeHistory, defaultEnabled: true },
   { id: "ai-chat", name: "AI NPC 보조", init: initAiChatBtn },
-  { id: "struct-manager", name: "보드 구조체 관리", init: initStructManager, defaultEnabled: true }
+  { id: "struct-manager", name: "보드 구조체 & 룰 자동화", init: initStructManager, defaultEnabled: true }
 ]
 
 // 실행!

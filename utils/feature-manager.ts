@@ -1,7 +1,22 @@
 // utils/feature-manager.ts
 import { Storage } from "@plasmohq/storage"
 
-const storage = new Storage()
+export const storage = new Storage()
+
+const featureCache = new Map<string, boolean>()
+
+export async function isFeatureEnabled(id: string, defaultEnabled = true): Promise<boolean> {
+  if (featureCache.has(id)) {
+    return featureCache.get(id)!
+  }
+  const isEnabled = (await storage.get<boolean>(`feature:${id}`)) ?? defaultEnabled
+  featureCache.set(id, isEnabled)
+  return isEnabled
+}
+
+export function isFeatureEnabledSync(id: string, defaultEnabled = true): boolean {
+  return featureCache.get(id) ?? defaultEnabled
+}
 
 export interface FeatureDefinition {
   id: string
@@ -22,6 +37,7 @@ export async function loadFeatures(features: FeatureDefinition[]) {
       (await storage.get<boolean>(`feature:${feature.id}`)) ??
       feature.defaultEnabled ??
       true
+    featureCache.set(feature.id, isEnabled)
     if (!isEnabled) {
       console.log(`⏭️ [Feature] '${feature.name}' 비활성화됨`)
       return

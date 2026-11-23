@@ -639,6 +639,14 @@ export default function IndexPopup() {
           onToggle={handleSettingsChange}
         />
         <FeatureToggle
+          id="struct-manager"
+          label="보드 구조체 & 룰 자동화"
+          description={
+            "보드 위의 토큰들을 묶어 관리하는 **구조체**, 꼬리표를 붙이는 **태그**, 조건에 따라 자동으로 동작하는 **트리거** 엔진을 켭니다.\n\n* 코코포리아 상단 헤더에 **구조체 관리(🧩)** 버튼 표시\n* 토큰 다중 선택 우클릭 메뉴에 **'구조체로 등록...'** 추가\n* 태그 시스템 및 규칙 자동화 트리거 활성화"
+          }
+          onToggle={handleSettingsChange}
+        />
+        <FeatureToggle
           id="alt-click"
           label="향상된 마우스 액션"
           description={

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
 import { ccf } from "~core/isolated/ccfolia-api"
+import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 import type {
   BoardStructInstance,
@@ -375,6 +376,7 @@ type ModalOpenRequest =
 let openModalHandler: ((req: ModalOpenRequest) => void) | null = null
 
 export function openStructManagerModal(initialTab: "structs" | "schemas" = "structs") {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
   ensureAppMounted()
   openModalHandler?.({ mode: "manager", initialTab })
 }
@@ -382,6 +384,7 @@ export function openStructManagerModal(initialTab: "structs" | "schemas" = "stru
 export function openStructRegisterFromSelection(
   selectedObjects: Array<{ selectType: string; id: string }>
 ) {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
   ensureAppMounted()
   openModalHandler?.({ mode: "register", selectedObjects })
 }
