@@ -117,6 +117,10 @@ export interface BoardToken {
   label: string
   imageUrl?: string
   memo?: string
+  text?: string
+  tags?: string[]
+  locked?: boolean
+  freezed?: boolean
   active?: boolean
   visible?: boolean
 }
@@ -167,6 +171,7 @@ export interface BoardStructStoreData {
   version: number
   schemas: BoardStructSchema[]
   structs: BoardStructInstance[]
+  registeredTags?: string[]
 }
 
 export interface ResolvedContainerStructHit {

@@ -1,0 +1,249 @@
+import type { BoardTokenType } from "./types"
+
+/**
+ * 현재 태그 부착을 지원하는 보드 토큰 타입
+ * - roomItem (스크린 패널): memo 필드에 [#태그] 형식으로 저장
+ * - roomMarker (마커 패널): text 필드에 [#태그] 형식으로 저장
+ * - roomDeck, roomDice: 태그 불가
+ * - roomCharacter: 추후 캐릭터 params(예: "@tags") 연동 예정
+ */
+export const TAGGABLE_TOKEN_TYPES: BoardTokenType[] = ["roomItem", "roomMarker"]
+
+/**
+ * 추후 캐릭터 토큰 내부용 태그 파라미터 이름 (변경 가능)
+ */
+export const CHARACTER_TAG_PARAM_KEY = "@tags"
+
+export function isTaggableTokenType(type?: BoardTokenType | string | null): boolean {
+  return type === "roomItem" || type === "roomMarker"
+}
+
+export function isTaggableSelectType(selectType?: string | null): boolean {
+  return selectType === "item" || selectType === "marker"
+}
+
+/**
+ * 사용자 입력 문자열("버프", "#버프", "[#버프]")을 표준 태그명("#버프")으로 정규화합니다.
+ */
+export function normalizeTagName(raw: string): string {
+  if (!raw) return ""
+  let cleaned = raw.trim()
+  // 양끝 대괄호 제거
+  if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
+    cleaned = cleaned.slice(1, -1).trim()
+  }
+  // 내부에 남은 대괄호 및 공백 정리
+  cleaned = cleaned.replace(/[\[\]]/g, "").trim()
+  // 앞쪽 # 제거 후 단일 # 부여
+  cleaned = cleaned.replace(/^#+/, "").trim()
+  if (!cleaned) return ""
+  return `#${cleaned}`
+}
+
+/**
+ * 여러 개의 태그가 섞인 입력값(예: "#버프, #화상", "[#버프] [#화상]", "버프 화상")을
+ * 정규화된 고유 태그 배열(["#버프", "#화상"])로 파싱합니다.
+ */
+export function parseTagInputList(rawInput: string): string[] {
+  if (!rawInput || !rawInput.trim()) return []
+  const result: string[] = []
+  const seen = new Set<string>()
+
+  const pushTag = (candidate: string) => {
+    const norm = normalizeTagName(candidate)
+    if (norm && !seen.has(norm)) {
+      seen.add(norm)
+      result.push(norm)
+    }
+  }
+
+  // 1) [#...] 형태가 명시적으로 들어있는 경우 우선 추출
+  let remaining = rawInput
+  const bracketRegex = /\[(#?[^\[\]]+)\]/g
+  let match: RegExpExecArray | null
+  while ((match = bracketRegex.exec(rawInput)) !== null) {
+    pushTag(match[1])
+  }
+  remaining = remaining.replace(bracketRegex, " ")
+
+  // 2) 나머지 텍스트를 쉼표(,) 또는 공백 기준으로 분리하여 추출
+  const parts = remaining.split(/[,\s]+/)
+  for (const part of parts) {
+    if (part.trim()) {
+      pushTag(part)
+    }
+  }
+
+  return result
+}
+
+/**
+ * 표준 태그명("#버프")을 설명란 삽입용 토큰("[#버프]")으로 포맷팅합니다.
+ */
+export function formatTagBracket(tag: string): string {
+  const norm = normalizeTagName(tag)
+  return norm ? `[${norm}]` : ""
+}
+
+/**
+ * 토큰 설명란(memo 또는 text)에서 [#태그] 패턴을 모두 추출하여
+ * 정규화된 고유 태그 배열(["#버프", ...])로 반환합니다.
+ */
+export function extractTagsFromText(text?: string | null): string[] {
+  if (!text || typeof text !== "string") return []
+  const result: string[] = []
+  const seen = new Set<string>()
+  const regex = /\[(#[^\[\]]+)\]/g
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(text)) !== null) {
+    const norm = normalizeTagName(match[1])
+    if (norm && !seen.has(norm)) {
+      seen.add(norm)
+      result.push(norm)
+    }
+  }
+  return result
+}
+
+/**
+ * 텍스트에서 [#태그] 구문을 제거한 순수 설명/이름 문자열을 반환합니다.
+ */
+export function stripTagsFromText(text?: string | null): string {
+  if (!text || typeof text !== "string") return ""
+  return text
+    .replace(/[ \t]*\[#[^\[\]]+\]/g, "")
+    .replace(/\[#[^\[\]]+\][ \t]*/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join(" ")
+    .trim()
+}
+
+/**
+ * 기존 텍스트(memo 또는 text)에 새로운 태그들을 중복 없이 추가한 새 텍스트를 반환합니다.
+ */
+export function addTagsToText(
+  text: string | undefined | null,
+  tagsToAdd: string[]
+): string {
+  const baseText = typeof text === "string" ? text : ""
+  const existing = new Set(extractTagsFromText(baseText))
+
+  const bracketsToAdd: string[] = []
+  for (const rawTag of tagsToAdd) {
+    const norm = normalizeTagName(rawTag)
+    if (norm && !existing.has(norm)) {
+      existing.add(norm)
+      bracketsToAdd.push(`[${norm}]`)
+    }
+  }
+
+  if (bracketsToAdd.length === 0) return baseText
+
+  const appended = bracketsToAdd.join(" ")
+  if (!baseText.trim()) {
+    return appended
+  }
+
+  const needsSpace = !/[\s\n]$/.test(baseText)
+  return `${baseText}${needsSpace ? " " : ""}${appended}`
+}
+
+/**
+ * 기존 텍스트(memo 또는 text)에서 지정한 태그들을 제거한 새 텍스트를 반환합니다.
+ */
+export function removeTagsFromText(
+  text: string | undefined | null,
+  tagsToRemove: string[]
+): string {
+  const baseText = typeof text === "string" ? text : ""
+  if (!baseText) return ""
+
+  const removeSet = new Set(
+    tagsToRemove.map(normalizeTagName).filter((t) => t.length > 0)
+  )
+  if (removeSet.size === 0) return baseText
+
+  const replaced = baseText.replace(/\[(#[^\[\]]+)\]/g, (fullMatch, inner) => {
+    const norm = normalizeTagName(inner)
+    return removeSet.has(norm) ? "" : fullMatch
+  })
+
+  // 줄바꿈 구조는 유지하되, 태그가 빠진 자리의 연속 공백과 빈 줄 끝 공백을 정리
+  return replaced
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+    .join("\n")
+    .replace(/^\n+|\n+$/g, "")
+    .trim()
+}
+
+/**
+ * 기존 텍스트 내 특정 태그 이름을 새 태그 이름으로 변경합니다.
+ */
+export function renameTagInText(
+  text: string | undefined | null,
+  oldTag: string,
+  newTag: string
+): string {
+  const baseText = typeof text === "string" ? text : ""
+  if (!baseText) return ""
+
+  const normOld = normalizeTagName(oldTag)
+  const normNew = normalizeTagName(newTag)
+  if (!normOld || !normNew || normOld === normNew) return baseText
+
+  const hadNewAlready = extractTagsFromText(baseText).includes(normNew)
+  if (hadNewAlready) {
+    // 이미 새 태그를 가지고 있다면 기존 태그만 제거하여 중복 방지
+    return removeTagsFromText(baseText, [normOld])
+  }
+
+  let replacedOnce = false
+  return baseText
+    .replace(/\[(#[^\[\]]+)\]/g, (fullMatch, inner) => {
+      const norm = normalizeTagName(inner)
+      if (norm === normOld) {
+        if (!replacedOnce) {
+          replacedOnce = true
+          return `[${normNew}]`
+        }
+        return ""
+      }
+      return fullMatch
+    })
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+    .join("\n")
+    .trim()
+}
+
+/**
+ * 토큰 객체에서 태그가 저장되는 원본 텍스트 필드 값을 가져옵니다.
+ * - roomItem (스크린 패널): memo
+ * - roomMarker (마커 패널): text
+ */
+export function getTokenTagSourceText(token: {
+  type?: BoardTokenType | string
+  _type?: string
+  memo?: string
+  text?: string
+}): string {
+  const tType = token.type || token._type
+  if (tType === "roomItem") return typeof token.memo === "string" ? token.memo : ""
+  if (tType === "roomMarker") return typeof token.text === "string" ? token.text : ""
+  return ""
+}
+
+/**
+ * 토큰 타입에 맞춰 업데이트할 Firestore 패치 데이터({ memo } 또는 { text })를 생성합니다.
+ */
+export function buildTokenTagPatchData(
+  tokenType: BoardTokenType | string,
+  newSourceText: string
+): Record<string, any> | null {
+  if (tokenType === "roomItem") return { memo: newSourceText }
+  if (tokenType === "roomMarker") return { text: newSourceText }
+  return null
+}

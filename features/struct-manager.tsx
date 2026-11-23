@@ -4,6 +4,17 @@ import { createRoot, type Root } from "react-dom/client"
 import { ccf } from "~core/isolated/ccfolia-api"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
+import {
+  addTagsToText,
+  buildTokenTagPatchData,
+  formatTagBracket,
+  getTokenTagSourceText,
+  isTaggableTokenType,
+  normalizeTagName,
+  parseTagInputList,
+  removeTagsFromText,
+  renameTagInText
+} from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructPartRef,
@@ -370,12 +381,13 @@ function ensureStyles() {
 // ══════════════════════════════════════════════════════════════
 
 type ModalOpenRequest =
-  | { mode: "manager"; initialTab?: "structs" | "schemas" }
+  | { mode: "manager"; initialTab?: "structs" | "schemas" | "tags" }
   | { mode: "register"; selectedObjects: Array<{ selectType: string; id: string }> }
+  | { mode: "batch-tags"; selectedObjects: Array<{ selectType: string; id: string }> }
 
 let openModalHandler: ((req: ModalOpenRequest) => void) | null = null
 
-export function openStructManagerModal(initialTab: "structs" | "schemas" = "structs") {
+export function openStructManagerModal(initialTab: "structs" | "schemas" | "tags" = "structs") {
   if (!isFeatureEnabledSync("struct-manager", true)) return
   ensureAppMounted()
   openModalHandler?.({ mode: "manager", initialTab })
@@ -387,6 +399,14 @@ export function openStructRegisterFromSelection(
   if (!isFeatureEnabledSync("struct-manager", true)) return
   ensureAppMounted()
   openModalHandler?.({ mode: "register", selectedObjects })
+}
+
+export function openTagBatchFromSelection(
+  selectedObjects: Array<{ selectType: string; id: string }>
+) {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
+  ensureAppMounted()
+  openModalHandler?.({ mode: "batch-tags", selectedObjects })
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -409,16 +429,18 @@ interface PointerDragState {
 
 function StructManagerApp() {
   const [isOpen, setIsOpen] = useState(false)
-  const [viewMode, setViewMode] = useState<"manager" | "register">("manager")
-  const [activeTab, setActiveTab] = useState<"structs" | "schemas">("structs")
+  const [viewMode, setViewMode] = useState<"manager" | "register" | "batch-tags">("manager")
+  const [activeTab, setActiveTab] = useState<"structs" | "schemas" | "tags">("structs")
 
   const [storeData, setStoreData] = useState<BoardStructStoreData>({
     version: 1,
     schemas: [],
-    structs: []
+    structs: [],
+    registeredTags: []
   })
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedBoardStruct>>({})
   const [allTokens, setAllTokens] = useState<BoardToken[]>([])
+  const [allTokensWithHidden, setAllTokensWithHidden] = useState<BoardToken[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
 
@@ -426,6 +448,16 @@ function StructManagerApp() {
   const [selectedStructId, setSelectedStructId] = useState<string>("")
   const [selectedSchemaId, setSelectedSchemaId] = useState<string>("")
   const [schemaFilterId, setSchemaFilterId] = useState<string>("ALL")
+
+  // 태그 관리 탭 & 우클릭 태그 일괄 편집 상태
+  const [selectedTag, setSelectedTag] = useState<string>("")
+  const [newTagInput, setNewTagInput] = useState<string>("")
+  const [attachTokenId, setAttachTokenId] = useState<string>("")
+  const [inlineTokenTagInputs, setInlineTokenTagInputs] = useState<Record<string, string>>({})
+  const [batchSelectedObjects, setBatchSelectedObjects] = useState<
+    Array<{ selectType: string; id: string }>
+  >([])
+  const [batchTagInput, setBatchTagInput] = useState<string>("")
 
   // 다중 선택 등록 모드 상태
   const [regTokens, setRegTokens] = useState<BoardToken[]>([])
@@ -514,9 +546,10 @@ function StructManagerApp() {
   const refreshFromBoard = useCallback(async (overrideStore?: BoardStructStoreData) => {
     setIsLoading(true)
     try {
-      const [loadedStore, tokensList] = await Promise.all([
+      const [loadedStore, tokensList, fullTokensList] = await Promise.all([
         overrideStore ? Promise.resolve(overrideStore) : ccf.structs.loadStore(),
-        ccf.structs.getNormalizedTokens()
+        ccf.structs.getNormalizedTokens(false),
+        ccf.structs.getNormalizedTokens(true)
       ])
       const resolved = await ccf.structs.resolveAll(loadedStore)
       const rMap: Record<string, ResolvedBoardStruct> = {}
@@ -524,8 +557,9 @@ function StructManagerApp() {
 
       setStoreData(loadedStore)
       setAllTokens(tokensList)
+      setAllTokensWithHidden(fullTokensList)
       setResolvedMap(rMap)
-      return { loadedStore, tokensList, rMap }
+      return { loadedStore, tokensList, fullTokensList, rMap }
     } finally {
       setIsLoading(false)
     }
@@ -571,6 +605,10 @@ function StructManagerApp() {
           setRegParts({})
         }
         setViewMode("register")
+      } else if (req.mode === "batch-tags") {
+        setBatchSelectedObjects(req.selectedObjects)
+        setBatchTagInput("")
+        setViewMode("batch-tags")
       } else {
         setViewMode("manager")
         setActiveTab(req.initialTab || "structs")
@@ -973,6 +1011,402 @@ function StructManagerApp() {
     [selectedStruct?.id, storeData.structs]
   )
 
+  // ── 태그 시스템 집계 및 조작 핸들러 ──
+  // 태그를 붙일 수 있는 모든 토큰 (스크린 패널, 마커 패널 — 숨겨진 스크린 패널 포함)
+  const taggableTokens = useMemo(
+    () => allTokensWithHidden.filter((t) => isTaggableTokenType(t.type)),
+    [allTokensWithHidden]
+  )
+
+  // 태그별 소속 토큰 맵 (등록된 태그 + 토큰에서 발견된 태그 통합)
+  const tokensByTag = useMemo(() => {
+    const map = new Map<string, BoardToken[]>()
+    for (const regTag of storeData.registeredTags || []) {
+      const norm = normalizeTagName(regTag)
+      if (norm && !map.has(norm)) map.set(norm, [])
+    }
+    for (const tk of taggableTokens) {
+      for (const tg of tk.tags || []) {
+        const norm = normalizeTagName(tg)
+        if (!norm) continue
+        const arr = map.get(norm)
+        if (arr) arr.push(tk)
+        else map.set(norm, [tk])
+      }
+    }
+    return map
+  }, [storeData.registeredTags, taggableTokens])
+
+  const allTagNames = useMemo(() => Array.from(tokensByTag.keys()), [tokensByTag])
+
+  const allTaggedTokens = useMemo(
+    () => taggableTokens.filter((t) => (t.tags?.length || 0) > 0),
+    [taggableTokens]
+  )
+
+  // 선택된 태그가 유효하지 않을 때 자동 보정
+  useEffect(() => {
+    if (selectedTag === "__ALL__") return
+    if (selectedTag && tokensByTag.has(selectedTag)) return
+    if (allTagNames.length > 0) {
+      setSelectedTag(allTagNames[0])
+    } else {
+      setSelectedTag("__ALL__")
+    }
+  }, [allTagNames, selectedTag, tokensByTag])
+
+  const activeTagTokens = useMemo(() => {
+    if (selectedTag === "__ALL__") return allTaggedTokens
+    return tokensByTag.get(selectedTag) || []
+  }, [selectedTag, allTaggedTokens, tokensByTag])
+
+  // 우클릭 다중 선택 태그 일괄 편집 대상 토큰들
+  const batchTargetInfo = useMemo(() => {
+    const idSet = new Set(batchSelectedObjects.map((o) => o.id))
+    const matchedAll = allTokensWithHidden.filter((t) => idSet.has(t.id))
+    const taggable = matchedAll.filter((t) => isTaggableTokenType(t.type))
+    const excludedCount = batchSelectedObjects.length - taggable.length
+
+    const tagCounts = new Map<string, number>()
+    for (const tk of taggable) {
+      for (const tg of tk.tags || []) {
+        tagCounts.set(tg, (tagCounts.get(tg) || 0) + 1)
+      }
+    }
+    const sharedTags = Array.from(tagCounts.entries())
+      .map(([tag, count]) => ({ tag, count, total: taggable.length }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+
+    return { taggable, excludedCount, sharedTags }
+  }, [batchSelectedObjects, allTokensWithHidden])
+
+  // 대상 토큰들에 태그 일괄 추가
+  const handleAddTagsToTokens = useCallback(
+    async (targets: BoardToken[], rawInputOrTags: string | string[]) => {
+      const tags = Array.isArray(rawInputOrTags)
+        ? rawInputOrTags.flatMap((x) => parseTagInputList(x))
+        : parseTagInputList(rawInputOrTags)
+      if (tags.length === 0) {
+        showToast("❗ 추가할 태그를 입력해주세요. (예: #버프)")
+        return false
+      }
+
+      const validTargets = targets.filter((t) => isTaggableTokenType(t.type))
+      if (validTargets.length === 0) {
+        showToast("❗ 태그를 붙일 수 있는 토큰(스크린 패널, 마커 패널)이 없습니다.")
+        return false
+      }
+
+      const updates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+      for (const tk of validTargets) {
+        const curText = getTokenTagSourceText(tk)
+        const nextText = addTagsToText(curText, tags)
+        if (nextText !== curText) {
+          const patchData = buildTokenTagPatchData(tk.type, nextText)
+          if (patchData) {
+            updates.push({ id: tk.id, _type: tk.type, data: patchData })
+          }
+        }
+      }
+
+      // 등록된 태그 목록에도 자동 반영
+      const curReg = new Set((storeData.registeredTags || []).map(normalizeTagName).filter(Boolean))
+      let regChanged = false
+      for (const tg of tags) {
+        if (!curReg.has(tg)) {
+          curReg.add(tg)
+          regChanged = true
+        }
+      }
+      const nextStore = regChanged
+        ? { ...storeData, registeredTags: Array.from(curReg) }
+        : storeData
+
+      if (updates.length === 0) {
+        if (regChanged) {
+          await ccf.structs.saveStore(nextStore).catch(() => {})
+          await refreshFromBoard(nextStore)
+        }
+        showToast(`ℹ️ 선택한 토큰에 이미 해당 태그(${tags.join(", ")})가 모두 존재합니다.`)
+        return true
+      }
+
+      try {
+        await ccf.tokens.patchBulk(updates)
+        if (regChanged) {
+          await ccf.structs.saveStore(nextStore).catch(() => {})
+        }
+        await refreshFromBoard(nextStore)
+        showToast(
+          `✅ ${updates.length}개 토큰에 태그(${tags.map(formatTagBracket).join(" ")})를 추가했습니다.`
+        )
+        return true
+      } catch (err: any) {
+        console.error("[MBH Tags] 태그 추가 실패:", err)
+        showToast(`❗ 태그 추가 중 오류가 발생했습니다.`)
+        return false
+      }
+    },
+    [storeData, refreshFromBoard]
+  )
+
+  // 대상 토큰들에서 태그 일괄 제거
+  const handleRemoveTagsFromTokens = useCallback(
+    async (targets: BoardToken[], rawInputOrTags: string | string[]) => {
+      const tags = Array.isArray(rawInputOrTags)
+        ? rawInputOrTags.flatMap((x) => parseTagInputList(x))
+        : parseTagInputList(rawInputOrTags)
+      if (tags.length === 0) {
+        showToast("❗ 제거할 태그를 입력하거나 선택해주세요.")
+        return false
+      }
+
+      const validTargets = targets.filter((t) => isTaggableTokenType(t.type))
+      if (validTargets.length === 0) return false
+
+      const updates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+      for (const tk of validTargets) {
+        const curText = getTokenTagSourceText(tk)
+        const nextText = removeTagsFromText(curText, tags)
+        if (nextText !== curText) {
+          const patchData = buildTokenTagPatchData(tk.type, nextText)
+          if (patchData) {
+            updates.push({ id: tk.id, _type: tk.type, data: patchData })
+          }
+        }
+      }
+
+      if (updates.length === 0) {
+        showToast(`ℹ️ 선택한 토큰 중 해당 태그(${tags.join(", ")})를 가진 토큰이 없습니다.`)
+        return false
+      }
+
+      try {
+        await ccf.tokens.patchBulk(updates)
+        await refreshFromBoard(storeData)
+        showToast(
+          `🗑️ ${updates.length}개 토큰에서 태그(${tags.map(formatTagBracket).join(" ")})를 제거했습니다.`
+        )
+        return true
+      } catch (err: any) {
+        console.error("[MBH Tags] 태그 제거 실패:", err)
+        showToast(`❗ 태그 제거 중 오류가 발생했습니다.`)
+        return false
+      }
+    },
+    [storeData, refreshFromBoard]
+  )
+
+  // 태그 관리 탭에서 새 태그 등록
+  const handleRegisterNewTag = async () => {
+    const parsed = parseTagInputList(newTagInput)
+    if (parsed.length === 0) {
+      showToast("❗ 등록할 태그 이름을 입력해주세요. (예: #버프, #2페이즈)")
+      return
+    }
+    const existingSet = new Set(
+      (storeData.registeredTags || []).map(normalizeTagName).filter(Boolean)
+    )
+    for (const tg of parsed) existingSet.add(tg)
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      registeredTags: Array.from(existingSet)
+    }
+    setNewTagInput("")
+    setSelectedTag(parsed[0])
+    await persistStore(
+      nextStore,
+      `🏷️ 태그(${parsed.map(formatTagBracket).join(" ")})가 등록되었습니다.`
+    )
+  }
+
+  // 태그 이름 일괄 변경 (모든 토큰의 설명란 및 등록 목록 치환)
+  const handleRenameTagEverywhere = async (oldTag: string) => {
+    const input = window.prompt(
+      `'${oldTag}' 태그의 새 이름을 입력하세요.\n(이 태그를 가진 모든 토큰의 설명란에서 일괄 변경됩니다.)`,
+      oldTag
+    )
+    if (!input || !input.trim()) return
+    const newTag = normalizeTagName(input)
+    if (!newTag || newTag === oldTag) return
+
+    const affected = tokensByTag.get(oldTag) || []
+    const updates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+    for (const tk of affected) {
+      const curText = getTokenTagSourceText(tk)
+      const nextText = renameTagInText(curText, oldTag, newTag)
+      if (nextText !== curText) {
+        const patchData = buildTokenTagPatchData(tk.type, nextText)
+        if (patchData) {
+          updates.push({ id: tk.id, _type: tk.type, data: patchData })
+        }
+      }
+    }
+
+    const nextReg = Array.from(
+      new Set(
+        (storeData.registeredTags || [])
+          .map(normalizeTagName)
+          .filter(Boolean)
+          .map((t) => (t === oldTag ? newTag : t))
+      )
+    )
+    if (!nextReg.includes(newTag)) nextReg.push(newTag)
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      registeredTags: nextReg
+    }
+
+    try {
+      if (updates.length > 0) {
+        await ccf.tokens.patchBulk(updates)
+      }
+      await ccf.structs.saveStore(nextStore).catch(() => {})
+      setSelectedTag(newTag)
+      await refreshFromBoard(nextStore)
+      showToast(`✅ '${oldTag}' 태그를 '${newTag}'(으)로 변경했습니다. (토큰 ${updates.length}개 반영)`)
+    } catch (err) {
+      console.error("[MBH Tags] 태그 이름 변경 오류:", err)
+      showToast("❗ 태그 이름 변경 중 오류가 발생했습니다.")
+    }
+  }
+
+  // 특정 태그 완전히 삭제 (모든 토큰에서 제거 + 등록 목록에서도 제거)
+  const handleDeleteTagEverywhere = async (targetTag: string) => {
+    const affected = tokensByTag.get(targetTag) || []
+    const msg =
+      affected.length > 0
+        ? `'${targetTag}' 태그를 보유한 모든 토큰(${affected.length}개)에서 태그를 제거하고 삭제하시겠습니까?`
+        : `'${targetTag}' 태그를 목록에서 삭제하시겠습니까?`
+    if (!confirm(msg)) return
+
+    const updates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+    for (const tk of affected) {
+      const curText = getTokenTagSourceText(tk)
+      const nextText = removeTagsFromText(curText, [targetTag])
+      if (nextText !== curText) {
+        const patchData = buildTokenTagPatchData(tk.type, nextText)
+        if (patchData) {
+          updates.push({ id: tk.id, _type: tk.type, data: patchData })
+        }
+      }
+    }
+
+    const nextReg = (storeData.registeredTags || [])
+      .map(normalizeTagName)
+      .filter((t) => t && t !== targetTag)
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      registeredTags: nextReg
+    }
+
+    try {
+      if (updates.length > 0) {
+        await ccf.tokens.patchBulk(updates)
+      }
+      await ccf.structs.saveStore(nextStore).catch(() => {})
+      await refreshFromBoard(nextStore)
+      showToast(`🗑️ '${targetTag}' 태그를 삭제했습니다.`)
+    } catch (err) {
+      console.error("[MBH Tags] 태그 삭제 오류:", err)
+      showToast("❗ 태그 삭제 중 오류가 발생했습니다.")
+    }
+  }
+
+  // 태그를 가진 토큰들 대상 일괄 조작 (선택하기, 나타나기, 숨기기, 위치 고정/해제, 크기 고정/해제)
+  const handleBulkManipulateTokens = useCallback(
+    async (
+      targets: BoardToken[],
+      action: "select" | "show" | "hide" | "lock" | "unlock" | "freeze" | "unfreeze",
+      closeModalOnSelect = true
+    ) => {
+      if (targets.length === 0) {
+        showToast("❗ 조작할 대상 토큰이 없습니다.")
+        return
+      }
+
+      if (action === "select") {
+        const visibleTargets = targets.filter((t) => t.visible !== false)
+        if (visibleTargets.length === 0) {
+          showToast(
+            "❗ 현재 보드 위에 표시 중인 토큰이 없습니다. (숨겨진 스크린 패널은 먼저 '나타나기'를 실행해주세요)"
+          )
+          return
+        }
+        const objectsToSelect = visibleTargets.map((t) => ({
+          selectType: t.type === "roomItem" ? "item" : "marker",
+          id: t.id
+        }))
+        await ccf.setSelectedObjects(objectsToSelect)
+        showToast(`🎯 ${objectsToSelect.length}개의 토큰을 보드에서 선택했습니다.`)
+        if (closeModalOnSelect) {
+          setIsOpen(false)
+        }
+        return
+      }
+
+      if (action === "show" || action === "hide") {
+        const screenPanels = targets.filter((t) => t.type === "roomItem")
+        if (screenPanels.length === 0) {
+          showToast("❗ 숨기기/나타나기는 스크린 패널에만 적용됩니다.")
+          return
+        }
+        const nextActive = action === "show"
+        const updates = screenPanels.map((t) => ({
+          id: t.id,
+          _type: "roomItem",
+          data: { active: nextActive }
+        }))
+        await ccf.tokens.patchBulk(updates)
+        await refreshFromBoard(storeData)
+        showToast(
+          nextActive
+            ? `👁️ 스크린 패널 ${updates.length}개를 보드에 나타냈습니다.`
+            : `🙈 스크린 패널 ${updates.length}개를 보드에서 숨겼습니다.`
+        )
+        return
+      }
+
+      if (action === "lock" || action === "unlock") {
+        const nextLocked = action === "lock"
+        const updates = targets.map((t) => ({
+          id: t.id,
+          _type: t.type,
+          data: { locked: nextLocked }
+        }))
+        await ccf.tokens.patchBulk(updates)
+        await refreshFromBoard(storeData)
+        showToast(
+          nextLocked
+            ? `🔒 ${updates.length}개의 토큰 위치를 고정했습니다.`
+            : `🔓 ${updates.length}개의 토큰 위치 고정을 해제했습니다.`
+        )
+        return
+      }
+
+      if (action === "freeze" || action === "unfreeze") {
+        const nextFreezed = action === "freeze"
+        const updates = targets.map((t) => ({
+          id: t.id,
+          _type: t.type,
+          data: { freezed: nextFreezed }
+        }))
+        await ccf.tokens.patchBulk(updates)
+        await refreshFromBoard(storeData)
+        showToast(
+          nextFreezed
+            ? `📐 ${updates.length}개의 토큰 크기를 고정했습니다.`
+            : `🔓 ${updates.length}개의 토큰 크기 고정을 해제했습니다.`
+        )
+        return
+      }
+    },
+    [storeData, refreshFromBoard]
+  )
+
   if (!isOpen) return null
 
   // ── 보드 픽커 모드 렌더링 (모달 숨김 + 호버 하이라이트 & 배너 표시) ──
@@ -1066,7 +1500,11 @@ function StructManagerApp() {
             <div className="mb-st-title">
               <span dangerouslySetInnerHTML={{ __html: PUZZLE_SVG }} style={{ display: "flex" }} />
               <span>
-                {viewMode === "register" ? "선택한 토큰으로 구조체 등록" : "보드 구조체 관리"}
+                {viewMode === "register"
+                  ? "선택한 토큰으로 구조체 등록"
+                  : viewMode === "batch-tags"
+                    ? "선택한 토큰 태그 일괄 추가 / 제거"
+                    : "보드 구조체 관리"}
               </span>
             </div>
 
@@ -1083,6 +1521,12 @@ function StructManagerApp() {
                   onClick={() => setActiveTab("schemas")}
                 >
                   스키마 정의 ({storeData.schemas.length})
+                </button>
+                <button
+                  className={`mb-st-tab ${activeTab === "tags" ? "active" : ""}`}
+                  onClick={() => setActiveTab("tags")}
+                >
+                  태그 관리 ({allTagNames.length})
                 </button>
               </div>
             )}
@@ -1548,7 +1992,7 @@ function StructManagerApp() {
               })}
             </div>
           </div>
-        ) : activeTab === "structs" ? (
+        ) : viewMode === "manager" && activeTab === "structs" ? (
           /* ── 탭 1: 구조체 관리 (스키마별 필터 및 그룹화 지원) ── */
           <div className="mb-st-body">
             <div className="mb-st-sidebar">
@@ -2431,7 +2875,7 @@ function StructManagerApp() {
               )}
             </div>
           </div>
-        ) : (
+        ) : viewMode === "manager" && activeTab === "schemas" ? (
           /* ── 탭 2: 스키마 정의 (키/레이블 통합, 다중 파츠, 토큰/구조체 구분) ── */
           <div className="mb-st-body">
             <div className="mb-st-sidebar">
@@ -2870,6 +3314,929 @@ function StructManagerApp() {
               )}
             </div>
           </div>
+        ) : viewMode === "batch-tags" ? (
+          /* ── 우클릭 다중 선택: 태그 일괄 추가 / 제거 모드 ── */
+          <div className="mb-st-body">
+            {/* 좌측: 선택된 대상 토큰 목록 */}
+            <div className="mb-st-sidebar" style={{ width: "295px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#93c5fd" }}>
+                  태그 대상 토큰 ({batchTargetInfo.taggable.length}개)
+                </span>
+                <span style={{ fontSize: "11px", color: "#94a3b8" }}>스크린 · 마커 패널</span>
+              </div>
+
+              {batchTargetInfo.excludedCount > 0 && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "#fcd34d",
+                    background: "rgba(245,158,11,.12)",
+                    border: "1px solid rgba(245,158,11,.3)",
+                    borderRadius: "6px",
+                    padding: "6px 8px",
+                    lineHeight: 1.4
+                  }}
+                >
+                  ℹ️ 태그를 붙일 수 없는 토큰(캐릭터/덱/주사위) {batchTargetInfo.excludedCount}개는
+                  대상에서 제외되었습니다.
+                </div>
+              )}
+
+              {batchTargetInfo.taggable.length > 0 && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "5px",
+                    paddingBottom: "6px",
+                    borderBottom: "1px solid rgba(255,255,255,.08)"
+                  }}
+                >
+                  <button
+                    className="mb-st-btn"
+                    style={{ fontSize: "11px", padding: "4px 8px" }}
+                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "show")}
+                  >
+                    👁️ 모두 나타나기
+                  </button>
+                  <button
+                    className="mb-st-btn"
+                    style={{ fontSize: "11px", padding: "4px 8px" }}
+                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "hide")}
+                  >
+                    🙈 모두 숨기기
+                  </button>
+                  <button
+                    className="mb-st-btn"
+                    style={{ fontSize: "11px", padding: "4px 8px" }}
+                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "lock")}
+                  >
+                    🔒 위치 고정
+                  </button>
+                  <button
+                    className="mb-st-btn"
+                    style={{ fontSize: "11px", padding: "4px 8px" }}
+                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "unlock")}
+                  >
+                    🔓 고정 해제
+                  </button>
+                </div>
+              )}
+
+              {batchTargetInfo.taggable.length === 0 ? (
+                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "8px" }}>
+                  선택된 토큰 중 태그를 붙일 수 있는 스크린 패널이나 마커 패널이 없습니다.
+                </div>
+              ) : (
+                batchTargetInfo.taggable.map((tk) => (
+                  <div
+                    key={tk.id}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "6px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      background: "rgba(255,255,255,.03)",
+                      border: "1px solid rgba(255,255,255,.08)"
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: "12.5px",
+                            fontWeight: 600,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          {tokenDisplayName(tk)}
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px" }}>
+                          <span
+                            className="mb-st-badge"
+                            style={{
+                              fontSize: "10px",
+                              color: TOKEN_TYPE_COLORS[tk.type],
+                              border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
+                            }}
+                          >
+                            {TOKEN_TYPE_LABELS[tk.type]}
+                          </span>
+                          <span style={{ fontSize: "10px", color: "#64748b" }}>
+                            {tk.type === "roomItem" ? "memo" : "text"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 개별 토큰 보유 태그 칩 */}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                      {(tk.tags || []).length === 0 ? (
+                        <span style={{ fontSize: "11px", color: "#64748b" }}>부착된 태그 없음</span>
+                      ) : (
+                        (tk.tags || []).map((tg) => (
+                          <span
+                            key={tg}
+                            className="mb-st-badge"
+                            style={{
+                              background: "rgba(56,189,248,.15)",
+                              border: "1px solid rgba(56,189,248,.4)",
+                              color: "#bae6fd",
+                              gap: "4px"
+                            }}
+                          >
+                            <span>{tg}</span>
+                            <button
+                              type="button"
+                              title={`이 토큰에서 '${tg}' 태그 제거`}
+                              onClick={() => handleRemoveTagsFromTokens([tk], [tg])}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                color: "#fca5a5",
+                                cursor: "pointer",
+                                padding: "0 2px",
+                                fontSize: "12px",
+                                lineHeight: 1
+                              }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* 우측: 일괄 태그 추가 / 제거 컨트롤 */}
+            <div className="mb-st-main">
+              <div className="mb-st-card">
+                <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#93c5fd" }}>
+                  🏷️ 태그 일괄 추가 / 제거
+                </div>
+                <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                  입력한 태그가 선택된 스크린 패널의 <code>memo</code>란과 마커 패널의 <code>text</code>란에{" "}
+                  <code>[#태그]</code> 형식으로 일괄 추가되거나 제거됩니다. (쉼표 또는 공백으로 여러 개 동시 입력 가능)
+                </div>
+                <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+                  <input
+                    className="mb-st-input"
+                    style={{ flex: 1 }}
+                    value={batchTagInput}
+                    onChange={(e) => setBatchTagInput(e.target.value)}
+                    onKeyDown={async (e) => {
+                      if (e.key === "Enter" && batchTagInput.trim()) {
+                        e.preventDefault()
+                        const ok = await handleAddTagsToTokens(
+                          batchTargetInfo.taggable,
+                          batchTagInput
+                        )
+                        if (ok) setBatchTagInput("")
+                      }
+                    }}
+                    placeholder="예: #버프, #화상 (또는 버프 화상)"
+                  />
+                  <button
+                    className="mb-st-btn mb-st-btn-primary"
+                    onClick={async () => {
+                      const ok = await handleAddTagsToTokens(
+                        batchTargetInfo.taggable,
+                        batchTagInput
+                      )
+                      if (ok) setBatchTagInput("")
+                    }}
+                  >
+                    + 전체에 추가
+                  </button>
+                  <button
+                    className="mb-st-btn mb-st-btn-danger"
+                    onClick={async () => {
+                      const ok = await handleRemoveTagsFromTokens(
+                        batchTargetInfo.taggable,
+                        batchTagInput
+                      )
+                      if (ok) setBatchTagInput("")
+                    }}
+                  >
+                    − 전체에서 제거
+                  </button>
+                </div>
+              </div>
+
+              {/* 현재 선택된 토큰들이 보유한 태그 일괄 제어 */}
+              <div className="mb-st-card">
+                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                  현재 선택된 토큰들이 보유한 태그 ({batchTargetInfo.sharedTags.length}종)
+                </div>
+                {batchTargetInfo.sharedTags.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#64748b", padding: "6px 0" }}>
+                    현재 선택된 토큰들에 부착된 태그가 없습니다. 위 입력창이나 아래 추천 태그에서 추가해보세요.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                    {batchTargetInfo.sharedTags.map(({ tag, count, total }) => {
+                      const isAll = count === total
+                      return (
+                        <div
+                          key={tag}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "8px 12px",
+                            borderRadius: "7px",
+                            background: "rgba(15,23,42,.55)",
+                            border: "1px solid rgba(255,255,255,.08)"
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <span
+                              className="mb-st-badge"
+                              style={{
+                                background: "rgba(56,189,248,.18)",
+                                border: "1px solid rgba(56,189,248,.45)",
+                                color: "#e0f2fe",
+                                fontSize: "12.5px",
+                                padding: "3px 10px"
+                              }}
+                            >
+                              🏷️ {tag}
+                            </span>
+                            <span style={{ fontSize: "11.5px", color: "#64748b" }}>
+                              ({formatTagBracket(tag)})
+                            </span>
+                            <span
+                              className="mb-st-badge"
+                              style={{
+                                background: isAll
+                                  ? "rgba(16,185,129,.18)"
+                                  : "rgba(245,158,11,.18)",
+                                color: isAll ? "#6ee7b7" : "#fcd34d"
+                              }}
+                            >
+                              {isAll ? `전체 보유 (${count}/${total})` : `일부 보유 (${count}/${total})`}
+                            </span>
+                          </div>
+
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            {!isAll && (
+                              <button
+                                className="mb-st-btn mb-st-btn-pick"
+                                style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                                onClick={() =>
+                                  handleAddTagsToTokens(batchTargetInfo.taggable, [tag])
+                                }
+                              >
+                                + 전원 부착
+                              </button>
+                            )}
+                            <button
+                              className="mb-st-btn mb-st-btn-danger"
+                              style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                              onClick={() =>
+                                handleRemoveTagsFromTokens(batchTargetInfo.taggable, [tag])
+                              }
+                            >
+                              − 전원 제거
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 방에 등록된 기존 태그 빠른 클릭 팔레트 */}
+              <div className="mb-st-card">
+                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                  방에 존재하는 태그 빠른 부착 ({allTagNames.length}개)
+                </div>
+                {allTagNames.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#64748b" }}>
+                    아직 방에 등록되거나 발견된 태그가 없습니다.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {allTagNames.map((tg) => (
+                      <button
+                        key={tg}
+                        type="button"
+                        className="mb-st-btn"
+                        style={{
+                          padding: "5px 10px",
+                          fontSize: "12px",
+                          background: "rgba(59,130,246,.14)",
+                          borderColor: "rgba(59,130,246,.4)",
+                          color: "#bfdbfe"
+                        }}
+                        onClick={() => handleAddTagsToTokens(batchTargetInfo.taggable, [tg])}
+                        title={`선택된 모든 토큰에 '${tg}' 태그 추가`}
+                      >
+                        + {tg}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ── 탭 3: 태그 관리 (태그 생성/삭제, 토큰 부착/해제, 태그별 토큰 일괄 조작) ── */
+          <div className="mb-st-body">
+            {/* 좌측 사이드바: 새 태그 등록 + 태그 목록 */}
+            <div className="mb-st-sidebar">
+              <div style={{ display: "flex", gap: "5px" }}>
+                <input
+                  className="mb-st-input"
+                  style={{ flex: 1, fontSize: "12px", padding: "6px 8px" }}
+                  value={newTagInput}
+                  onChange={(e) => setNewTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      void handleRegisterNewTag()
+                    }
+                  }}
+                  placeholder="#새태그 입력 (예: #버프)"
+                />
+                <button
+                  className="mb-st-btn mb-st-btn-primary"
+                  style={{ padding: "6px 10px", whiteSpace: "nowrap" }}
+                  onClick={handleRegisterNewTag}
+                >
+                  + 추가
+                </button>
+              </div>
+
+              <button
+                className={`mb-st-list-item ${selectedTag === "__ALL__" ? "active" : ""}`}
+                onClick={() => setSelectedTag("__ALL__")}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <span style={{ fontWeight: 700, fontSize: "13px", color: "#e2e8f0" }}>
+                    📋 태그 보유 토큰 전체
+                  </span>
+                  <span className="mb-st-badge">{allTaggedTokens.length}개</span>
+                </div>
+                <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                  전체 태그 가능 토큰 {taggableTokens.length}개 중 {allTaggedTokens.length}개 보유
+                </div>
+              </button>
+
+              <div className="mb-st-group-header">
+                <span>태그 목록 ({allTagNames.length})</span>
+              </div>
+
+              {allTagNames.length === 0 ? (
+                <div style={{ fontSize: "12px", color: "#64748b", padding: "10px 4px", lineHeight: 1.5 }}>
+                  등록된 태그가 없습니다. 위 입력창에서 새 태그를 추가하거나, 스크린 패널의{" "}
+                  <code>memo</code> 또는 마커 패널의 <code>text</code>에 <code>[#태그]</code>를 입력해보세요.
+                </div>
+              ) : (
+                allTagNames.map((tg) => {
+                  const list = tokensByTag.get(tg) || []
+                  const visCnt = list.filter((t) => t.visible !== false).length
+                  const hidCnt = list.length - visCnt
+                  return (
+                    <button
+                      key={tg}
+                      className={`mb-st-list-item ${selectedTag === tg ? "active" : ""}`}
+                      onClick={() => setSelectedTag(tg)}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "6px"
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            fontSize: "13.5px",
+                            color: "#7dd3fc",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          🏷️ {tg}
+                        </span>
+                        <span className="mb-st-badge">{list.length}개</span>
+                      </div>
+                      <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                        표기: <code>{formatTagBracket(tg)}</code> · 표시 {visCnt}개
+                        {hidCnt > 0 ? ` / 숨김 ${hidCnt}개` : ""}
+                      </div>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+
+            {/* 우측 메인: 선택된 태그의 일괄 조작 및 소속 토큰 관리 */}
+            <div className="mb-st-main">
+              {selectedTag && selectedTag !== "__ALL__" ? (
+                <>
+                  {/* 1. 선택된 태그 헤더 */}
+                  <div
+                    className="mb-st-card"
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between"
+                    }}
+                  >
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                        <span style={{ fontSize: "18px", fontWeight: 800, color: "#38bdf8" }}>
+                          🏷️ {selectedTag}
+                        </span>
+                        <span
+                          className="mb-st-badge"
+                          style={{
+                            background: "rgba(56,189,248,.14)",
+                            border: "1px solid rgba(56,189,248,.35)",
+                            color: "#bae6fd",
+                            fontFamily: "monospace",
+                            fontSize: "12px"
+                          }}
+                        >
+                          {formatTagBracket(selectedTag)}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                        스크린 패널의 <code>memo</code>란 또는 마커 패널의 <code>text</code>란에{" "}
+                        <code>{formatTagBracket(selectedTag)}</code>가 포함된 토큰들입니다.
+                      </span>
+                    </div>
+
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        className="mb-st-btn"
+                        onClick={() => handleRenameTagEverywhere(selectedTag)}
+                      >
+                        ✏️ 이름 변경
+                      </button>
+                      <button
+                        className="mb-st-btn mb-st-btn-danger"
+                        onClick={() => handleDeleteTagEverywhere(selectedTag)}
+                      >
+                        🗑️ 태그 삭제
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 2. 태그 보유 토큰 일괄 조작 패널 */}
+                  {(() => {
+                    const screenPanels = activeTagTokens.filter((t) => t.type === "roomItem")
+                    const markerPanels = activeTagTokens.filter((t) => t.type === "roomMarker")
+                    const visibleCount = activeTagTokens.filter((t) => t.visible !== false).length
+                    const hiddenScreenCount = screenPanels.filter((t) => t.visible === false).length
+                    const visibleScreenCount = screenPanels.length - hiddenScreenCount
+
+                    return (
+                      <div className="mb-st-card">
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between"
+                          }}
+                        >
+                          <span style={{ fontSize: "13px", fontWeight: 700, color: "#93c5fd" }}>
+                            ⚡ '{selectedTag}' 태그 토큰 일괄 조작
+                          </span>
+                          <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                            총 {activeTagTokens.length}개 (스크린 패널 {screenPanels.length}개 · 마커 패널{" "}
+                            {markerPanels.length}개)
+                          </span>
+                        </div>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "2px" }}>
+                          <button
+                            className="mb-st-btn mb-st-btn-primary"
+                            disabled={visibleCount === 0}
+                            onClick={() =>
+                              handleBulkManipulateTokens(activeTagTokens, "select", true)
+                            }
+                            title="현재 보드 위에 표시 중인 이 태그의 모든 토큰을 선택합니다."
+                          >
+                            🎯 보드에서 모두 선택 ({visibleCount})
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={screenPanels.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "show")}
+                            title="숨김(집어넣기) 처리된 스크린 패널들을 보드 위로 꺼냅니다."
+                            style={{
+                              borderColor:
+                                hiddenScreenCount > 0
+                                  ? "rgba(16,185,129,.5)"
+                                  : "rgba(255,255,255,.12)",
+                              color: hiddenScreenCount > 0 ? "#6ee7b7" : "#e5e7eb"
+                            }}
+                          >
+                            👁️ 나타나기 ({hiddenScreenCount > 0 ? `숨김 ${hiddenScreenCount}개` : "스크린"})
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={screenPanels.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "hide")}
+                            title="스크린 패널들을 보드에서 숨깁니다(집어넣기)."
+                          >
+                            🙈 숨기기 ({visibleScreenCount}개)
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={activeTagTokens.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "lock")}
+                          >
+                            🔒 위치 고정
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={activeTagTokens.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "unlock")}
+                          >
+                            🔓 위치 고정 해제
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={activeTagTokens.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "freeze")}
+                          >
+                            📐 크기 고정
+                          </button>
+
+                          <button
+                            className="mb-st-btn"
+                            disabled={activeTagTokens.length === 0}
+                            onClick={() => handleBulkManipulateTokens(activeTagTokens, "unfreeze")}
+                          >
+                            🔓 크기 고정 해제
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
+                  {/* 3. 토큰에 이 태그 부착하기 */}
+                  {(() => {
+                    const untaggedCandidates = taggableTokens.filter(
+                      (t) => !(t.tags || []).includes(selectedTag)
+                    )
+                    return (
+                      <div className="mb-st-card">
+                        <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
+                          ➕ 토큰에 '{selectedTag}' 태그 부착하기
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                          <button
+                            className="mb-st-btn mb-st-btn-pick"
+                            onClick={() =>
+                              setPickerTarget({
+                                label: `'${selectedTag}' 태그를 붙일 스크린 패널 또는 마커 패널 선택`,
+                                onPick: (picked) => {
+                                  if (!isTaggableTokenType(picked.type)) {
+                                    showToast(
+                                      `❗ '${TOKEN_TYPE_LABELS[picked.type]}'에는 태그를 붙일 수 없습니다. (스크린 패널, 마커 패널만 가능)`
+                                    )
+                                    return
+                                  }
+                                  void handleAddTagsToTokens([picked], [selectedTag])
+                                }
+                              })
+                            }
+                          >
+                            🎯 보드에서 클릭하여 태그 부착
+                          </button>
+
+                          <select
+                            className="mb-st-select"
+                            style={{ flex: 1, minWidth: "200px" }}
+                            value={attachTokenId}
+                            onChange={(e) => setAttachTokenId(e.target.value)}
+                          >
+                            <option value="">
+                              -- 목록에서 토큰 선택 ({untaggedCandidates.length}개 가능) --
+                            </option>
+                            {untaggedCandidates.map((tk) => (
+                              <option key={tk.id} value={tk.id}>
+                                [{TOKEN_TYPE_LABELS[tk.type]}
+                                {tk.visible === false ? " · 숨김" : ""}] {tokenDisplayName(tk)}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            className="mb-st-btn mb-st-btn-primary"
+                            disabled={!attachTokenId}
+                            onClick={async () => {
+                              const target = taggableTokens.find((t) => t.id === attachTokenId)
+                              if (!target) return
+                              await handleAddTagsToTokens([target], [selectedTag])
+                              setAttachTokenId("")
+                            }}
+                          >
+                            + 부착
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </>
+              ) : (
+                /* 전체 태그 보유 토큰 보기 헤더 */
+                <div className="mb-st-card">
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "8px"
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: "15px", fontWeight: 700, color: "#93c5fd" }}>
+                        📋 태그 보유 토큰 전체 ({allTaggedTokens.length}개)
+                      </div>
+                      <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
+                        스크린 패널(<code>memo</code>)과 마커 패널(<code>text</code>)에 1개 이상의{" "}
+                        <code>[#태그]</code>가 포함된 모든 토큰입니다.
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button
+                        className="mb-st-btn mb-st-btn-primary"
+                        disabled={allTaggedTokens.length === 0}
+                        onClick={() => handleBulkManipulateTokens(allTaggedTokens, "select", true)}
+                      >
+                        🎯 모두 선택
+                      </button>
+                      <button
+                        className="mb-st-btn"
+                        disabled={allTaggedTokens.length === 0}
+                        onClick={() => handleBulkManipulateTokens(allTaggedTokens, "show")}
+                      >
+                        👁️ 모두 나타나기
+                      </button>
+                      <button
+                        className="mb-st-btn"
+                        disabled={allTaggedTokens.length === 0}
+                        onClick={() => handleBulkManipulateTokens(allTaggedTokens, "hide")}
+                      >
+                        🙈 모두 숨기기
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 4. 소속 토큰 리스트 (개별 태그 추가/제거 및 개별 조작 가능) */}
+              <div className="mb-st-card">
+                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                  소속 토큰 목록 ({activeTagTokens.length}개)
+                </div>
+
+                {activeTagTokens.length === 0 ? (
+                  <div style={{ fontSize: "12.5px", color: "#64748b", padding: "16px 4px", textAlign: "center" }}>
+                    이 조건에 해당하는 토큰이 없습니다. 위에서 보드 클릭 또는 목록 선택으로 토큰에 태그를 부착해보세요.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {activeTagTokens.map((tk) => {
+                      const inlineInput = inlineTokenTagInputs[tk.id] || ""
+                      return (
+                        <div
+                          key={tk.id}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "8px",
+                            padding: "10px 12px",
+                            borderRadius: "8px",
+                            background: "rgba(15,23,42,.55)",
+                            border: "1px solid rgba(255,255,255,.08)"
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "10px"
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+                              {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "6px",
+                                    flexWrap: "wrap"
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: "13.5px",
+                                      fontWeight: 700,
+                                      color: "#f8fafc"
+                                    }}
+                                  >
+                                    {tokenDisplayName(tk)}
+                                  </span>
+                                  <span
+                                    className="mb-st-badge"
+                                    style={{
+                                      color: TOKEN_TYPE_COLORS[tk.type],
+                                      border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
+                                    }}
+                                  >
+                                    {TOKEN_TYPE_LABELS[tk.type]}
+                                  </span>
+                                  <span
+                                    className="mb-st-badge"
+                                    style={{
+                                      background:
+                                        tk.visible !== false
+                                          ? "rgba(16,185,129,.16)"
+                                          : "rgba(245,158,11,.18)",
+                                      color: tk.visible !== false ? "#6ee7b7" : "#fcd34d"
+                                    }}
+                                  >
+                                    {tk.visible !== false ? "표시 중" : "숨김(집어넣기)"}
+                                  </span>
+                                  {tk.locked && (
+                                    <span className="mb-st-badge" title="위치 고정됨">
+                                      🔒 위치고정
+                                    </span>
+                                  )}
+                                  {tk.freezed && (
+                                    <span className="mb-st-badge" title="크기 고정됨">
+                                      📐 크기고정
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                                  ID: {tk.id.slice(0, 10)} · 좌표: ({Math.round(tk.x)}, {Math.round(tk.y)}) ·{" "}
+                                  {tk.type === "roomItem" ? "memo" : "text"} 필드
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* 개별 토큰 빠른 조작 버튼 */}
+                            <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+                              {tk.visible !== false && (
+                                <button
+                                  className="mb-st-btn"
+                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                  onClick={() => handleBulkManipulateTokens([tk], "select", true)}
+                                  title="보드에서 이 토큰 선택"
+                                >
+                                  🎯 선택
+                                </button>
+                              )}
+                              {tk.type === "roomItem" && (
+                                <button
+                                  className="mb-st-btn"
+                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                  onClick={() =>
+                                    handleBulkManipulateTokens(
+                                      [tk],
+                                      tk.visible === false ? "show" : "hide"
+                                    )
+                                  }
+                                >
+                                  {tk.visible === false ? "👁️ 나타나기" : "🙈 숨기기"}
+                                </button>
+                              )}
+                              {selectedTag && selectedTag !== "__ALL__" && (
+                                <button
+                                  className="mb-st-btn mb-st-btn-danger"
+                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                  onClick={() => handleRemoveTagsFromTokens([tk], [selectedTag])}
+                                  title={`이 토큰에서 '${selectedTag}' 태그 해제`}
+                                >
+                                  태그 해제
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 보유 태그 칩 목록 & 인라인 태그 추가 */}
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: "5px"
+                            }}
+                          >
+                            {(tk.tags || []).map((tg) => (
+                              <span
+                                key={tg}
+                                className="mb-st-badge"
+                                style={{
+                                  background:
+                                    tg === selectedTag
+                                      ? "rgba(56,189,248,.24)"
+                                      : "rgba(255,255,255,.08)",
+                                  border:
+                                    tg === selectedTag
+                                      ? "1px solid rgba(56,189,248,.55)"
+                                      : "1px solid rgba(255,255,255,.14)",
+                                  color: tg === selectedTag ? "#e0f2fe" : "#d1d5db",
+                                  gap: "5px",
+                                  cursor: "pointer"
+                                }}
+                                onClick={() => setSelectedTag(tg)}
+                                title={`클릭하여 '${tg}' 태그로 이동`}
+                              >
+                                <span>🏷️ {tg}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void handleRemoveTagsFromTokens([tk], [tg])
+                                  }}
+                                  title={`'${tg}' 태그 제거`}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    color: "#fca5a5",
+                                    cursor: "pointer",
+                                    padding: "0 2px",
+                                    fontSize: "12px",
+                                    lineHeight: 1
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginLeft: "4px" }}>
+                              <input
+                                className="mb-st-input"
+                                style={{ width: "110px", padding: "3px 7px", fontSize: "11px" }}
+                                value={inlineInput}
+                                onChange={(e) =>
+                                  setInlineTokenTagInputs((prev) => ({
+                                    ...prev,
+                                    [tk.id]: e.target.value
+                                  }))
+                                }
+                                onKeyDown={async (e) => {
+                                  if (e.key === "Enter" && inlineInput.trim()) {
+                                    e.preventDefault()
+                                    await handleAddTagsToTokens([tk], inlineInput)
+                                    setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                                  }
+                                }}
+                                placeholder="+ 태그 추가..."
+                              />
+                              {inlineInput.trim() && (
+                                <button
+                                  className="mb-st-btn mb-st-btn-primary"
+                                  style={{ padding: "3px 7px", fontSize: "11px" }}
+                                  onClick={async () => {
+                                    await handleAddTagsToTokens([tk], inlineInput)
+                                    setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                                  }}
+                                >
+                                  추가
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Footer */}
@@ -2877,7 +4244,9 @@ function StructManagerApp() {
           <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
             {isLoading
               ? "보드 상태를 불러오는 중..."
-              : "저장 위치: 시나리오 텍스트 (#MBH_STRUCTS) · 장면 전환으로 숨겨진 마커도 안전하게 유지됩니다."}
+              : viewMode === "batch-tags" || activeTab === "tags"
+                ? "태그는 스크린 패널의 memo, 마커 패널의 text에 [#태그] 형식으로 즉시 반영됩니다."
+                : "저장 위치: 시나리오 텍스트 (#MBH_STRUCTS) · 장면 전환으로 숨겨진 마커도 안전하게 유지됩니다."}
           </span>
           <div style={{ display: "flex", gap: "8px" }}>
             {viewMode === "register" ? (
@@ -2893,6 +4262,24 @@ function StructManagerApp() {
                   {isSaving ? "저장 중..." : "구조체 등록 및 저장"}
                 </button>
               </>
+            ) : viewMode === "batch-tags" ? (
+              <>
+                <button
+                  className="mb-st-btn"
+                  onClick={() => {
+                    setViewMode("manager")
+                    setActiveTab("tags")
+                  }}
+                >
+                  전체 태그 관리 탭으로 이동
+                </button>
+                <button
+                  className="mb-st-btn mb-st-btn-primary"
+                  onClick={() => setIsOpen(false)}
+                >
+                  완료 (닫기)
+                </button>
+              </>
             ) : (
               <>
                 <button className="mb-st-btn" onClick={() => refreshFromBoard()}>
@@ -2904,7 +4291,7 @@ function StructManagerApp() {
                   onClick={() =>
                     persistStore(
                       storeData,
-                      "✅ 구조체 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
+                      "✅ 구조체 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
                     )
                   }
                 >

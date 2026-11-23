@@ -1,5 +1,5 @@
 import { ccf } from "~core/isolated/ccfolia-api"
-import { openStructRegisterFromSelection } from "~features/struct-manager"
+import { openStructRegisterFromSelection, openTagBatchFromSelection } from "~features/struct-manager"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 
@@ -153,6 +153,29 @@ async function injectContextMenuItems(paper: HTMLElement) {
   }
 
   // ==========================================
+  // [단일 객체 우클릭 메뉴] - 스크린 패널(item) / 마커 패널(marker)
+  // ==========================================
+  if (
+    (menuInfo.type === "item" || menuInfo.type === "marker") &&
+    typeof menuInfo.id === "string" &&
+    isFeatureEnabledSync("struct-manager", true)
+  ) {
+    const singleObj = [{ selectType: menuInfo.type, id: menuInfo.id }]
+    const tagBtn = createBtn("태그 추가/제거...", async () => {
+      openTagBatchFromSelection(singleObj)
+    })
+
+    const listItems = Array.from(ul.children)
+    const deleteLi = listItems.find((li) => li.textContent?.includes("삭제"))
+    if (deleteLi) {
+      ul.insertBefore(tagBtn, deleteLi)
+    } else {
+      ul.appendChild(tagBtn)
+    }
+    return
+  }
+
+  // ==========================================
   // [다중 선택 우클릭 메뉴] - objects
   // ==========================================
   if (menuInfo.type !== "objects") return
@@ -269,7 +292,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
   }
 
   // ==========================================
-  // [4] "구조체로 등록..." 버튼 (다중 선택)
+  // [4] "구조체로 등록..." 및 "태그 추가/제거..." 버튼 (다중 선택)
   // ==========================================
   if (isFeatureEnabledSync("struct-manager", true)) {
     const hrStruct = document.createElement("hr")
@@ -281,6 +304,15 @@ async function injectContextMenuItems(paper: HTMLElement) {
     ul.append(createBtn("구조체로 등록...", async () => {
       openStructRegisterFromSelection(selectedObjects)
     }))
+
+    const hasTaggable = selectedObjects.some(
+      (obj) => obj.selectType === "item" || obj.selectType === "marker"
+    )
+    if (hasTaggable) {
+      ul.append(createBtn("태그 추가/제거...", async () => {
+        openTagBatchFromSelection(selectedObjects)
+      }))
+    }
   }
 }
 

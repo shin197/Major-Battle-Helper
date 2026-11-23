@@ -251,7 +251,7 @@ export const ccf = {
 
   // ccf.structs
   structs: {
-    getNormalizedTokens: () => ccfoliaRPC<BoardToken[]>("structs.getNormalizedTokens"),
+    getNormalizedTokens: (includeHidden?: boolean) => ccfoliaRPC<BoardToken[]>("structs.getNormalizedTokens", includeHidden),
     loadStore: () => ccfoliaRPC<BoardStructStoreData>("structs.loadStore"),
     saveStore: (data: BoardStructStoreData) => ccfoliaRPC<boolean>("structs.saveStore", data),
     resolveAll: (overrideData?: BoardStructStoreData) =>

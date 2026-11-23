@@ -1,4 +1,5 @@
 import { findItemIdFromDom } from "~utils/main/token"
+import { extractTagsFromText, isTaggableTokenType, stripTagsFromText } from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructPartRef,
@@ -104,7 +105,8 @@ function createDefaultStore(): BoardStructStoreData {
   return {
     version: 1,
     schemas: JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
-    structs: []
+    structs: [],
+    registeredTags: []
   }
 }
 
@@ -136,9 +138,24 @@ export function normalizeToken(raw: any): BoardToken {
   const x = typeof raw.x === "number" ? raw.x : 0
   const y = typeof raw.y === "number" ? raw.y : 0
   const z = typeof raw.z === "number" ? raw.z : typeof raw.zIndex === "number" ? raw.zIndex : 0
-  const label = String(raw.name || raw.text || raw.memo || "").trim()
-  const imageUrl = String(raw.imageUrl || raw.iconUrl || raw.coverImageUrl || "").trim() || undefined
+
   const memo = typeof raw.memo === "string" ? raw.memo : undefined
+  const text = typeof raw.text === "string" ? raw.text : undefined
+
+  // 스크린 패널은 memo, 마커 패널은 text에서 [#태그] 추출
+  const tagSource =
+    type === "roomItem"
+      ? memo || ""
+      : type === "roomMarker"
+        ? text || ""
+        : ""
+  const tags = isTaggableTokenType(type) ? extractTagsFromText(tagSource) : []
+
+  const rawLabel = String(raw.name || raw.text || raw.memo || "").trim()
+  const strippedLabel = isTaggableTokenType(type) ? stripTagsFromText(rawLabel) : rawLabel
+  const label = strippedLabel || rawLabel
+
+  const imageUrl = String(raw.imageUrl || raw.iconUrl || raw.coverImageUrl || "").trim() || undefined
   const visible = isRawTokenVisible(raw)
 
   return {
@@ -152,6 +169,10 @@ export function normalizeToken(raw: any): BoardToken {
     label,
     imageUrl,
     memo,
+    text,
+    tags,
+    locked: typeof raw.locked === "boolean" ? raw.locked : undefined,
+    freezed: typeof raw.freezed === "boolean" ? raw.freezed : undefined,
     active: raw.active,
     visible
   }
@@ -252,15 +273,15 @@ function sleep(ms: number) {
 
 export const structs = {
   /**
-   * 현재 보드 위에서 숨겨지지 않은(visible) 모든 토큰을 정규화된 BoardToken[] 배열로 반환합니다.
-   * (장면 전환으로 사라진 마커 패널이나 숨김 처리된 스크린 토큰은 제외됩니다.)
+   * 현재 보드 위의 토큰을 정규화된 BoardToken[] 배열로 반환합니다.
+   * - includeHidden === true 인 경우 숨김(active: false) 상태인 스크린 패널 등도 함께 반환합니다. (태그 관리 UI의 일괄 나타나기/숨기기 지원)
    */
-  getNormalizedTokens: (): BoardToken[] => {
+  getNormalizedTokens: (includeHidden?: boolean): BoardToken[] => {
     const rawTokens = tokens.getAll()
     return rawTokens
-      .filter((raw) => isRawTokenVisible(raw))
+      .filter((raw) => (includeHidden ? true : isRawTokenVisible(raw)))
       .map(normalizeToken)
-      .filter((t) => t.id.length > 0 && t.visible !== false)
+      .filter((t) => t.id.length > 0 && (includeHidden ? true : t.visible !== false))
   },
 
   /**
@@ -288,7 +309,8 @@ export const structs = {
           Array.isArray(parsed.schemas) && parsed.schemas.length > 0
             ? parsed.schemas
             : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
-        structs: Array.isArray(parsed.structs) ? parsed.structs : []
+        structs: Array.isArray(parsed.structs) ? parsed.structs : [],
+        registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : []
       }
     } catch (e) {
       console.warn("[MBH Structs] 시나리오 텍스트 파싱 실패, 기본값 사용:", e)
@@ -307,7 +329,8 @@ export const structs = {
       {
         version: data.version || 1,
         schemas: data.schemas || [],
-        structs: data.structs || []
+        structs: data.structs || [],
+        registeredTags: Array.isArray(data.registeredTags) ? data.registeredTags : []
       },
       null,
       2
