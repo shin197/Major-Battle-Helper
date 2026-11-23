@@ -816,7 +816,7 @@ const onKeyDown = (e: KeyboardEvent) => {
     return
   }
 
-  // 💡 3. Ctrl + C : 다중 토큰 복사
+  // 💡 3. Ctrl + C : 다중 토큰 및 캐릭터 복사
   if (e.ctrlKey && (e.key === "c" || e.key === "C")) {
     const activeEl = document.activeElement as HTMLElement
     if (activeEl) {
@@ -825,72 +825,117 @@ const onKeyDown = (e: KeyboardEvent) => {
         return
     }
 
+    // 채팅창/화면에서 일반 텍스트를 드래그해 둔 상태라면 기본 텍스트 복사를 유지
+    const winSel = window.getSelection()?.toString()
+    if (winSel && winSel.length > 0) return
+
     const tokensToCopy = Array.from(selected)
 
-    if (tokensToCopy.length === 0) return
-    e.preventDefault()
-      ; (async () => {
-        const tokenDatas = []
-        let minX = Infinity,
-          maxX = -Infinity
-        let minY = Infinity,
-          maxY = -Infinity
+    const buildAndCopyBundle = async (tokenDatas: any[]) => {
+      if (tokenDatas.length === 0) return
 
-        // 1. 모든 토큰의 데이터를 가져오면서 Bounding Box(최소/최대 좌표)를 구합니다.
+      const toGridCoord = (t: any) =>
+        t._type === "roomCharacter"
+          ? { gx: (t.x || 0) / GRID_SIZE, gy: (t.y || 0) / GRID_SIZE }
+          : { gx: t.x || 0, gy: t.y || 0 }
+
+      let minX = Infinity,
+        maxX = -Infinity
+      let minY = Infinity,
+        maxY = -Infinity
+
+      for (const tokenData of tokenDatas) {
+        const { gx, gy } = toGridCoord(tokenData)
+        if (gx < minX) minX = gx
+        if (gx > maxX) maxX = gx
+        if (gy < minY) minY = gy
+        if (gy > maxY) maxY = gy
+      }
+
+      // 🌟 그룹의 '정중앙' 그리드 좌표를 계산하여 영점으로 삼습니다.
+      const originX = Math.round((minX + maxX) / 2)
+      const originY = Math.round((minY + maxY) / 2)
+
+      const bundleItems = []
+
+      for (const tokenData of tokenDatas) {
+        const {
+          id,
+          _id,
+          _type,
+          owner,
+          createdAt,
+          updatedAt,
+          speaking,
+          ...cleanData
+        } = tokenData
+
+        if (
+          _type === "roomCharacter" ||
+          _type === "roomItem" ||
+          _type === "roomMarker" ||
+          _type === "roomDeck" ||
+          _type === "roomDice"
+        ) {
+          const { gx, gy } = toGridCoord(tokenData)
+          bundleItems.push({
+            kind: _type,
+            data: cleanData,
+            dx: gx - originX, // 중심점으로부터 그리드 단위 상대 오프셋
+            dy: gy - originY
+          })
+        }
+      }
+
+      if (bundleItems.length === 0) return
+
+      const clipboardText = JSON.stringify({
+        kind: "ccfTokenBundle",
+        items: bundleItems
+      })
+
+      await navigator.clipboard.writeText(clipboardText)
+      showToast(`✅ ${bundleItems.length}개 토큰을 복사했습니다.`)
+    }
+
+    if (tokensToCopy.length > 0) {
+      e.preventDefault()
+      ;(async () => {
+        const tokenDatas = []
         for (const el of tokensToCopy) {
           const domId = findItemIdFromDom(el)
           if (!domId) continue
 
           const tokenData = await fetchTokenData(domId)
           if (!tokenData) continue
-          if (tokenData._type === "roomCharacter") {
-            continue
-          }
 
           tokenDatas.push(tokenData)
-
-          // 최소/최대 좌표 갱신 (그룹의 전체 크기를 파악)
-          if (tokenData.x < minX) minX = tokenData.x
-          if (tokenData.x > maxX) maxX = tokenData.x
-          if (tokenData.y < minY) minY = tokenData.y
-          if (tokenData.y > maxY) maxY = tokenData.y
         }
-
-        if (tokenDatas.length === 0) return
-
-        // 🌟 2. UX 핵심: 그룹의 '정중앙' 좌표를 계산하여 영점으로 삼습니다.
-        const originX = Math.round((minX + maxX) / 2)
-        const originY = Math.round((minY + maxY) / 2)
-
-        const bundleItems = []
-
-        // 3. 중심점 대비 상대 좌표(dx, dy) 계산 및 데이터 정제
-        for (const tokenData of tokenDatas) {
-          const { id, _id, owner, createdAt, updatedAt, ...cleanData } = tokenData
-
-          if (
-            tokenData._type === "roomItem" ||
-            tokenData._type === "roomMarker" ||
-            tokenData._type === "roomDeck" ||
-            tokenData._type === "roomDice"
-          ) {
-            bundleItems.push({
-              kind: tokenData._type,
-              data: cleanData,
-              dx: tokenData.x - originX, // 중심점으로부터 얼마나 떨어져 있는가?
-              dy: tokenData.y - originY
-            })
-          }
-        }
-
-        const clipboardText = JSON.stringify({
-          kind: "ccfTokenBundle",
-          items: bundleItems
-        })
-
-        await navigator.clipboard.writeText(clipboardText)
-        showToast(`✅ ${bundleItems.length}개 토큰을 복사했습니다.`) // 📋
+        await buildAndCopyBundle(tokenDatas)
       })()
+      return
+    }
+
+    // 다중 선택(휠 드래그)이 비어있고, 코코포리아 기본 선택에 캐릭터가 잡혀 있는 경우 단일/기본 선택 캐릭터 복사 지원
+    ;(async () => {
+      try {
+        const state = await ccf.getReduxState()
+        const selectedObjects = state?.app?.state?.selectedObjects || []
+        if (!Array.isArray(selectedObjects) || selectedObjects.length === 0) return
+        if (!selectedObjects.some((o: any) => o.selectType === "character")) return
+
+        const allTokens = await ccf.tokens.getAll()
+        const selectedIdSet = new Set(selectedObjects.map((o: any) => o.id))
+        const matched = allTokens.filter((t: any) =>
+          selectedIdSet.has(t.id || t._id)
+        )
+        if (matched.length > 0) {
+          await buildAndCopyBundle(matched)
+        }
+      } catch {
+        // ignore
+      }
+    })()
   }
 }
 

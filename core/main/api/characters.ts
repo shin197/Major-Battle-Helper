@@ -65,9 +65,24 @@ export const characters = {
       updatedAt: Date.now()
     }
 
+    // Firestore addDoc은 undefined 필드 값을 허용하지 않으므로 재귀적으로 제거
+    const sanitizeForFirestore = (val: any): any => {
+      if (Array.isArray(val)) return val.map(sanitizeForFirestore)
+      if (val && typeof val === "object") {
+        const clean: Record<string, any> = {}
+        for (const [k, v] of Object.entries(val)) {
+          if (v !== undefined) clean[k] = sanitizeForFirestore(v)
+        }
+        return clean
+      }
+      return val
+    }
+
+    const cleanTemplate = sanitizeForFirestore(template)
+
     // 2. addDoc을 사용하여 새 문서 생성 (ID 자동 부여)
-    const docRef = await addDoc(colRef, template)
-    console.log(`[API] 캐릭터 생성 완료: ${template.name}, ID: ${docRef.id}`)
+    const docRef = await addDoc(colRef, cleanTemplate)
+    console.log(`[API] 캐릭터 생성 완료: ${cleanTemplate.name}, ID: ${docRef.id}`)
 
     return docRef.id
   },

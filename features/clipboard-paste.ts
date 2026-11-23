@@ -39,18 +39,31 @@ export function initCustomClipboard() {
           )
           let successCount = 0
 
+          const GRID_SIZE = 24
           for (const item of parsed.items) {
             const newPayload = { ...item.data }
+            delete newPayload._type
 
             // 복사할 때 저장해둔 상대 좌표(dx, dy)를 새 마우스 위치에 더해줍니다. (진형 완벽 유지!)
-            newPayload.x = pasteOrigin.x + item.dx
-            newPayload.y = pasteOrigin.y + item.dy
+            const targetGridX = pasteOrigin.x + (item.dx || 0)
+            const targetGridY = pasteOrigin.y + (item.dy || 0)
+            newPayload.x = targetGridX
+            newPayload.y = targetGridY
 
             try {
-              // 이전에 구현하신 ccf.tokens.create 호출
-              // 주의: roomCharacter는 파라미터 구조가 복잡할 수 있으므로,
-              // 우선 roomItem, roomMarker 등 지원하는 타입만 생성되도록 합니다.
-              if (item.kind === "roomItem" || item.kind === "roomMarker" || item.kind === "roomDice") {
+              if (item.kind === "roomCharacter") {
+                // 캐릭터 토큰(roomCharacter)은 픽셀 단위(grid * 24) 좌표를 사용합니다.
+                newPayload.x = Math.round(targetGridX * GRID_SIZE)
+                newPayload.y = Math.round(targetGridY * GRID_SIZE)
+                newPayload.active = true
+                newPayload.speaking = false
+                await ccf.characters.create(newPayload)
+                successCount++
+              } else if (
+                item.kind === "roomItem" ||
+                item.kind === "roomMarker" ||
+                item.kind === "roomDice"
+              ) {
                 if (item.kind === "roomDice") {
                   await ccf.diceTokens.create(newPayload)
                 } else {
