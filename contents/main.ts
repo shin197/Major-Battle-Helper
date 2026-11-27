@@ -10,6 +10,7 @@ import {
 } from "~utils/feature-manager"
 
 import { initCoreEngine } from "../core/main/bridge"
+import { initStructGroupMovement } from "../core/main/struct-sync"
 
 export const config: PlasmoCSConfig = {
   matches: ["https://ccfolia.com/rooms/*"],
@@ -37,6 +38,12 @@ const mainFeatures: FeatureDefinition[] = [
     id: "major-battle",
     name: "Major Battle 기능",
     init: waitForCoreEngine
+  },
+  {
+    id: "struct-manager",
+    name: "구조체 연동 이동",
+    init: initStructGroupMovement,
+    defaultEnabled: true
   }
 ]
 

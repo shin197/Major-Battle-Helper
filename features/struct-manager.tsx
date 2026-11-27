@@ -464,6 +464,7 @@ function StructManagerApp() {
   const [regSchemaId, setRegSchemaId] = useState<string>("")
   const [regName, setRegName] = useState<string>("")
   const [regParts, setRegParts] = useState<Record<string, BoardStructPartValue>>({})
+  const [regSyncMovement, setRegSyncMovement] = useState<boolean>(false)
   const [dragState, setDragState] = useState<PointerDragState | null>(null)
   const [dragOverFieldKey, setDragOverFieldKey] = useState<string | null>(null)
   const dragStateRef = useRef<PointerDragState | null>(null)
@@ -590,6 +591,7 @@ function StructManagerApp() {
 
         setRegTokens(matchedTokens)
         setRegName(suggestedName)
+        setRegSyncMovement(false)
         if (defaultSchema) {
           setRegSchemaId(defaultSchema.id)
           setRegParts(
@@ -979,6 +981,7 @@ function StructManagerApp() {
       schemaId: regSchemaId,
       name: regName.trim() || "이름 없는 구조체",
       parts: regParts,
+      syncMovement: regSyncMovement,
       updatedAt: Date.now()
     }
 
@@ -1705,6 +1708,35 @@ function StructManagerApp() {
                 </div>
               </div>
 
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "8px 11px",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  background: regSyncMovement ? "rgba(52,211,153,.09)" : "rgba(255,255,255,.03)",
+                  border: regSyncMovement
+                    ? "1px solid rgba(52,211,153,.35)"
+                    : "1px solid rgba(255,255,255,.08)",
+                  fontSize: "12.5px",
+                  color: "#e5e7eb"
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={regSyncMovement}
+                  onChange={(e) => setRegSyncMovement(e.target.checked)}
+                />
+                <span>
+                  <b>🔗 구조체 전체 연동 이동</b>{" "}
+                  <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                    — 소속 토큰 중 하나를 이동하면(다른 플레이어 포함) 전체가 함께 이동합니다.
+                  </span>
+                </span>
+              </label>
+
               <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#cbd5e1", marginTop: "4px" }}>
                 파츠별 슬롯 (왼쪽 토큰 카드를 드래그하여 슬롯에 놓거나 구조체를 선택하세요)
               </div>
@@ -2098,6 +2130,18 @@ function StructManagerApp() {
                                 <span>
                                   파츠 {boundCount}/{totalFields}
                                 </span>
+                                {st.syncMovement && (
+                                  <span
+                                    className="mb-st-badge"
+                                    style={{
+                                      color: "#34d399",
+                                      background: "rgba(52,211,153,.14)",
+                                      border: "1px solid rgba(52,211,153,.35)"
+                                    }}
+                                  >
+                                    🔗 일괄 이동
+                                  </span>
+                                )}
                                 {offsceneCount > 0 && (
                                   <span className="mb-st-badge mb-st-badge-warn">
                                     장면 외 {offsceneCount}
@@ -2192,6 +2236,50 @@ function StructManagerApp() {
                     >
                       삭제
                     </button>
+                  </div>
+
+                  {/* 구조체 전체 연동 이동 플래그 */}
+                  <div
+                    className="mb-st-card"
+                    style={{
+                      padding: "10px 12px",
+                      background: selectedStruct.syncMovement
+                        ? "rgba(52,211,153,.08)"
+                        : "rgba(255,255,255,.02)",
+                      borderColor: selectedStruct.syncMovement
+                        ? "rgba(52,211,153,.35)"
+                        : "rgba(255,255,255,.08)"
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: "9px",
+                        cursor: "pointer"
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        style={{ marginTop: "2px" }}
+                        checked={!!selectedStruct.syncMovement}
+                        onChange={(e) =>
+                          updateStructDraft(selectedStruct.id, (s) => ({
+                            ...s,
+                            syncMovement: e.target.checked,
+                            updatedAt: Date.now()
+                          }))
+                        }
+                      />
+                      <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                        <span style={{ fontSize: "13px", fontWeight: 700, color: "#e5e7eb" }}>
+                          🔗 구조체 전체 연동 이동 (하나의 토큰처럼 이동)
+                        </span>
+                        <span style={{ fontSize: "11.5px", color: "#94a3b8", lineHeight: 1.4 }}>
+                          활성화 시 소속 토큰 중 하나를 드래그·이동하면(다른 플레이어 조작 포함) 나머지 소속 토큰도 같은 변위만큼 함께 이동합니다. 회전·크기 조정·숨기기에는 적용되지 않습니다.
+                        </span>
+                      </div>
+                    </label>
                   </div>
 
                   {/* 파츠 목록 */}

@@ -164,6 +164,8 @@ export interface BoardStructInstance {
   name: string
   parts: Record<string, BoardStructPartValue>
   tags?: string[]
+  /** true이면 소속 토큰 중 하나가 이동할 때 나머지 소속 토큰도 동일한 변위로 함께 이동 */
+  syncMovement?: boolean
   updatedAt?: number
 }
 
