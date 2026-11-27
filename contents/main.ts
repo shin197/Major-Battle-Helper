@@ -34,11 +34,15 @@ const mainFeatures: FeatureDefinition[] = [
     init: initPingSystem
   },
   { id: "alt-click", name: "알트 클릭", init: initTokenAltClick },
-  {
-    id: "major-battle",
-    name: "Major Battle 기능",
-    init: waitForCoreEngine
-  },
+  ...(IS_MAJOR_BATTLE
+    ? [
+        {
+          id: "major-battle",
+          name: "Major Battle 기능",
+          init: waitForCoreEngine
+        }
+      ]
+    : []),
   {
     id: "struct-manager",
     name: "구조체 연동 이동",
