@@ -38,11 +38,13 @@ export interface AiGeneratePayload {
   systemPrompt: string
   chatHistory: AiChatMessage[]
   activeCharacterName?: string
+  isGm?: boolean
   geminiSafetyOff?: boolean
 }
 
 function normalizeChatTurns(
-  chatHistory: AiChatMessage[]
+  chatHistory: AiChatMessage[],
+  isGm = false
 ): Array<{ role: "user" | "assistant"; content: string }> {
   const normalized: Array<{ role: "user" | "assistant"; content: string }> = []
   for (const m of chatHistory) {
@@ -62,15 +64,29 @@ function normalizeChatTurns(
     normalized.unshift({ role: "user", content: "(이전 장면에서 대화가 이어집니다.)" })
   }
   if (normalized.length === 0) {
-    normalized.push({ role: "user", content: "(장면에 맞는 대사와 행동을 작성해주세요.)" })
+    normalized.push({
+      role: "user",
+      content: isGm
+        ? "(시나리오와 지시사항에 맞춰 장면을 서술해주세요.)"
+        : "(장면에 맞는 대사와 행동을 작성해주세요.)"
+    })
   } else if (normalized[normalized.length - 1].role === "assistant") {
-    normalized.push({ role: "user", content: "(이어서 해당 캐릭터의 다음 반응이나 대사를 작성해주세요.)" })
+    normalized.push({
+      role: "user",
+      content: isGm
+        ? "(앞선 서술에 이어서 다음 장면 묘사나 진행을 작성해주세요.)"
+        : "(이어서 해당 캐릭터의 다음 반응이나 대사를 작성해주세요.)"
+    })
   }
 
   return normalized
 }
 
-function stripSpeakerPrefix(reply: string, activeCharacterName?: string): string {
+function stripSpeakerPrefix(
+  reply: string,
+  activeCharacterName?: string,
+  isGm = false
+): string {
   let cleaned = reply.trim()
   // 1. [아무이름]: 패턴 제거 (예: [메튜]: "안녕")
   cleaned = cleaned.replace(/^\[[^\n\]]+\]\s*:\s*/, "")
@@ -79,6 +95,9 @@ function stripSpeakerPrefix(reply: string, activeCharacterName?: string): string
     const escaped = activeCharacterName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     const nameRegex = new RegExp(`^${escaped}\\s*:\\s*`, "i")
     cleaned = cleaned.replace(nameRegex, "")
+  }
+  if (isGm) {
+    cleaned = cleaned.replace(/^GM\s*:\s*/i, "")
   }
   return cleaned.trim()
 }
@@ -89,13 +108,14 @@ async function callOpenAiCompatible(
   model: string,
   systemPrompt: string,
   chatHistory: AiChatMessage[],
-  providerLabel: string
+  providerLabel: string,
+  isGm = false
 ): Promise<string> {
   const messages: Array<{ role: string; content: string }> = []
   if (systemPrompt) {
     messages.push({ role: "system", content: systemPrompt })
   }
-  for (const m of normalizeChatTurns(chatHistory)) {
+  for (const m of normalizeChatTurns(chatHistory, isGm)) {
     messages.push({ role: m.role, content: m.content })
   }
 
@@ -125,13 +145,14 @@ async function callAnthropic(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  chatHistory: AiChatMessage[]
+  chatHistory: AiChatMessage[],
+  isGm = false
 ): Promise<string> {
-  const messages = normalizeChatTurns(chatHistory)
+  const messages = normalizeChatTurns(chatHistory, isGm)
 
   const body: Record<string, any> = {
     model,
-    max_tokens: 1024,
+    max_tokens: isGm ? 2048 : 1024,
     temperature: 0.7,
     messages
   }
@@ -166,9 +187,10 @@ async function callGemini(
   model: string,
   systemPrompt: string,
   chatHistory: AiChatMessage[],
-  geminiSafetyOff = true
+  geminiSafetyOff = true,
+  isGm = false
 ): Promise<string> {
-  const normalized = normalizeChatTurns(chatHistory)
+  const normalized = normalizeChatTurns(chatHistory, isGm)
   const contents = normalized.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }]
@@ -226,6 +248,7 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
     systemPrompt,
     chatHistory,
     activeCharacterName,
+    isGm,
     geminiSafetyOff
   } = payload
 
@@ -235,9 +258,16 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
 
   let rawReply = ""
   if (provider === "gemini") {
-    rawReply = await callGemini(apiKey, model, systemPrompt, chatHistory, geminiSafetyOff ?? true)
+    rawReply = await callGemini(
+      apiKey,
+      model,
+      systemPrompt,
+      chatHistory,
+      geminiSafetyOff ?? true,
+      !!isGm
+    )
   } else if (provider === "claude") {
-    rawReply = await callAnthropic(apiKey, model, systemPrompt, chatHistory)
+    rawReply = await callAnthropic(apiKey, model, systemPrompt, chatHistory, !!isGm)
   } else if (provider === "grok") {
     rawReply = await callOpenAiCompatible(
       "https://api.x.ai/v1/chat/completions",
@@ -245,7 +275,8 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
       model,
       systemPrompt,
       chatHistory,
-      "Grok"
+      "Grok",
+      !!isGm
     )
   } else {
     rawReply = await callOpenAiCompatible(
@@ -254,11 +285,12 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
       model,
       systemPrompt,
       chatHistory,
-      "OpenAI"
+      "OpenAI",
+      !!isGm
     )
   }
 
-  return stripSpeakerPrefix(rawReply, activeCharacterName)
+  return stripSpeakerPrefix(rawReply, activeCharacterName, !!isGm)
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

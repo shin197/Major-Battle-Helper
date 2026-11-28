@@ -94,6 +94,8 @@ export interface AiSettings {
   apiKeys?: { [provider: string]: string }
   provider?: AiProviderId
   systemPrompt: string
+  gmSystemPrompt?: string
+  gmCharacterName?: string
   model?: string
   historyCount?: number
   geminiSafetyOff?: boolean

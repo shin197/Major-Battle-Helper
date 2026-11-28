@@ -230,10 +230,14 @@ export const ccf = {
 
   // ccf.ai
   ai: {
-    getContext: (systemPrompt: string) =>
+    getContext: (
+      systemPrompt: string,
+      options?: { isGm?: boolean; characterNameOverride?: string }
+    ) =>
       ccfoliaRPC<{ finalSystemPrompt: string; activeCharacterName: string }>(
         "ai.getContext",
-        systemPrompt
+        systemPrompt,
+        options
       )
   },
 

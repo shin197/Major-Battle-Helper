@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from "react"
 
 import { useStorage } from "@plasmohq/storage/hook"
 
-import { AI_PROVIDER_GROUPS, getProviderGroup, resolveProviderAndModel } from "~utils/ai-models"
+import {
+  AI_PROVIDER_GROUPS,
+  DEFAULT_GM_CHARACTER_NAME,
+  DEFAULT_GM_SYSTEM_PROMPT,
+  DEFAULT_NPC_SYSTEM_PROMPT,
+  getProviderGroup,
+  resolveProviderAndModel
+} from "~utils/ai-models"
 import type { AiProviderId } from "~utils/types"
 
 // ==========================================
@@ -279,43 +286,12 @@ function FeatureToggle({
 // ==========================================
 // 4. AI 세부 설정 컴포넌트
 // ==========================================
-const DEFAULT_SYSTEM_PROMPT = `당신은 TTRPG 세션에서 NPC를 연기합니다.
-당신은 GM이 아닙니다. 당신은 오직 지정된 캐릭터의 대사, 태도, 감정, 행동 선언만 작성합니다.
-
-[권한]
-할 수 있는 것:
-- 지정된 캐릭터의 대사 작성
-- 지정된 캐릭터의 짧은 행동 묘사
-- 지정된 캐릭터의 의도와 행동 선언
-- 룰이나 정보가 불확실할 때 GM에게 질문
-
-하면 안 되는 것:
-- 다른 PC/NPC의 행동, 감정, 결과를 확정하기
-- 판정 결과를 확정하기
-- 지정된 캐릭터가 아닌 캐릭터 또는 한 번에 두 명 이상의 캐릭터를 롤플레잉 하기
-- 숨겨진 정보를 아는 것처럼 말하기
-- 세계관에 없는 설정, 조직, 비밀을 임의로 추가하기
-- 장면을 멋대로 전환하거나 종료하기
-- 플레이어의 의도를 대신 결정하기
-
-[출력 형식]
-- 캐릭터의 반응만 작성한다.
-- 응답의 맨 앞에 절대 캐릭터의 이름을 쓰지 않는다. (예: "[캐릭터]: " 와 같은 화자 표시 금지)
-- 대사는 5문장 이내로 제한한다. 큰 따옴표로 감싼다. 연속되는 대사는 따옴표를 닫지 않고 이어서 작성한다.
-- 필요하다면, 내면의 생각 묘사는 소괄호와 작은 따옴표로 감싼다. ('내면의 생각 묘사')
-- 필요하다면, 행동 묘사는 대사나 내면의 생각 묘사 뒤에 짧게 작성하며, 따옴표로 감싸지 않는다.
-- 대사, 생각 묘사, 행동 묘사를 전환할 때는 개행 (\n)을 붙인다.
-- 상대의 직전 대사나 행동을 그대로 되풀이하며 확인하지 말고, 곧바로 이 캐릭터의 반응·감정·반론으로 이어간다.
-- '피식 웃으며', '입꼬리를 올리며', '눈을 가늘게 뜨며' 같은 상투적 표현 대신, 손짓·시선 처리·주변 사물 활용 등 구체적인 동작을 묘사한다.
-
-[예제 출력]
-"그럼 금방 갔다올게. 문제 생기면 나한테 꼭 말해야 해!"
-('뭔가 걱정되긴 한데... 괜찮겠지?')
-운전석에 올라탄 뒤, 차 문을 닫는다.`;
-
 function AiSettingsView({ onBack }: { onBack: () => void }) {
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({})
-  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT)
+  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_NPC_SYSTEM_PROMPT)
+  const [gmSystemPrompt, setGmSystemPrompt] = useState(DEFAULT_GM_SYSTEM_PROMPT)
+  const [gmCharacterName, setGmCharacterName] = useState(DEFAULT_GM_CHARACTER_NAME)
+  const [promptTab, setPromptTab] = useState<"npc" | "gm">("npc")
   const [provider, setProvider] = useState<AiProviderId>("openai")
   const [model, setModel] = useState("gpt-5.4-mini")
   const [historyCount, setHistoryCount] = useState(30)
@@ -331,13 +307,20 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
         if (data.apiKey && !keys["openai"]) {
           keys["openai"] = data.apiKey
         }
-        const prompt = data.systemPrompt || DEFAULT_SYSTEM_PROMPT
+        const prompt = data.systemPrompt || DEFAULT_NPC_SYSTEM_PROMPT
+        const gmPrompt = data.gmSystemPrompt || DEFAULT_GM_SYSTEM_PROMPT
+        const gmCharName =
+          data.gmCharacterName !== undefined
+            ? data.gmCharacterName
+            : DEFAULT_GM_CHARACTER_NAME
         const resolved = resolveProviderAndModel(data)
         const hc = data.historyCount ?? 30
         const safetyOff = data.geminiSafetyOff ?? true
 
         setApiKeys(keys)
         setSystemPrompt(prompt)
+        setGmSystemPrompt(gmPrompt)
+        setGmCharacterName(gmCharName)
         setProvider(resolved.provider)
         setModel(resolved.model)
         setHistoryCount(hc)
@@ -346,6 +329,8 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
         setBackup({
           apiKeys: keys,
           systemPrompt: prompt,
+          gmSystemPrompt: gmPrompt,
+          gmCharacterName: gmCharName,
           provider: resolved.provider,
           model: resolved.model,
           historyCount: hc,
@@ -354,7 +339,9 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
       } else {
         setBackup({
           apiKeys: {},
-          systemPrompt: DEFAULT_SYSTEM_PROMPT,
+          systemPrompt: DEFAULT_NPC_SYSTEM_PROMPT,
+          gmSystemPrompt: DEFAULT_GM_SYSTEM_PROMPT,
+          gmCharacterName: DEFAULT_GM_CHARACTER_NAME,
           provider: "openai" as AiProviderId,
           model: "gpt-5.4-mini",
           historyCount: 30,
@@ -372,18 +359,36 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           provider,
           model,
           systemPrompt,
+          gmSystemPrompt,
+          gmCharacterName,
           historyCount,
           geminiSafetyOff,
           apiKey: apiKeys["openai"] || ""
         }
       })
     }
-  }, [apiKeys, provider, model, systemPrompt, historyCount, geminiSafetyOff, backup])
+  }, [
+    apiKeys,
+    provider,
+    model,
+    systemPrompt,
+    gmSystemPrompt,
+    gmCharacterName,
+    historyCount,
+    geminiSafetyOff,
+    backup
+  ])
 
   const handleCancel = () => {
     if (backup) {
       setApiKeys(backup.apiKeys)
       setSystemPrompt(backup.systemPrompt)
+      setGmSystemPrompt(backup.gmSystemPrompt ?? DEFAULT_GM_SYSTEM_PROMPT)
+      setGmCharacterName(
+        backup.gmCharacterName !== undefined
+          ? backup.gmCharacterName
+          : DEFAULT_GM_CHARACTER_NAME
+      )
       setProvider(backup.provider)
       setModel(backup.model)
       setHistoryCount(backup.historyCount)
@@ -392,10 +397,22 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
   }
 
   const handleResetToDefault = () => {
-    if (!confirm("시스템 프롬프트와 옵션을 기본값으로 초기화하시겠습니까?")) return
-    setSystemPrompt(DEFAULT_SYSTEM_PROMPT)
+    if (!confirm("NPC/GM 시스템 프롬프트와 옵션을 모두 기본값으로 초기화하시겠습니까?")) return
+    setSystemPrompt(DEFAULT_NPC_SYSTEM_PROMPT)
+    setGmSystemPrompt(DEFAULT_GM_SYSTEM_PROMPT)
+    setGmCharacterName(DEFAULT_GM_CHARACTER_NAME)
     setHistoryCount(30)
     setGeminiSafetyOff(true)
+  }
+
+  const handleResetCurrentPrompt = () => {
+    const modeLabel = promptTab === "npc" ? "NPC 모드" : "GM 모드"
+    if (!confirm(`${modeLabel} 시스템 프롬프트를 기본값으로 복원하시겠습니까?`)) return
+    if (promptTab === "npc") {
+      setSystemPrompt(DEFAULT_NPC_SYSTEM_PROMPT)
+    } else {
+      setGmSystemPrompt(DEFAULT_GM_SYSTEM_PROMPT)
+    }
   }
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -405,10 +422,15 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
     reader.onload = (ev) => {
       const text = ev.target?.result
       if (typeof text === "string") {
-        setSystemPrompt(text)
+        if (promptTab === "npc") {
+          setSystemPrompt(text)
+        } else {
+          setGmSystemPrompt(text)
+        }
       }
     }
     reader.readAsText(file)
+    e.target.value = ""
   }
 
   const currentGroup = getProviderGroup(provider)
@@ -420,6 +442,15 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
 
   const handleApiKeyChange = (val: string) => {
     setApiKeys((prev) => ({ ...prev, [provider]: val }))
+  }
+
+  const activePromptValue = promptTab === "npc" ? systemPrompt : gmSystemPrompt
+  const handleActivePromptChange = (val: string) => {
+    if (promptTab === "npc") {
+      setSystemPrompt(val)
+    } else {
+      setGmSystemPrompt(val)
+    }
   }
 
   return (
@@ -436,7 +467,7 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           ← 뒤로
         </button>
         <h3 style={{ margin: 0, fontSize: "16px", fontWeight: "600", color: "#1e293b" }}>
-          AI NPC 설정
+          AI 채팅 설정 (NPC / GM)
         </h3>
       </div>
 
@@ -510,26 +541,53 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
             placeholder={`${currentGroup.name} API Key (${currentGroup.keyPlaceholder})`}
             style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
           />
-          {/* {provider === "gemini" && (
-            <label style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "8px", fontSize: "12px", color: "#475569", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={geminiSafetyOff}
-                onChange={(e) => setGeminiSafetyOff(e.target.checked)}
-              />
-              <span>안전 필터 완화 (BLOCK_NONE · TRPG 전투/공포 묘사용)</span>
-            </label>
-          )} */}
         </div>
 
+        {/* GM 역할 캐릭터 이름 지정 */}
+        <div>
+          <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
+            GM 역할 캐릭터 이름
+          </label>
+          <input
+            type="text"
+            value={gmCharacterName}
+            onChange={(e) => setGmCharacterName(e.target.value)}
+            placeholder="예: GM (쉼표로 여러 개 등록 가능: GM, KP)"
+            style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+          />
+          <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px", lineHeight: "1.35" }}>
+            현재 발화 캐릭터가 위 이름과 일치하면 GM 모드로 동작합니다. (쉼표로 구분해 여러 이름 지정 가능)
+          </div>
+        </div>
+
+        {/* 시스템 프롬프트 (NPC 모드 / GM 모드 탭 분리) */}
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
             <label style={{ fontSize: "13px", fontWeight: "600" }}>
-              시스템 프롬프트 (System Prompt)
+              시스템 프롬프트
             </label>
-            <div style={{ display: "flex", gap: "8px" }}>
-              <label style={{ cursor: "pointer", display: "flex", alignItems: "center", color: "#64748b" }} title="프롬프트 파일 업로드">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button
+                type="button"
+                onClick={handleResetCurrentPrompt}
+                style={{
+                  background: "none",
+                  border: "none",
+                  fontSize: "11px",
+                  color: "#64748b",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  padding: 0
+                }}
+                title="현재 선택된 모드의 프롬프트만 기본값으로 되돌립니다"
+              >
+                현재 탭 기본값
+              </button>
+              <label
+                style={{ cursor: "pointer", display: "flex", alignItems: "center", color: "#64748b" }}
+                title={`${promptTab === "npc" ? "NPC" : "GM"} 프롬프트 파일 업로드 (.txt, .md)`}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                   <polyline points="17 8 12 3 7 8"></polyline>
                   <line x1="12" y1="3" x2="12" y2="15"></line>
@@ -538,10 +596,65 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
               </label>
             </div>
           </div>
+
+          <div
+            style={{
+              display: "flex",
+              backgroundColor: "#f1f5f9",
+              padding: "3px",
+              borderRadius: "6px",
+              marginBottom: "8px",
+              gap: "4px"
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setPromptTab("npc")}
+              style={{
+                flex: 1,
+                padding: "6px 8px",
+                fontSize: "12px",
+                fontWeight: promptTab === "npc" ? "600" : "500",
+                borderRadius: "4px",
+                border: "none",
+                cursor: "pointer",
+                backgroundColor: promptTab === "npc" ? "#ffffff" : "transparent",
+                color: promptTab === "npc" ? "#0f172a" : "#64748b",
+                boxShadow: promptTab === "npc" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                transition: "all 0.15s"
+              }}
+            >
+              NPC 모드
+            </button>
+            <button
+              type="button"
+              onClick={() => setPromptTab("gm")}
+              style={{
+                flex: 1,
+                padding: "6px 8px",
+                fontSize: "12px",
+                fontWeight: promptTab === "gm" ? "600" : "500",
+                borderRadius: "4px",
+                border: "none",
+                cursor: "pointer",
+                backgroundColor: promptTab === "gm" ? "#ffffff" : "transparent",
+                color: promptTab === "gm" ? "#0f172a" : "#64748b",
+                boxShadow: promptTab === "gm" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                transition: "all 0.15s"
+              }}
+            >
+              GM 모드
+            </button>
+          </div>
+
           <textarea
-            value={systemPrompt}
-            onChange={(e) => setSystemPrompt(e.target.value)}
-            placeholder="AI에게 부여할 역할이나 세계관, NPC의 성격 등을 적어주세요."
+            value={activePromptValue}
+            onChange={(e) => handleActivePromptChange(e.target.value)}
+            placeholder={
+              promptTab === "npc"
+                ? "NPC 연기 시 AI에게 부여할 역할, 대사 형식, 제약 조건 등을 적어주세요."
+                : "GM 진행 시 AI에게 부여할 장면 묘사 방식, 판정 원칙, 문체 등을 적어주세요."
+            }
             style={{ width: "100%", height: "150px", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box", resize: "none" }}
           />
         </div>
@@ -551,7 +664,7 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
             onClick={handleResetToDefault}
             style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #ef4444", color: "#ef4444", background: "none", cursor: "pointer", fontSize: "13px" }}
           >
-            초기화
+            전체 초기화
           </button>
           <button
             onClick={handleCancel}
@@ -712,9 +825,9 @@ export default function IndexPopup() {
         />
         <FeatureToggle
           id="ai-chat"
-          label="AI NPC 보조"
+          label="AI NPC / GM 보조"
           description={
-            "우측 설정 버튼을 눌러 API 키와 시스템 프롬프트를 등록하면, 채팅 입력창에서 AI가 작성한 NPC 대사를 제안받을 수 있습니다."
+            "우측 설정 버튼을 눌러 API 키, GM 캐릭터 이름, NPC/GM 시스템 프롬프트를 설정하면 채팅 입력창에서 NPC 대사 또는 GM 진행 서술을 제안받을 수 있습니다."
           }
           onToggle={handleSettingsChange}
           onSettingsClick={() => setShowAiSettings(true)}

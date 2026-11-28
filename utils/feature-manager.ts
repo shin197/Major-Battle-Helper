@@ -80,9 +80,14 @@ export function initSettingsBridge() {
     // AI 설정값 전용 브릿지
     if (event.data?.type === "MBH_REQUEST_AI_SETTINGS") {
       const { roomId } = event.data
-      if (!roomId) return
-      chrome.storage.local.get(`ai_settings_${roomId}`, (res) => {
-        const aiSettings = res[`ai_settings_${roomId}`] || {}
+      const keys = roomId
+        ? ["ai_settings_global", `ai_settings_${roomId}`]
+        : ["ai_settings_global"]
+      chrome.storage.local.get(keys, (res) => {
+        const aiSettings =
+          res["ai_settings_global"] ||
+          (roomId ? res[`ai_settings_${roomId}`] : undefined) ||
+          {}
         window.postMessage({ type: "MBH_PROVIDE_AI_SETTINGS", aiSettings }, "*")
       })
     }
