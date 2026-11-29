@@ -3,6 +3,8 @@ import type { AiProviderId, AiSettings } from "./types"
 export interface AiModelOption {
   id: string
   name: string
+  /** 일부 모델(예: OpenAI 5.5+)이 기본 temperature(1)만 허용할 때 지정 */
+  fixedTemperature?: number
 }
 
 export interface AiProviderGroup {
@@ -21,10 +23,10 @@ export const AI_PROVIDER_GROUPS: AiProviderGroup[] = [
     defaultModel: "gpt-5.4-mini",
     models: [
       { id: "gpt-5.4-mini", name: "GPT-5.4 Mini (고속/가성비)" },
-      { id: "gpt-5.5", name: "GPT-5.5" },
-      { id: "gpt-6-luna", name: "GPT-6 Luna (경량/고속)" },
-      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol (균형형)" },
-      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra (고성능)" },
+      { id: "gpt-5.5", name: "GPT-5.5", fixedTemperature: 1 },
+      { id: "gpt-6-luna", name: "GPT-6 Luna (경량/고속)", fixedTemperature: 1 },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol (균형형)", fixedTemperature: 1 },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra (고성능)", fixedTemperature: 1 },
       { id: "gpt-4.1-mini", name: "GPT-4.1 Mini (레거시)" }
     ]
   },
@@ -98,6 +100,40 @@ export function resolveProviderAndModel(settings?: Partial<AiSettings>): {
     provider: group.id,
     model: existsInGroup ? migratedModel : group.defaultModel
   }
+}
+
+/**
+ * 모델별 허용 temperature를 결정합니다.
+ * OpenAI 5.5 이상 및 추론(o-series) 모델은 기본값(1)만 지원하므로
+ * fixedTemperature가 지정되었거나 5.5+ 패턴이면 undefined(파라미터 생략 = 기본값 1 사용) 또는 지정값을 반환합니다.
+ */
+export function resolveOpenAiCompatibleTemperature(
+  provider: string,
+  modelId: string,
+  defaultTemp = 0.7
+): number | undefined {
+  if (provider === "openai") {
+    const group = getProviderGroup("openai")
+    const opt = group.models.find((m) => m.id === modelId)
+    if (opt?.fixedTemperature !== undefined) {
+      return undefined
+    }
+
+    const normalized = (modelId || "").trim().toLowerCase()
+    if (/^o\d+/.test(normalized)) {
+      return undefined
+    }
+    const gptVerMatch = normalized.match(/^gpt-(\d+)(?:\.(\d+))?/)
+    if (gptVerMatch) {
+      const major = parseInt(gptVerMatch[1], 10)
+      const minor = gptVerMatch[2] ? parseInt(gptVerMatch[2], 10) : 0
+      if (major > 5 || (major === 5 && minor >= 5)) {
+        return undefined
+      }
+    }
+  }
+
+  return defaultTemp
 }
 
 export const DEFAULT_GM_CHARACTER_NAME = "GM"

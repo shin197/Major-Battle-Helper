@@ -1,4 +1,6 @@
 // background.ts
+import { resolveOpenAiCompatibleTemperature } from "~utils/ai-models"
+
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "SET_BADGE") {
     chrome.action.setBadgeBackgroundColor({ color: msg.bg || "#4caf50" })
@@ -109,7 +111,8 @@ async function callOpenAiCompatible(
   systemPrompt: string,
   chatHistory: AiChatMessage[],
   providerLabel: string,
-  isGm = false
+  isGm = false,
+  providerId = "openai"
 ): Promise<string> {
   const messages: Array<{ role: string; content: string }> = []
   if (systemPrompt) {
@@ -119,18 +122,38 @@ async function callOpenAiCompatible(
     messages.push({ role: m.role, content: m.content })
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
+  const sendRequest = async (temperature?: number) => {
+    const body: Record<string, any> = {
       model,
-      messages,
-      temperature: 0.7
+      messages
+    }
+    if (temperature !== undefined) {
+      body.temperature = temperature
+    }
+
+    return fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(body)
     })
-  })
+  }
+
+  const initialTemp = resolveOpenAiCompatibleTemperature(providerId, model, 0.7)
+  let response = await sendRequest(initialTemp)
+
+  // 미등록 모델 등이 temperature 커스텀 값을 거부(400)할 경우 temperature를 생략해 1회 재시도
+  if (!response.ok && response.status === 400 && initialTemp !== undefined) {
+    const errorData = await response.json().catch(() => ({}))
+    const errMsg = String(errorData.error?.message || "")
+    if (errMsg.toLowerCase().includes("temperature")) {
+      response = await sendRequest(undefined)
+    } else {
+      throw new Error(errMsg || `${providerLabel} API Error: ${response.status}`)
+    }
+  }
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}))
@@ -276,7 +299,8 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
       systemPrompt,
       chatHistory,
       "Grok",
-      !!isGm
+      !!isGm,
+      "grok"
     )
   } else {
     rawReply = await callOpenAiCompatible(
@@ -286,7 +310,8 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
       systemPrompt,
       chatHistory,
       "OpenAI",
-      !!isGm
+      !!isGm,
+      "openai"
     )
   }
 
