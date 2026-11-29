@@ -119,6 +119,24 @@ export async function initDiceRollEffect() {
     attributes: true,
     attributeFilter: ["aria-selected"]
   })
+
+  // ❺ 메인 탭 여부에 따른 .dice-result 표시 토글
+  waitFor(TAB_BAR).then((tabBar) => {
+    const update = () => {
+      const show = isMainTabActive()
+      document
+        .querySelectorAll<HTMLElement>(".dice-result")
+        .forEach((b) => (b.style.display = show ? "inline" : "none"))
+    }
+
+    update()
+
+    new MutationObserver(update).observe(tabBar, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["aria-selected"]
+    })
+  })
 }
 
 async function getActiveBtn(root: HTMLElement) {
@@ -426,25 +444,6 @@ function isMainTabActive(): boolean {
     (activeBtn.id === MAIN_TAB_ID || activeBtn.dataset.value === MAIN_TAB_ID)
   )
 }
-
-waitFor(TAB_BAR).then((tabBar) => {
-  const update = () => {
-    const show = isMainTabActive()
-    document
-      .querySelectorAll<HTMLElement>(".dice-result")
-      .forEach((b) => (b.style.display = show ? "inline" : "none"))
-  }
-
-  // 처음 한 번
-  update()
-
-  // aria-selected 변화를 감시
-  new MutationObserver(update).observe(tabBar, {
-    attributes: true,
-    subtree: true,
-    attributeFilter: ["aria-selected"]
-  })
-})
 
 function getOwnText(p: HTMLElement): string {
   return Array.from(p.childNodes)

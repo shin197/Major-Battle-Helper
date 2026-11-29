@@ -30,6 +30,7 @@ dist/
 
 # plasmo
 .plasmo
+/contents/major-main.ts
 
 # typescript
 .tsbuildinfo

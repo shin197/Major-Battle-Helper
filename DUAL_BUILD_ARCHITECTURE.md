@@ -97,8 +97,25 @@ Chrome MV3 자체는 `manifest.json`의 `content_scripts`에 `"world": "MAIN"`�
    * `"world": "MAIN"` 없이 `$MAJOR_BATTLE_SCRIPT_MAIN`만 `manifest.content_scripts`에 넣으면 `ISOLATED` 월드로 주입되어 `window.__MY_REDUX` 및 `window.ccfoliaAPI`에 접근할 수 없습니다.
 2. **Plasmo의 `world: "MAIN"` 자동 등록 방식**:
    * Plasmo는 오직 루트 `contents/` 폴더 내의 파일에서 `export const config: PlasmoCSConfig = { world: "MAIN", ... }`를 스캔하여 `.plasmo/static/background/main-world-scripts.ts`(`chrome.scripting.registerContentScripts`)를 자동 생성합니다.
-3. **`MAIN` 월드 코드의 물리적 분리를 유지하는 방법**:
-   * `contents/main.ts`에서 `~major-battle/...`을 직접 정적 `import`하면 하위 모듈의 Top-level 부수 효과로 인해 `public` 빌드에 코드가 남을 수 있습니다.
-   * `MAIN` 월드 메이저배틀 기능까지 100% 물리적으로 분리하려면:
-     * **방법 A (`prebuild` 브릿지 스왑)**: `set-icon.js` / `set-icon-major.js`와 동일하게 빌드 전 스크립트에서 `.gitignore` 처리된 `contents/major-main.ts`(`world: "MAIN"`)의 내용을 `major` 빌드 시에는 `import "~major-battle/contents/main"`, `public` 빌드 시에는 `export {}`로 교체합니다.
-     * **방법 B (`ISOLATED` 경유 RPC 위임)**: 메시지 감시나 상태 패치를 이미 물리적으로 분리되어 있는 `major-battle/contents/isolated.ts`에서 `ccf` RPC 브릿지를 통해 수행합니다.
+3. **본 프로젝트에 적용된 `MAIN` 월드 물리적 분리 구조 (`prebuild` 엔트리 브릿지 스왑)**:
+   * 공용 [contents/main.ts](./contents/main.ts)에는 `~major-battle/...`에 대한 `import`가 단 한 줄도 존재하지 않습니다.
+   * 모든 메이저배틀 전용 `MAIN` 월드 초기화는 [major-battle/contents/main.ts](./major-battle/contents/main.ts)에 격리되어 있습니다.
+   * 빌드 전 스크립트가 `.gitignore` 처리된 `contents/major-main.ts`(`world: "MAIN"`) 브릿지 파일을 타겟에 맞게 제어합니다:
+     * **`major` / `dev` (`node set-icon-major.js`)**: `import "~major-battle/contents/main"`을 포함한 `contents/major-main.ts` 자동 생성
+     * **`public` (`node set-icon.js`)**: `contents/major-main.ts` 파일을 물리적으로 삭제(`unlinkSync`)하여 번들 그래프 진입 자체를 차단
+   * 복수의 `MAIN` 월드 스크립트가 동시에 설정을 요청해도 충돌하지 않도록 `utils/feature-manager.ts`의 `loadMainFeatures`는 고유 `requestId`로 응답을 매칭합니다.
+
+---
+
+## 5. Public 번들 Zero-Byte 물리적 배제 검증 (`verify-public-bundle.js`)
+
+`public` 빌드에 메이저배틀 관련 코드나 문자열이 단 1바이트도 섞이지 않았는지 자동 검증하는 [verify-public-bundle.js](./verify-public-bundle.js) 스크립트가 마련되어 있습니다.
+
+* **`pnpm build:public` 실행 시**: `postbuild:public` 훅으로 **빌드 직후 자동 실행**되며, 누수가 감지되면 즉시 에러(Exit Code 1)를 발생시킵니다.
+* **단독 번들 검증**: `pnpm verify:public` (기본 대상: `build/chrome-mv3-prod`, 커스텀 경로 전달 가능)
+* **빌드 없이 소스 의존성 격리만 즉시 검사**: `pnpm verify:isolation` (`node verify-public-bundle.js --source-only`)
+
+검증기는 다음 3단계를 모두 통과해야 성공 처리합니다:
+1. **소스 정적 격리 감사**: 공용 디렉터리(`contents/`, `features/`, `core/`, `utils/`, `popup.tsx`, `background.ts`) 내 `major-battle` 참조 0건 및 `contents/major-main.ts` 미존재 확인
+2. **매니페스트 무결성 검사**: `manifest.json`의 `name`/`description`/스크립트 목록에 메이저배틀 흔적 미포함 확인
+3. **번들 전수 시그니처 스캔**: 산출물 내 모든 `.js`/`.html`/`.css`/`.json`/`.map` 파일에서 메이저배틀 고유 문자열·함수 식별자(유니코드 이스케이프 형태 포함) 0건 확인

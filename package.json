@@ -9,7 +9,11 @@
     "build": "plasmo build --env=.env.dev --zip",
     "build:major": "plasmo build --env=.env.major --zip",
     "build:public": "plasmo build --env=.env.public --zip",
+    "postbuild:public": "node verify-public-bundle.js",
+    "verify:public": "node verify-public-bundle.js",
+    "verify:isolation": "node verify-public-bundle.js --source-only",
     "predev": "node set-icon-major.js",
+    "prebuild": "node set-icon-major.js",
     "prebuild:major": "node set-icon-major.js",
     "prebuild:public": "node set-icon.js"
   },
