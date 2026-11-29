@@ -65,8 +65,71 @@ export const AI_PROVIDER_GROUPS: AiProviderGroup[] = [
       { id: "grok-4.20-0309-non-reasoning", name: "Grok 4.20 (비추론/고속)" },
       { id: "grok-4.20-0309-reasoning", name: "Grok 4.20 (추론)" }
     ]
+  },
+  {
+    id: "local",
+    name: "로컬 AI (LM Studio)",
+    keyPlaceholder: "선택 사항 (비워두어도 됩니다)",
+    defaultModel: "",
+    models: []
   }
 ]
+
+export const LM_STUDIO_DEFAULT_ENDPOINT = "http://127.0.0.1:1234/v1"
+
+export interface LocalEndpointValidation {
+  ok: boolean
+  baseUrl: string
+  error?: string
+}
+
+export function validateLocalEndpoint(raw?: string): LocalEndpointValidation {
+  const trimmed = (raw ?? "").trim()
+  const candidate = trimmed || LM_STUDIO_DEFAULT_ENDPOINT
+  const withProtocol = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(candidate)
+    ? candidate
+    : `http://${candidate}`
+
+  let parsed: URL
+  try {
+    parsed = new URL(withProtocol)
+  } catch {
+    return {
+      ok: false,
+      baseUrl: "",
+      error: "올바른 엔드포인트 URL 형식이 아닙니다. (예: http://127.0.0.1:1234/v1)"
+    }
+  }
+
+  if (parsed.protocol !== "http:") {
+    return {
+      ok: false,
+      baseUrl: "",
+      error: "로컬 엔드포인트는 http:// 프로토콜만 지원합니다."
+    }
+  }
+
+  const host = parsed.hostname.toLowerCase()
+  if (host !== "127.0.0.1" && host !== "localhost") {
+    return {
+      ok: false,
+      baseUrl: "",
+      error: "현재 로컬 AI 엔드포인트는 localhost와 127.0.0.1만 지원합니다."
+    }
+  }
+
+  let pathname = parsed.pathname.replace(/\/+$/, "")
+  pathname = pathname.replace(/\/(chat\/completions|models)$/i, "")
+  pathname = pathname.replace(/\/+$/, "")
+  if (!pathname) {
+    pathname = "/v1"
+  }
+
+  return {
+    ok: true,
+    baseUrl: `${parsed.protocol}//${parsed.host}${pathname}`
+  }
+}
 
 const LEGACY_MODEL_MAP: Record<string, string> = {
   "gemini-1.5-pro": "gemini-3.8-flash",
@@ -90,6 +153,13 @@ export function resolveProviderAndModel(settings?: Partial<AiSettings>): {
   provider: AiProviderId
   model: string
 } {
+  if (settings?.provider === "local") {
+    return {
+      provider: "local",
+      model: (settings.localModel || "").trim()
+    }
+  }
+
   const rawModel = settings?.model || "gpt-5.4-mini"
   const migratedModel = LEGACY_MODEL_MAP[rawModel] || rawModel
   const provider = settings?.provider || inferProviderFromModel(migratedModel)

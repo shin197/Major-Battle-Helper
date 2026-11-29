@@ -87,7 +87,7 @@ export type CcReq = {
   args: any[]
 }
 
-export type AiProviderId = "openai" | "gemini" | "claude" | "grok"
+export type AiProviderId = "openai" | "gemini" | "claude" | "grok" | "local"
 
 export interface AiSettings {
   apiKey?: string
@@ -97,6 +97,8 @@ export interface AiSettings {
   gmSystemPrompt?: string
   gmCharacterName?: string
   model?: string
+  localEndpoint?: string
+  localModel?: string
   historyCount?: number
   geminiSafetyOff?: boolean
 }

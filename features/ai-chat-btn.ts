@@ -4,7 +4,8 @@ import {
   DEFAULT_NPC_SYSTEM_PROMPT,
   getProviderGroup,
   isGmCharacterName,
-  resolveProviderAndModel
+  resolveProviderAndModel,
+  validateLocalEndpoint
 } from "~utils/ai-models"
 import { getCurrentCharacterNameInput } from "~utils/elements"
 import type { AiSettings } from "~utils/types"
@@ -57,10 +58,19 @@ export async function initAiChatBtn() {
 
       const apiKey =
         provider === "openai"
-          ? settings.apiKeys?.["openai"] || settings.apiKey
-          : settings.apiKeys?.[provider]
-      if (!apiKey) {
+          ? settings.apiKeys?.["openai"] || settings.apiKey || ""
+          : settings.apiKeys?.[provider] || ""
+      if (provider !== "local" && !apiKey) {
         throw new Error(`설정에서 ${providerLabel} API 키를 먼저 등록해주세요.`)
+      }
+
+      let localEndpoint: string | undefined
+      if (provider === "local") {
+        const validated = validateLocalEndpoint(settings.localEndpoint)
+        if (!validated.ok) {
+          throw new Error(validated.error)
+        }
+        localEndpoint = validated.baseUrl
       }
 
       // 캐릭터 시트가 없어 팔레트 버튼이 비활성화된 상태에서도 화자 이름을 정확히 가져옵니다.
@@ -152,6 +162,10 @@ export async function initAiChatBtn() {
         }
       }
 
+      console.log(promptWithHint)
+
+      console.log(ctx.finalSystemPrompt)
+
       const reply = await new Promise<string>((resolve, reject) => {
         chrome.runtime.sendMessage(
           {
@@ -160,6 +174,7 @@ export async function initAiChatBtn() {
               provider,
               apiKey,
               model,
+              localEndpoint,
               systemPrompt: ctx.finalSystemPrompt,
               chatHistory,
               activeCharacterName: targetCharName,

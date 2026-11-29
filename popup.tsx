@@ -8,7 +8,9 @@ import {
   DEFAULT_GM_SYSTEM_PROMPT,
   DEFAULT_NPC_SYSTEM_PROMPT,
   getProviderGroup,
-  resolveProviderAndModel
+  LM_STUDIO_DEFAULT_ENDPOINT,
+  resolveProviderAndModel,
+  validateLocalEndpoint
 } from "~utils/ai-models"
 import type { AiProviderId } from "~utils/types"
 
@@ -294,10 +296,74 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
   const [promptTab, setPromptTab] = useState<"npc" | "gm">("npc")
   const [provider, setProvider] = useState<AiProviderId>("openai")
   const [model, setModel] = useState("gpt-5.4-mini")
+  const [localEndpoint, setLocalEndpoint] = useState(LM_STUDIO_DEFAULT_ENDPOINT)
+  const [localModel, setLocalModel] = useState("")
+  const [fetchedLocalModels, setFetchedLocalModels] = useState<string[]>([])
+  const [localStatus, setLocalStatus] = useState<{ ok: boolean; msg: string } | null>(null)
+  const [isFetchingLocal, setIsFetchingLocal] = useState(false)
   const [historyCount, setHistoryCount] = useState(30)
   const [geminiSafetyOff, setGeminiSafetyOff] = useState(true)
 
   const [backup, setBackup] = useState<any>(null)
+
+  const fetchLocalModels = (endpointInput: string, silent = false) => {
+    const check = validateLocalEndpoint(endpointInput)
+    if (!check.ok) {
+      if (!silent) setLocalStatus({ ok: false, msg: check.error })
+      return
+    }
+
+    if (!silent) {
+      setIsFetchingLocal(true)
+      setLocalStatus(null)
+    }
+
+    chrome.runtime.sendMessage(
+      {
+        type: "AI_FETCH_LOCAL_MODELS",
+        payload: {
+          localEndpoint: check.baseUrl,
+          apiKey: apiKeys["local"] || ""
+        }
+      },
+      (res) => {
+        if (!silent) setIsFetchingLocal(false)
+        if (chrome.runtime.lastError) {
+          if (!silent) {
+            setLocalStatus({
+              ok: false,
+              msg: chrome.runtime.lastError.message || "연결 확인 실패"
+            })
+          }
+          return
+        }
+        if (!res?.ok) {
+          if (!silent) {
+            setLocalStatus({ ok: false, msg: res?.error || "모델 조회 실패" })
+          }
+          return
+        }
+
+        const list: string[] = Array.isArray(res.models) ? res.models : []
+        setFetchedLocalModels(list)
+        if (!silent && res.normalizedEndpoint) {
+          setLocalEndpoint(res.normalizedEndpoint)
+        }
+        if (list.length > 0) {
+          setLocalModel((prev) => (prev ? prev : list[0]))
+        }
+        if (!silent) {
+          setLocalStatus({
+            ok: true,
+            msg:
+              list.length > 0
+                ? `연결 성공 (${list.length}개 모델 확인됨)`
+                : "서버 연결됨 (로드된 모델 없음)"
+          })
+        }
+      }
+    )
+  }
 
   useEffect(() => {
     chrome.storage.local.get("ai_settings_global", (res) => {
@@ -314,6 +380,13 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
             ? data.gmCharacterName
             : DEFAULT_GM_CHARACTER_NAME
         const resolved = resolveProviderAndModel(data)
+        const cloudModel =
+          resolved.provider === "local"
+            ? data.model || "gpt-5.4-mini"
+            : resolved.model
+        const savedLocalEndpoint =
+          data.localEndpoint || LM_STUDIO_DEFAULT_ENDPOINT
+        const savedLocalModel = data.localModel || ""
         const hc = data.historyCount ?? 30
         const safetyOff = data.geminiSafetyOff ?? true
 
@@ -322,7 +395,9 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
         setGmSystemPrompt(gmPrompt)
         setGmCharacterName(gmCharName)
         setProvider(resolved.provider)
-        setModel(resolved.model)
+        setModel(cloudModel)
+        setLocalEndpoint(savedLocalEndpoint)
+        setLocalModel(savedLocalModel)
         setHistoryCount(hc)
         setGeminiSafetyOff(safetyOff)
 
@@ -332,10 +407,16 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           gmSystemPrompt: gmPrompt,
           gmCharacterName: gmCharName,
           provider: resolved.provider,
-          model: resolved.model,
+          model: cloudModel,
+          localEndpoint: savedLocalEndpoint,
+          localModel: savedLocalModel,
           historyCount: hc,
           geminiSafetyOff: safetyOff
         })
+
+        if (resolved.provider === "local") {
+          fetchLocalModels(savedLocalEndpoint, true)
+        }
       } else {
         setBackup({
           apiKeys: {},
@@ -344,6 +425,8 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           gmCharacterName: DEFAULT_GM_CHARACTER_NAME,
           provider: "openai" as AiProviderId,
           model: "gpt-5.4-mini",
+          localEndpoint: LM_STUDIO_DEFAULT_ENDPOINT,
+          localModel: "",
           historyCount: 30,
           geminiSafetyOff: true
         })
@@ -358,6 +441,8 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           apiKeys,
           provider,
           model,
+          localEndpoint,
+          localModel,
           systemPrompt,
           gmSystemPrompt,
           gmCharacterName,
@@ -371,6 +456,8 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
     apiKeys,
     provider,
     model,
+    localEndpoint,
+    localModel,
     systemPrompt,
     gmSystemPrompt,
     gmCharacterName,
@@ -391,6 +478,9 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
       )
       setProvider(backup.provider)
       setModel(backup.model)
+      setLocalEndpoint(backup.localEndpoint || LM_STUDIO_DEFAULT_ENDPOINT)
+      setLocalModel(backup.localModel || "")
+      setLocalStatus(null)
       setHistoryCount(backup.historyCount)
       setGeminiSafetyOff(backup.geminiSafetyOff ?? true)
     }
@@ -401,6 +491,8 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
     setSystemPrompt(DEFAULT_NPC_SYSTEM_PROMPT)
     setGmSystemPrompt(DEFAULT_GM_SYSTEM_PROMPT)
     setGmCharacterName(DEFAULT_GM_CHARACTER_NAME)
+    setLocalEndpoint(LM_STUDIO_DEFAULT_ENDPOINT)
+    setLocalStatus(null)
     setHistoryCount(30)
     setGeminiSafetyOff(true)
   }
@@ -434,10 +526,16 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
   }
 
   const currentGroup = getProviderGroup(provider)
+  const localEndpointCheck = validateLocalEndpoint(localEndpoint)
 
   const handleProviderChange = (newProvider: AiProviderId) => {
     setProvider(newProvider)
-    setModel(getProviderGroup(newProvider).defaultModel)
+    setLocalStatus(null)
+    if (newProvider === "local") {
+      fetchLocalModels(localEndpoint, true)
+    } else {
+      setModel(getProviderGroup(newProvider).defaultModel)
+    }
   }
 
   const handleApiKeyChange = (val: string) => {
@@ -503,45 +601,185 @@ function AiSettingsView({ onBack }: { onBack: () => void }) {
           </div>
         </div>
 
-        {/* 2단 메뉴: 선택된 프로바이더의 세부 모델 */}
-        <div>
-          <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
-            세부 모델 선택
-          </label>
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
-          >
-            {currentGroup.models.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
-        </div>
+        {provider === "local" ? (
+          <>
+            {/* 로컬 AI 엔드포인트 (LM Studio 프리셋) */}
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <label style={{ fontSize: "13px", fontWeight: "600" }}>
+                  로컬 엔드포인트
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalEndpoint(LM_STUDIO_DEFAULT_ENDPOINT)
+                    setLocalStatus(null)
+                  }}
+                  style={{
+                    background: "#f1f5f9",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "4px",
+                    fontSize: "11px",
+                    color: "#334155",
+                    cursor: "pointer",
+                    padding: "2px 6px"
+                  }}
+                  title="LM Studio 기본 주소(http://127.0.0.1:1234/v1)로 설정"
+                >
+                  LM Studio 프리셋
+                </button>
+              </div>
+              <input
+                type="text"
+                value={localEndpoint}
+                onChange={(e) => {
+                  setLocalEndpoint(e.target.value)
+                  setLocalStatus(null)
+                }}
+                placeholder={LM_STUDIO_DEFAULT_ENDPOINT}
+                style={{
+                  width: "100%",
+                  padding: "8px",
+                  borderRadius: "6px",
+                  border: `1px solid ${localEndpointCheck.ok ? "#cbd5e1" : "#ef4444"}`,
+                  boxSizing: "border-box"
+                }}
+              />
+              <div
+                style={{
+                  fontSize: "11px",
+                  color: localEndpointCheck.ok ? "#64748b" : "#ef4444",
+                  marginTop: "4px",
+                  lineHeight: "1.35"
+                }}
+              >
+                {localEndpointCheck.ok
+                  ? "localhost / 127.0.0.1 만 지원 · LM Studio에서 CORS 허용 필요"
+                  : localEndpointCheck.error}
+              </div>
+            </div>
 
-        {/* 선택된 프로바이더의 API 키 */}
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-            <label style={{ fontSize: "13px", fontWeight: "600" }}>
-              {currentGroup.name} API 키
-            </label>
-            <button
-              onClick={() => {
-                if (confirm("모든 제공자의 API 키를 삭제하시겠습니까?")) setApiKeys({})
-              }}
-              style={{ background: "none", border: "none", fontSize: "12px", color: "#ef4444", cursor: "pointer", textDecoration: "underline", padding: 0 }}
-            >
-              키 전체 삭제
-            </button>
-          </div>
-          <input
-            type="password"
-            value={apiKeys[provider] || ""}
-            onChange={(e) => handleApiKeyChange(e.target.value)}
-            placeholder={`${currentGroup.name} API Key (${currentGroup.keyPlaceholder})`}
-            style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
-          />
-        </div>
+            {/* 로컬 모델 선택 / 불러오기 */}
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <label style={{ fontSize: "13px", fontWeight: "600" }}>
+                  로컬 모델
+                </label>
+                <button
+                  type="button"
+                  disabled={isFetchingLocal || !localEndpointCheck.ok}
+                  onClick={() => fetchLocalModels(localEndpoint, false)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    fontSize: "12px",
+                    color: isFetchingLocal || !localEndpointCheck.ok ? "#94a3b8" : "#2563eb",
+                    cursor: isFetchingLocal || !localEndpointCheck.ok ? "default" : "pointer",
+                    textDecoration: "underline",
+                    padding: 0
+                  }}
+                >
+                  {isFetchingLocal ? "조회 중..." : "모델 불러오기"}
+                </button>
+              </div>
+
+              {fetchedLocalModels.length > 0 && (
+                <select
+                  value={fetchedLocalModels.includes(localModel) ? localModel : ""}
+                  onChange={(e) => {
+                    if (e.target.value) setLocalModel(e.target.value)
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "8px",
+                    borderRadius: "6px",
+                    border: "1px solid #cbd5e1",
+                    boxSizing: "border-box",
+                    marginBottom: "6px"
+                  }}
+                >
+                  {!fetchedLocalModels.includes(localModel) && (
+                    <option value="">불러온 모델 목록에서 선택...</option>
+                  )}
+                  {fetchedLocalModels.map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <input
+                type="text"
+                value={localModel}
+                onChange={(e) => setLocalModel(e.target.value)}
+                placeholder="비워두면 로드된 첫 번째 모델 자동 사용"
+                style={{
+                  width: "100%",
+                  padding: "8px",
+                  borderRadius: "6px",
+                  border: "1px solid #cbd5e1",
+                  boxSizing: "border-box"
+                }}
+              />
+
+              {localStatus && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: localStatus.ok ? "#059669" : "#ef4444",
+                    marginTop: "4px",
+                    lineHeight: "1.35"
+                  }}
+                >
+                  {localStatus.ok ? `✅ ${localStatus.msg}` : `❌ ${localStatus.msg}`}
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {/* 2단 메뉴: 선택된 프로바이더의 세부 모델 */}
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: "600", marginBottom: "6px" }}>
+                세부 모델 선택
+              </label>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+              >
+                {currentGroup.models.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* 선택된 프로바이더의 API 키 */}
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <label style={{ fontSize: "13px", fontWeight: "600" }}>
+                  {currentGroup.name} API 키
+                </label>
+                <button
+                  onClick={() => {
+                    if (confirm("모든 제공자의 API 키를 삭제하시겠습니까?")) setApiKeys({})
+                  }}
+                  style={{ background: "none", border: "none", fontSize: "12px", color: "#ef4444", cursor: "pointer", textDecoration: "underline", padding: 0 }}
+                >
+                  키 전체 삭제
+                </button>
+              </div>
+              <input
+                type="password"
+                value={apiKeys[provider] || ""}
+                onChange={(e) => handleApiKeyChange(e.target.value)}
+                placeholder={`${currentGroup.name} API Key (${currentGroup.keyPlaceholder})`}
+                style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+              />
+            </div>
+          </>
+        )}
 
         {/* GM 역할 캐릭터 이름 지정 */}
         <div>

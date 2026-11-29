@@ -1,5 +1,8 @@
 // background.ts
-import { resolveOpenAiCompatibleTemperature } from "~utils/ai-models"
+import {
+  resolveOpenAiCompatibleTemperature,
+  validateLocalEndpoint
+} from "~utils/ai-models"
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "SET_BADGE") {
@@ -37,6 +40,7 @@ export interface AiGeneratePayload {
   provider: string
   apiKey: string
   model: string
+  localEndpoint?: string
   systemPrompt: string
   chatHistory: AiChatMessage[]
   activeCharacterName?: string
@@ -84,12 +88,25 @@ function normalizeChatTurns(
   return normalized
 }
 
+function stripThinkTags(reply: string): string {
+  let cleaned = reply
+  // 1. <think>...</think> 블록 제거
+  cleaned = cleaned.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
+  // 2. 프롬프트 템플릿에 여는 <think>가 포함되어 사고 과정 + </think> 형태로 시작하는 경우 제거
+  if (/<\/think>/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^[\s\S]*?<\/think>/i, "")
+  }
+  // 3. 닫히지 않은 <think> 이후 텍스트 제거
+  cleaned = cleaned.replace(/<think\b[^>]*>[\s\S]*$/gi, "")
+  return cleaned.trim()
+}
+
 function stripSpeakerPrefix(
   reply: string,
   activeCharacterName?: string,
   isGm = false
 ): string {
-  let cleaned = reply.trim()
+  let cleaned = stripThinkTags(reply)
   // 1. [아무이름]: 패턴 제거 (예: [메튜]: "안녕")
   cleaned = cleaned.replace(/^\[[^\n\]]+\]\s*:\s*/, "")
   // 2. 활성화된 캐릭터명: 패턴 제거 (예: 메튜: "안녕")
@@ -102,6 +119,35 @@ function stripSpeakerPrefix(
     cleaned = cleaned.replace(/^GM\s*:\s*/i, "")
   }
   return cleaned.trim()
+}
+
+async function fetchLocalModelIds(baseUrl: string, apiKey?: string): Promise<string[]> {
+  const headers: Record<string, string> = {}
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${baseUrl}/models`, {
+      method: "GET",
+      headers
+    })
+  } catch {
+    throw new Error(
+      "LM Studio 서버에 연결할 수 없습니다. Local Server 실행 여부와 CORS 허용(Enable CORS) 설정을 확인해주세요."
+    )
+  }
+
+  if (!response.ok) {
+    throw new Error(`LM Studio 모델 목록 조회 실패 (HTTP ${response.status})`)
+  }
+
+  const data = await response.json().catch(() => ({}))
+  const list = Array.isArray(data?.data) ? data.data : []
+  return list
+    .map((item: any) => (typeof item?.id === "string" ? item.id.trim() : ""))
+    .filter(Boolean)
 }
 
 async function callOpenAiCompatible(
@@ -131,14 +177,27 @@ async function callOpenAiCompatible(
       body.temperature = temperature
     }
 
-    return fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(body)
-    })
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json"
+    }
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`
+    }
+
+    try {
+      return await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body)
+      })
+    } catch (err: any) {
+      if (providerId === "local") {
+        throw new Error(
+          "LM Studio 서버에 연결할 수 없습니다. Local Server 실행 여부와 CORS 허용(Enable CORS) 설정을 확인해주세요."
+        )
+      }
+      throw err
+    }
   }
 
   const initialTemp = resolveOpenAiCompatibleTemperature(providerId, model, 0.7)
@@ -268,6 +327,7 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
     provider,
     apiKey,
     model,
+    localEndpoint,
     systemPrompt,
     chatHistory,
     activeCharacterName,
@@ -275,12 +335,37 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
     geminiSafetyOff
   } = payload
 
-  if (!apiKey) {
+  if (provider !== "local" && !apiKey) {
     throw new Error("API 키가 등록되어 있지 않습니다.")
   }
 
   let rawReply = ""
-  if (provider === "gemini") {
+  if (provider === "local") {
+    const validated = validateLocalEndpoint(localEndpoint)
+    if (!validated.ok) {
+      throw new Error(validated.error)
+    }
+    let targetModel = (model || "").trim()
+    if (!targetModel) {
+      const availableModels = await fetchLocalModelIds(validated.baseUrl, apiKey)
+      if (availableModels.length === 0) {
+        throw new Error(
+          "LM Studio에서 사용 가능한 모델을 찾지 못했습니다. 모델을 먼저 로드해주세요."
+        )
+      }
+      targetModel = availableModels[0]
+    }
+    rawReply = await callOpenAiCompatible(
+      `${validated.baseUrl}/chat/completions`,
+      apiKey,
+      targetModel,
+      systemPrompt,
+      chatHistory,
+      "LM Studio",
+      !!isGm,
+      "local"
+    )
+  } else if (provider === "gemini") {
     rawReply = await callGemini(
       apiKey,
       model,
@@ -315,10 +400,39 @@ async function handleAiGenerateReply(payload: AiGeneratePayload): Promise<string
     )
   }
 
-  return stripSpeakerPrefix(rawReply, activeCharacterName, !!isGm)
+  const cleanedReply = stripSpeakerPrefix(rawReply, activeCharacterName, !!isGm)
+  if (!cleanedReply && /<\/?think/i.test(rawReply)) {
+    throw new Error(
+      "AI 응답에 사고 과정(<think>)만 출력되고 실제 대사가 생성되지 않았습니다."
+    )
+  }
+  return cleanedReply
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "AI_FETCH_LOCAL_MODELS") {
+    const validated = validateLocalEndpoint(msg.payload?.localEndpoint)
+    if (!validated.ok) {
+      sendResponse({ ok: false, error: validated.error })
+      return false
+    }
+    fetchLocalModelIds(validated.baseUrl, msg.payload?.apiKey || "")
+      .then((models) =>
+        sendResponse({
+          ok: true,
+          models,
+          normalizedEndpoint: validated.baseUrl
+        })
+      )
+      .catch((err: any) =>
+        sendResponse({
+          ok: false,
+          error: err?.message || "로컬 모델 목록을 불러오지 못했습니다."
+        })
+      )
+    return true
+  }
+
   if (msg?.type !== "AI_GENERATE_REPLY") return false
 
   handleAiGenerateReply(msg.payload as AiGeneratePayload)
