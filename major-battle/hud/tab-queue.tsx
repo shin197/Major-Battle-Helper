@@ -46,20 +46,17 @@ function QueuedAttackCard({
   const [sStr, setSStr] = useState(String(item.baseS))
   const [unitsStr, setUnitsStr] = useState(String(item.initialUnits))
   const [modStr, setModStr] = useState(String(item.perUnitModifier))
-  const [hitsStr, setHitsStr] = useState(String(item.hits))
   const [showTargetPicker, setShowTargetPicker] = useState(false)
 
   useEffect(() => {
     setSStr(String(item.baseS))
     setUnitsStr(String(item.initialUnits))
     setModStr(String(item.perUnitModifier))
-    setHitsStr(String(item.hits))
-  }, [item.baseS, item.initialUnits, item.perUnitModifier, item.hits])
+  }, [item.baseS, item.initialUnits, item.perUnitModifier])
 
   const parsedS = Number(sStr) || 0
   const parsedUnits = Math.max(0, Math.floor(Number(unitsStr) || 0))
   const parsedMod = Number(modStr) || 0
-  const parsedHits = Math.max(1, Math.floor(Number(hitsStr) || 1))
   const clampedBlocked = Math.max(
     0,
     Math.min(Math.max(1, parsedUnits), item.blockedUnits)
@@ -79,8 +76,7 @@ function QueuedAttackCard({
   const numbersDirty =
     parsedS !== item.baseS ||
     parsedUnits !== item.initialUnits ||
-    parsedMod !== item.perUnitModifier ||
-    parsedHits !== item.hits
+    parsedMod !== item.perUnitModifier
 
   const persistNumbersIfDirty = async () => {
     if (!numbersDirty) return
@@ -92,7 +88,7 @@ function QueuedAttackCard({
         baseS: parsedS,
         initialUnits: parsedUnits,
         perUnitModifier: parsedMod,
-        hits: parsedHits,
+        hits: Math.max(1, parsedUnits),
         blockedUnits: Math.min(maxU, prev.blockedUnits)
       }
     })
@@ -270,7 +266,7 @@ function QueuedAttackCard({
           >
             최종 피해: {calc.finalDamage}
             {combinedType ? ` (${combinedType})` : ""}
-            {parsedHits > 1 ? ` x${parsedHits}` : ""}
+            {calc.remainingUnits > 1 ? ` x${calc.remainingUnits}` : ""}
           </span>
         </div>
 
@@ -335,22 +331,6 @@ function QueuedAttackCard({
               }
             }}
           />
-
-          <span className="mbh-hud-muted">S.#</span>
-          <input
-            className="mbh-hud-input"
-            type="number"
-            min={0}
-            style={{ width: "46px", padding: "3px 5px" }}
-            value={unitsStr}
-            onChange={(e) => setUnitsStr(e.target.value)}
-            onBlur={() => {
-              if (numbersDirty) {
-                void onRunOp(persistNumbersIfDirty)
-              }
-            }}
-          />
-
           <span className="mbh-hud-muted">증가량</span>
           <input
             className="mbh-hud-input"
@@ -364,15 +344,14 @@ function QueuedAttackCard({
               }
             }}
           />
-
-          <span className="mbh-hud-muted">타수</span>
+          <span className="mbh-hud-muted">S.#</span>
           <input
             className="mbh-hud-input"
             type="number"
-            min={1}
-            style={{ width: "42px", padding: "3px 5px" }}
-            value={hitsStr}
-            onChange={(e) => setHitsStr(e.target.value)}
+            min={0}
+            style={{ width: "46px", padding: "3px 5px" }}
+            value={unitsStr}
+            onChange={(e) => setUnitsStr(e.target.value)}
             onBlur={() => {
               if (numbersDirty) {
                 void onRunOp(persistNumbersIfDirty)

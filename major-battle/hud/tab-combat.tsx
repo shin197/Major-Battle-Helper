@@ -71,7 +71,6 @@ export function CombatTab({
   const [atkModifier, setAtkModifier] = useState("0")
   const [atkLabel, setAtkLabel] = useState("")
   const [selectedDmgTags, setSelectedDmgTags] = useState<string[]>([])
-  const [dmgHits, setDmgHits] = useState("1")
 
   const [healAmount, setHealAmount] = useState("")
   const [healTargetStat, setHealTargetStat] = useState<"HP" | "DEF">("HP")
@@ -641,6 +640,15 @@ export function CombatTab({
                 value={atkBaseS}
                 onChange={(e) => setAtkBaseS(e.target.value)}
               />
+              <span className="mbh-hud-muted">증가량</span>
+              <input
+                className="mbh-hud-input"
+                type="number"
+                style={{ width: "52px" }}
+                title="기당 계수 (예: +1 이면 S + 1×{S.#})"
+                value={atkModifier}
+                onChange={(e) => setAtkModifier(e.target.value)}
+              />
               <span className="mbh-hud-muted">S.#</span>
               <input
                 className="mbh-hud-input"
@@ -651,16 +659,6 @@ export function CombatTab({
                 value={atkUnits}
                 onChange={(e) => setAtkUnits(e.target.value)}
               />
-              <span className="mbh-hud-muted">증가량</span>
-              <input
-                className="mbh-hud-input"
-                type="number"
-                style={{ width: "52px" }}
-                title="기당 계수 (예: +1 이면 S + 1×{S.#})"
-                value={atkModifier}
-                onChange={(e) => setAtkModifier(e.target.value)}
-              />
-
               {lastDice && lastDice.S !== null && (
                 <button
                   type="button"
@@ -691,18 +689,6 @@ export function CombatTab({
                   value={atkLabel}
                   onChange={(e) => setAtkLabel(e.target.value)}
                 />
-                <span className="mbh-hud-muted">타수</span>
-                <select
-                  className="mbh-hud-select"
-                  value={dmgHits}
-                  onChange={(e) => setDmgHits(e.target.value)}
-                >
-                  {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => (
-                    <option key={n} value={String(n)}>
-                      x{n}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <span className="mbh-hud-badge" style={{ color: "#fde68a" }}>
@@ -745,7 +731,7 @@ export function CombatTab({
                       perUnitModifier: Number(atkModifier) || 0,
                       blockedUnits: 0,
                       damageTags: selectedDmgTags,
-                      hits: Math.max(1, Number(dmgHits) || 1),
+                      hits: Math.max(1, Math.floor(Number(atkUnits) || 1)),
                       label: atkLabel.trim() || undefined
                     })
                     setAtkLabel("")
@@ -764,8 +750,12 @@ export function CombatTab({
                 disabled={busy || selectedNames.length === 0}
                 onClick={() =>
                   void runCombatOp(async () => {
+                    const effectiveUnits = Math.max(
+                      1,
+                      Math.floor(Number(atkUnits) || 1)
+                    )
                     const hitPart =
-                      Number(dmgHits) > 1 ? ` x${Number(dmgHits)}` : ""
+                      effectiveUnits > 1 ? ` x${effectiveUnits}` : ""
                     const typePart = combinedDamageType
                       ? ` ${combinedDamageType}`
                       : ""
@@ -972,9 +962,9 @@ export function CombatTab({
               const hpPct =
                 hpSt && effMaxHp > 0
                   ? Math.max(
-                      0,
-                      Math.min(100, Math.round((hpSt.value / effMaxHp) * 100))
-                    )
+                    0,
+                    Math.min(100, Math.round((hpSt.value / effMaxHp) * 100))
+                  )
                   : 100
 
               const orderedStats = [...(unit.status || [])].sort((a, b) => {
@@ -993,9 +983,9 @@ export function CombatTab({
                   style={
                     isCurrentTurn
                       ? {
-                          borderColor: "rgba(52, 211, 153, 0.75)",
-                          boxShadow: "inset 0 0 0 1px rgba(52, 211, 153, 0.25)"
-                        }
+                        borderColor: "rgba(52, 211, 153, 0.75)",
+                        boxShadow: "inset 0 0 0 1px rgba(52, 211, 153, 0.25)"
+                      }
                       : undefined
                   }
                 >
@@ -1016,7 +1006,7 @@ export function CombatTab({
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => {}}
+                        onChange={() => { }}
                         style={{ pointerEvents: "none" }}
                       />
                       {unit.iconUrl && (

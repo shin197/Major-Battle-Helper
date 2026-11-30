@@ -730,7 +730,7 @@ export async function executeQueuedAttack(
   const targetBrackets = resolvedTargets.map((n) => `[${n}]`).join(" ")
   const typeStr = combineDamageTags(item.damageTags)
   const typePart = typeStr ? ` ${typeStr}` : ""
-  const hitPart = item.hits > 1 ? ` x${item.hits}` : ""
+  const hitPart = calc.remainingUnits > 1 ? ` x${calc.remainingUnits}` : ""
   const dmgCmd = `/dmg ${targetBrackets} ${calc.finalDamage}${typePart}${hitPart}`
 
   // handleDmgCommand 내부에서 beginCommandRecord ~ commitCommandRecord를 수행하지만
