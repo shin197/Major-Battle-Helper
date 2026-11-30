@@ -67,5 +67,76 @@ export const notes = {
     return notesArray.filter(note =>
       (note.name && note.name.toLowerCase().includes(lowerKeyword))
     )
+  },
+
+  upsertRoomNote: async (
+    name: string,
+    text: string,
+    options?: { secret?: boolean }
+  ): Promise<string | null> => {
+    const { store, fsTools, db, roomId } = getServices()
+    if (!roomId) throw new Error("방에 접속해 있지 않습니다.")
+
+    const trimmedName = name.trim()
+    const notesDict = store.getState().entities?.roomNotes?.entities || {}
+    let existingId: string | null = null
+    for (const [id, note] of Object.entries<any>(notesDict)) {
+      if (!note) continue
+      if (String(note.name || "").trim() === trimmedName) {
+        existingId = note._id || note.id || id
+        break
+      }
+    }
+
+    const updatePayload: Record<string, any> = {
+      name: trimmedName,
+      text
+    }
+    if (typeof options?.secret === "boolean") {
+      updatePayload.secret = options.secret
+    }
+
+    if (existingId) {
+      await notes.updateRoomNote(existingId, updatePayload)
+      return existingId
+    }
+
+    const beforeIds = new Set(Object.keys(notesDict))
+    await notes.addRoomNote()
+
+    let createdNoteId: string | null = null
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const currentDict = store.getState().entities?.roomNotes?.entities || {}
+      for (const [id, note] of Object.entries<any>(currentDict)) {
+        if (!beforeIds.has(id)) {
+          createdNoteId = note?._id || note?.id || id
+          break
+        }
+      }
+      if (createdNoteId) break
+    }
+
+    if (createdNoteId) {
+      await notes.updateRoomNote(createdNoteId, updatePayload)
+      return createdNoteId
+    }
+
+    if (fsTools?.addDoc && fsTools?.collection && db) {
+      const state = store.getState()
+      const uid = state.app?.state?.uid || state.app?.user?.uid || ""
+      const now = Date.now()
+      const docRef = await fsTools.addDoc(fsTools.collection(db, "rooms", roomId, "notes"), {
+        name: trimmedName,
+        text,
+        secret: options?.secret ?? true,
+        owner: uid,
+        createdAt: now,
+        updatedAt: now
+      })
+      return docRef?.id || null
+    }
+
+    throw new Error(`시나리오 텍스트(${trimmedName}) 노트를 생성하지 못했습니다.`)
   }
 }

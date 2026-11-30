@@ -47,7 +47,14 @@ const FORBIDDEN_SIGNATURES = [
 
   // 생성된 도감 데이터 (data/*.generated.ts)
   { pattern: "BUFF_CATALOG", reason: "buffs.generated.ts 버프 도감 데이터 포함" },
-  { pattern: "getBuffCatalogEntry", reason: "buffs.generated.ts 버프 도감 조회 함수 포함" }
+  { pattern: "getBuffCatalogEntry", reason: "buffs.generated.ts 버프 도감 조회 함수 포함" },
+
+  // MajorRoomState 및 전광판 모드 스위치 (room-state.ts, scoreboard.ts)
+  { pattern: "#MBH_MAJOR_STATE", reason: "room-state.ts 시나리오 노트 키 포함" },
+  { pattern: "saveMajorRoomState", reason: "room-state.ts 상태 저장 함수 포함" },
+  { pattern: "switchScoreboardMode", reason: "scoreboard.ts 모드 전환 함수 포함" },
+  { pattern: "major-battle:room-state", reason: "room-state.ts Undo 훅 ID 포함" },
+  { pattern: "major-battle:mode", reason: "register-hooks.ts /mode 명령어 훅 ID 포함" }
 ]
 
 function toUnicodeEscaped(str) {

@@ -250,7 +250,9 @@ export const ccf = {
     searchTitle: (keyword: string) => ccfoliaRPC<any[]>("notes.searchTitle", keyword),
     addRoomNote: () => ccfoliaRPC<void>("notes.addRoomNote"),
     updateRoomNote: (noteId: string, item: Record<string, any>) => ccfoliaRPC<void>("notes.updateRoomNote", noteId, item),
-    deleteRoomNote: (noteId: string) => ccfoliaRPC<void>("notes.deleteRoomNote", noteId)
+    deleteRoomNote: (noteId: string) => ccfoliaRPC<void>("notes.deleteRoomNote", noteId),
+    upsert: (name: string, text: string, options?: { secret?: boolean }) =>
+      ccfoliaRPC<string | null>("notes.upsertRoomNote", name, text, options)
   },
 
   // ccf.structs
