@@ -2,6 +2,7 @@ import type { PlasmoCSConfig } from "plasmo"
 
 import { initCopyFaces } from "~major-battle/copy-faces"
 import { initDiceRollEffect } from "~major-battle/dice-roll"
+import { initMajorBattleHud } from "~major-battle/hud/major-hud"
 import { registerMajorBattleHooks } from "~major-battle/register-hooks"
 import { loadFeatures, type FeatureDefinition } from "~utils/feature-manager"
 
@@ -29,6 +30,12 @@ const majorBattleFeatures: FeatureDefinition[] = [
     id: "major-battle",
     name: "주사위 롤 텍스트 효과",
     init: initDiceRollEffect
+  },
+  {
+    id: "major-battle",
+    name: "메이저배틀 관제탑 HUD",
+    condition: () => IS_MAJOR_BATTLE,
+    init: initMajorBattleHud
   }
 ]
 

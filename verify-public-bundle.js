@@ -54,7 +54,15 @@ const FORBIDDEN_SIGNATURES = [
   { pattern: "saveMajorRoomState", reason: "room-state.ts 상태 저장 함수 포함" },
   { pattern: "switchScoreboardMode", reason: "scoreboard.ts 모드 전환 함수 포함" },
   { pattern: "major-battle:room-state", reason: "room-state.ts Undo 훅 ID 포함" },
-  { pattern: "major-battle:mode", reason: "register-hooks.ts /mode 명령어 훅 ID 포함" }
+  { pattern: "major-battle:mode", reason: "register-hooks.ts /mode 명령어 훅 ID 포함" },
+
+  // 메이저배틀 관제탑 HUD 및 버프 스포너 (major-battle/hud/*)
+  { pattern: "mbh-major-hud-root", reason: "major-hud.tsx HUD 루트 컨테이너 ID 포함" },
+  { pattern: "mbh:majorHudPrefs:v1", reason: "major-hud.tsx 로컬 스토리지 키 포함" },
+  { pattern: "initMajorBattleHud", reason: "major-hud.tsx 초기화 함수 포함" },
+  { pattern: "spawnBuffToken", reason: "buff-spawner.ts 버프 토큰 생성 함수 포함" },
+  { pattern: "major-battle:buff-spawner", reason: "buff-spawner.ts Undo 훅 ID 포함" },
+  { pattern: "major-battle:hud", reason: "register-hooks.ts /hud 명령어 훅 ID 포함" }
 ]
 
 function toUnicodeEscaped(str) {

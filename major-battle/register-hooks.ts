@@ -9,6 +9,11 @@ import {
 } from "~major-battle/battle-init"
 import { expandDiceVars } from "~major-battle/dice-var-exp"
 import {
+  openMajorBattleHud,
+  toggleMajorBattleHud,
+  type MajorHudTab
+} from "~major-battle/hud/major-hud"
+import {
   loadMajorRoomState,
   registerMajorRoomStateUndoHook
 } from "~major-battle/room-state"
@@ -161,6 +166,27 @@ export function registerMajorBattleHooks(): void {
     pattern: /^\/mode(?:\s+|$)/,
     handler: async ({ character, commandLine }) => {
       await handleModeCommand(character, commandLine)
+    }
+  })
+
+  registerChatCommand({
+    id: "major-battle:hud",
+    pattern: /^\/hud(?:\s+|$)/,
+    handler: ({ commandLine }) => {
+      const arg = commandLine.replace(/^\/hud\s*/, "").trim().toLowerCase()
+      if (!arg) {
+        toggleMajorBattleHud()
+        return
+      }
+      let tab: MajorHudTab | undefined
+      if (arg === "scoreboard" || arg === "전광판" || arg === "mode") {
+        tab = "scoreboard"
+      } else if (arg === "combat" || arg === "전투" || arg === "battle") {
+        tab = "combat"
+      } else if (arg === "buff" || arg === "buffs" || arg === "버프" || arg === "도감") {
+        tab = "buffs"
+      }
+      openMajorBattleHud(tab)
     }
   })
 }
