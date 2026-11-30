@@ -43,7 +43,11 @@ const FORBIDDEN_SIGNATURES = [
   { pattern: "mbh:processedActionCostMsgs:", reason: "action-cost.ts 세션 스토리지 키 포함" },
   { pattern: "액션 자원 차감 완료", reason: "action-cost.ts 로그 문자열 포함" },
   { pattern: "parseActionResourceCosts", reason: "action-cost.ts 파서 식별자 포함" },
-  { pattern: "handleActionCostFromState", reason: "action-cost.ts 상태 핸들러 식별자 포함" }
+  { pattern: "handleActionCostFromState", reason: "action-cost.ts 상태 핸들러 식별자 포함" },
+
+  // 생성된 도감 데이터 (data/*.generated.ts)
+  { pattern: "BUFF_CATALOG", reason: "buffs.generated.ts 버프 도감 데이터 포함" },
+  { pattern: "getBuffCatalogEntry", reason: "buffs.generated.ts 버프 도감 조회 함수 포함" }
 ]
 
 function toUnicodeEscaped(str) {

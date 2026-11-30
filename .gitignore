@@ -42,3 +42,4 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+major-battle/data/buffs.generated.ts

@@ -15,7 +15,8 @@
     "predev": "node set-icon-major.js",
     "prebuild": "node set-icon-major.js",
     "prebuild:major": "node set-icon-major.js",
-    "prebuild:public": "node set-icon.js"
+    "prebuild:public": "node set-icon.js",
+    "sync:sheet": "node major-battle/scripts/sync-datasheet.mjs"
   },
   "dependencies": {
     "@plasmohq/storage": "^1.15.0",
