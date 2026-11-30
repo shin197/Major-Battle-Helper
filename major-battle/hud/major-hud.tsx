@@ -500,7 +500,12 @@ function MajorBattleHudApp() {
             onRefresh={refreshData}
           />
         )}
-        {prefs.activeTab === "buffs" && <BuffsTab />}
+        {prefs.activeTab === "buffs" && (
+          <BuffsTab
+            favoriteBuffs={roomState.favoriteBuffs}
+            onRefresh={refreshData}
+          />
+        )}
       </div>
     </div>
   )

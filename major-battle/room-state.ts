@@ -114,6 +114,8 @@ export interface MajorRoomState {
   updatedAt: number
   scoreboard: ScoreboardState
   combat: CombatState
+  /** 즐겨찾기로 등록한 버프 이름 목록 */
+  favoriteBuffs: string[]
 }
 
 export interface ScoreboardCharUndoSnapshot {
@@ -222,7 +224,8 @@ export function createDefaultMajorRoomState(): MajorRoomState {
       unitStates: {},
       interceptDmgToQueue: false,
       queue: []
-    }
+    },
+    favoriteBuffs: []
   }
 }
 
@@ -531,6 +534,16 @@ export function normalizeMajorRoomState(
 
   const rawSb = (raw.scoreboard || {}) as Record<string, any>
   const normalizedCombat = normalizeCombatState(raw.combat)
+  const favoriteBuffs = Array.isArray(raw.favoriteBuffs)
+    ? Array.from(
+        new Set(
+          raw.favoriteBuffs
+            .filter((item: unknown): item is string => typeof item === "string")
+            .map((s: string) => s.trim())
+            .filter(Boolean)
+        )
+      )
+    : []
 
   // 구버전(sharedStatuses 존재 및 variables 부재) 자동 마이그레이션
   if (!Array.isArray(rawSb.variables) && Array.isArray(rawSb.sharedStatuses)) {
@@ -538,7 +551,8 @@ export function normalizeMajorRoomState(
       version: MAJOR_STATE_VERSION,
       updatedAt: toFiniteNumber(raw.updatedAt, Date.now()),
       scoreboard: migrateLegacyV1Scoreboard(rawSb),
-      combat: normalizedCombat
+      combat: normalizedCombat,
+      favoriteBuffs
     }
   }
 
@@ -596,8 +610,25 @@ export function normalizeMajorRoomState(
           ? rawSb.ensureCharacterVisible
           : defaults.scoreboard.ensureCharacterVisible
     },
-    combat: normalizedCombat
+    combat: normalizedCombat,
+    favoriteBuffs
   }
+}
+
+export async function toggleFavoriteBuff(
+  buffName: string
+): Promise<MajorRoomState> {
+  const trimmed = buffName.trim()
+  if (!trimmed) throw new Error("버프 이름이 비어 있습니다.")
+
+  return mutateMajorRoomState((draft) => {
+    const exists = draft.favoriteBuffs.includes(trimmed)
+    if (exists) {
+      draft.favoriteBuffs = draft.favoriteBuffs.filter((b) => b !== trimmed)
+    } else {
+      draft.favoriteBuffs.push(trimmed)
+    }
+  })
 }
 
 export async function isCurrentUserRoomOwner(): Promise<boolean> {

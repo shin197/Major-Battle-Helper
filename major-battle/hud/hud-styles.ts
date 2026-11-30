@@ -354,6 +354,7 @@ export const MAJOR_HUD_CSS = `
 }
 
 .mbh-hud-buff-item {
+  position: relative;
   background: #161a24;
   border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 8px;
@@ -377,33 +378,94 @@ export const MAJOR_HUD_CSS = `
   flex-shrink: 0;
 }
 
-.mbh-hud-buff-fallback {
-  width: 38px;
-  height: 38px;
+.mbh-hud-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 6px;
+}
+
+.mbh-hud-palette-card {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: #131722;
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 7px;
+  padding: 3px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 800;
-  color: #ffffff;
-  flex-shrink: 0;
+  cursor: grab;
+  overflow: hidden;
+  transition: border-color 0.12s, background 0.12s;
 }
 
-.mbh-hud-drag-ghost {
+.mbh-hud-palette-card:hover {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: #1b2130;
+}
+
+.mbh-hud-palette-card:active {
+  cursor: grabbing;
+}
+
+.mbh-hud-palette-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.mbh-hud-fav-btn {
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.1s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(15, 23, 42, 0.84);
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.mbh-hud-fav-btn:hover {
+  transform: scale(1.12);
+  background: rgba(15, 23, 42, 0.96);
+}
+
+.mbh-hud-fav-btn.is-fav {
+  opacity: 1;
+  color: #fbbf24;
+}
+
+.mbh-hud-buff-item:hover .mbh-hud-fav-btn,
+.mbh-hud-palette-card:hover .mbh-hud-fav-btn {
+  opacity: 1;
+}
+
+.mbh-hud-palette-card .mbh-hud-fav-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+}
+
+.mbh-hud-drag-img {
   position: fixed;
   z-index: 20020;
   pointer-events: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 11px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.96);
-  border: 1.5px solid #38bdf8;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
-  color: #f8fafc;
-  max-width: 240px;
+  transform: translate(-50%, -50%);
+  opacity: 0.65;
+  object-fit: contain;
+  user-select: none;
 }
 `
 
