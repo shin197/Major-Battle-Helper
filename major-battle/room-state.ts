@@ -2,7 +2,7 @@ import { ccf } from "~core/isolated/ccfolia-api"
 import { registerUndoParticipant } from "~core/plugin-hooks"
 
 export const MAJOR_STATE_NOTE_NAME = "#MBH_MAJOR_STATE"
-export const MAJOR_STATE_VERSION = 1
+export const MAJOR_STATE_VERSION = 2
 
 export interface ScoreboardStatusDef {
   label: string
@@ -15,32 +15,31 @@ export interface ScoreboardStatusValue {
   max: number
 }
 
+export interface ScoreboardModeVarRule {
+  /** 이 모드에서 해당 변수를 공개(전광판 캐릭터 status 표시)할지 숨길지 여부 */
+  visible: boolean
+  /** 이 모드로 전환 시 초기값으로 초기화(true)할지, 직전 저장값을 유지(false)할지 여부 */
+  resetOnEnter: boolean
+}
+
 export interface ScoreboardModeDef {
-  id: string
-  label: string
-  /** 모드 전환 시 캐릭터 표정(faces)에서 일치하는 label의 iconUrl로 교체 */
-  faceLabel?: string
-  /** 모드 전환 시 캐릭터 색상 변경 (미지정 시 기존 색상 유지) */
-  color?: string
-  /** 해당 모드에서만 사용하는 고유 변수(스테이터스) 목록 */
-  statuses: ScoreboardStatusDef[]
-  /** 해당 모드에서 숨기거나 제외할 공용 변수 label 목록 */
-  excludeSharedLabels?: string[]
+  /** 모드 이름 (단일 식별자 겸 표시명) */
+  name: string
+  /** 변수별 공개/숨김 및 전환시 초기화/저장 규칙 */
+  vars: Record<string, ScoreboardModeVarRule>
 }
 
 export interface ScoreboardState {
   /** 단일 전광판으로 사용할 코코포리아 캐릭터 ID */
   characterId: string | null
-  /** 현재 활성 모드 ID */
-  activeModeId: string
-  /** 모든 모드에 공통으로 적용되는 공용 변수 정의 */
-  sharedStatuses: ScoreboardStatusDef[]
-  /** 동적으로 추가/수정/삭제 가능한 모드 정의 목록 */
+  /** 현재 활성화된 모드 이름 */
+  activeMode: string
+  /** 드래그 순서가 유지되는 통합 전광판 변수 목록 */
+  variables: ScoreboardStatusDef[]
+  /** 이름만으로 정의되는 모드 목록 */
   modes: ScoreboardModeDef[]
-  /** 공용 변수의 최근 값 스냅샷 (label -> { value, max }) */
-  sharedValues: Record<string, ScoreboardStatusValue>
-  /** 모드별 전용 변수 값 스냅샷 (modeId -> label -> { value, max }) */
-  modeStatusCache: Record<string, Record<string, ScoreboardStatusValue>>
+  /** 다른 모드에서 숨겨져 있을 때도 소실되지 않는 변수별 최신 저장값 */
+  savedValues: Record<string, ScoreboardStatusValue>
   /** 모드 전환 시 시스템 채팅 메시지 출력 여부 */
   announceSystemChat: boolean
   /** 모드 전환 시 전광판 캐릭터 active / hideStatus 표시 보장 여부 */
@@ -48,7 +47,7 @@ export interface ScoreboardState {
 }
 
 export interface MajorRoomState {
-  version: 1
+  version: 2
   updatedAt: number
   scoreboard: ScoreboardState
 }
@@ -96,42 +95,57 @@ export function createDefaultMajorRoomState(): MajorRoomState {
     updatedAt: Date.now(),
     scoreboard: {
       characterId: null,
-      activeModeId: "explore",
-      sharedStatuses: [
+      activeMode: "탐사",
+      variables: [
         { label: "희망", initialValue: 0, maxValue: 0 },
-        { label: "위기", initialValue: 0, maxValue: 0 }
+        { label: "위기", initialValue: 0, maxValue: 0 },
+        { label: "라운드", initialValue: 1, maxValue: 0 },
+        { label: "격화", initialValue: 0, maxValue: 0 },
+        { label: "자금", initialValue: 0, maxValue: 0 }
       ],
       modes: [
         {
-          id: "combat",
-          label: "전투",
-          faceLabel: "전투",
-          statuses: [
-            { label: "라운드", initialValue: 1, maxValue: 0 },
-            { label: "격화", initialValue: 0, maxValue: 0 }
-          ]
+          name: "전투",
+          vars: {
+            희망: { visible: true, resetOnEnter: false },
+            위기: { visible: true, resetOnEnter: false },
+            라운드: { visible: true, resetOnEnter: true },
+            격화: { visible: true, resetOnEnter: true },
+            자금: { visible: false, resetOnEnter: false }
+          }
         },
         {
-          id: "explore",
-          label: "탐사",
-          faceLabel: "평상",
-          statuses: [{ label: "자금", initialValue: 0, maxValue: 0 }]
+          name: "탐사",
+          vars: {
+            희망: { visible: true, resetOnEnter: false },
+            위기: { visible: true, resetOnEnter: false },
+            라운드: { visible: false, resetOnEnter: false },
+            격화: { visible: false, resetOnEnter: false },
+            자금: { visible: true, resetOnEnter: false }
+          }
         },
         {
-          id: "adventure",
-          label: "모험",
-          faceLabel: "평상",
-          statuses: [{ label: "자금", initialValue: 0, maxValue: 0 }]
+          name: "모험",
+          vars: {
+            희망: { visible: true, resetOnEnter: false },
+            위기: { visible: true, resetOnEnter: false },
+            라운드: { visible: false, resetOnEnter: false },
+            격화: { visible: false, resetOnEnter: false },
+            자금: { visible: true, resetOnEnter: false }
+          }
         },
         {
-          id: "rest",
-          label: "휴식",
-          faceLabel: "휴식",
-          statuses: []
+          name: "휴식",
+          vars: {
+            희망: { visible: true, resetOnEnter: false },
+            위기: { visible: true, resetOnEnter: false },
+            라운드: { visible: false, resetOnEnter: false },
+            격화: { visible: false, resetOnEnter: false },
+            자금: { visible: false, resetOnEnter: false }
+          }
         }
       ],
-      sharedValues: {},
-      modeStatusCache: {},
+      savedValues: {},
       announceSystemChat: true,
       ensureCharacterVisible: true
     }
@@ -183,76 +197,182 @@ function normalizeStatusValueMap(
   return result
 }
 
-export function normalizeModeDef(
-  raw: Partial<ScoreboardModeDef> | null | undefined
-): ScoreboardModeDef | null {
-  if (!raw || typeof raw !== "object") return null
-  const id = typeof raw.id === "string" ? raw.id.trim() : ""
-  const label = typeof raw.label === "string" ? raw.label.trim() : ""
-  if (!id || !label) return null
-
-  const normalized: ScoreboardModeDef = {
-    id,
-    label,
-    statuses: normalizeStatusDefList(raw.statuses, [])
-  }
-  if (typeof raw.faceLabel === "string" && raw.faceLabel.trim()) {
-    normalized.faceLabel = raw.faceLabel.trim()
-  }
-  if (typeof raw.color === "string" && raw.color.trim()) {
-    normalized.color = raw.color.trim()
-  }
-  if (Array.isArray(raw.excludeSharedLabels)) {
-    const excluded = raw.excludeSharedLabels
-      .filter((item): item is string => typeof item === "string")
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (excluded.length > 0) {
-      normalized.excludeSharedLabels = Array.from(new Set(excluded))
+function normalizeModeVarRules(
+  rawVars: unknown,
+  allVarLabels: string[]
+): Record<string, ScoreboardModeVarRule> {
+  const out: Record<string, ScoreboardModeVarRule> = {}
+  const src = rawVars && typeof rawVars === "object" ? (rawVars as Record<string, any>) : {}
+  for (const label of allVarLabels) {
+    const entry = src[label]
+    out[label] = {
+      visible: typeof entry?.visible === "boolean" ? entry.visible : false,
+      resetOnEnter:
+        typeof entry?.resetOnEnter === "boolean" ? entry.resetOnEnter : false
     }
   }
-  return normalized
+  return out
+}
+
+/**
+ * 구버전(v1: sharedStatuses + modes[].statuses) 데이터를 감지해 v2 통합 변수 구조로 자동 마이그레이션합니다.
+ */
+function migrateLegacyV1Scoreboard(rawSb: any): ScoreboardState {
+  const defaults = createDefaultMajorRoomState().scoreboard
+  const variables: ScoreboardStatusDef[] = []
+  const seenVar = new Set<string>()
+
+  const pushVar = (rawDef: any) => {
+    const d = normalizeStatusDef(rawDef)
+    if (!d || seenVar.has(d.label)) return
+    seenVar.add(d.label)
+    variables.push(d)
+  }
+
+  if (Array.isArray(rawSb.sharedStatuses)) {
+    for (const s of rawSb.sharedStatuses) pushVar(s)
+  }
+  if (Array.isArray(rawSb.modes)) {
+    for (const m of rawSb.modes) {
+      if (Array.isArray(m?.statuses)) {
+        for (const s of m.statuses) pushVar(s)
+      }
+    }
+  }
+  if (variables.length === 0) {
+    variables.push(...defaults.variables)
+  }
+
+  const sharedSet = new Set<string>(
+    Array.isArray(rawSb.sharedStatuses)
+      ? rawSb.sharedStatuses
+          .map((s: any) => String(s?.label || "").trim())
+          .filter(Boolean)
+      : []
+  )
+
+  const allVarLabels = variables.map((v) => v.label)
+  const modes: ScoreboardModeDef[] = []
+  const seenModes = new Set<string>()
+  let resolvedActiveMode = ""
+
+  if (Array.isArray(rawSb.modes)) {
+    for (const m of rawSb.modes) {
+      const name = String(m?.label || m?.name || m?.id || "").trim()
+      if (!name || seenModes.has(name)) continue
+      seenModes.add(name)
+
+      const excluded = new Set<string>(
+        Array.isArray(m?.excludeSharedLabels) ? m.excludeSharedLabels : []
+      )
+      const modeSpecific = new Set<string>(
+        Array.isArray(m?.statuses)
+          ? m.statuses
+              .map((s: any) => String(s?.label || "").trim())
+              .filter(Boolean)
+          : []
+      )
+
+      const vars: Record<string, ScoreboardModeVarRule> = {}
+      for (const label of allVarLabels) {
+        const isVis =
+          (sharedSet.has(label) && !excluded.has(label)) ||
+          modeSpecific.has(label)
+        vars[label] = {
+          visible: isVis,
+          resetOnEnter: false
+        }
+      }
+
+      modes.push({ name, vars })
+      if (m?.id === rawSb.activeModeId || name === rawSb.activeModeId) {
+        resolvedActiveMode = name
+      }
+    }
+  }
+
+  if (modes.length === 0) {
+    modes.push(...defaults.modes)
+  }
+
+  const savedValues: Record<string, ScoreboardStatusValue> = {
+    ...normalizeStatusValueMap(rawSb.sharedValues)
+  }
+  if (rawSb.modeStatusCache && typeof rawSb.modeStatusCache === "object") {
+    for (const cacheMap of Object.values(rawSb.modeStatusCache)) {
+      Object.assign(savedValues, normalizeStatusValueMap(cacheMap))
+    }
+  }
+
+  return {
+    characterId:
+      typeof rawSb.characterId === "string" && rawSb.characterId.trim()
+        ? rawSb.characterId.trim()
+        : null,
+    activeMode: resolvedActiveMode || modes[0]?.name || "",
+    variables,
+    modes,
+    savedValues,
+    announceSystemChat:
+      typeof rawSb.announceSystemChat === "boolean"
+        ? rawSb.announceSystemChat
+        : defaults.announceSystemChat,
+    ensureCharacterVisible:
+      typeof rawSb.ensureCharacterVisible === "boolean"
+        ? rawSb.ensureCharacterVisible
+        : defaults.ensureCharacterVisible
+  }
 }
 
 export function normalizeMajorRoomState(
-  raw: Partial<MajorRoomState> | null | undefined
+  raw: Partial<MajorRoomState> | Record<string, any> | null | undefined
 ): MajorRoomState {
   const defaults = createDefaultMajorRoomState()
   if (!raw || typeof raw !== "object") return defaults
 
-  const rawSb = (raw.scoreboard || {}) as Partial<ScoreboardState>
-  const modesRaw = Array.isArray(rawSb.modes) ? rawSb.modes : null
-  const normalizedModes: ScoreboardModeDef[] = []
-  const seenModeIds = new Set<string>()
+  const rawSb = (raw.scoreboard || {}) as Record<string, any>
 
-  if (modesRaw) {
-    for (const item of modesRaw) {
-      const mode = normalizeModeDef(item)
-      if (!mode || seenModeIds.has(mode.id)) continue
-      seenModeIds.add(mode.id)
-      normalizedModes.push(mode)
+  // 구버전(sharedStatuses 존재 및 variables 부재) 자동 마이그레이션
+  if (!Array.isArray(rawSb.variables) && Array.isArray(rawSb.sharedStatuses)) {
+    return {
+      version: MAJOR_STATE_VERSION,
+      updatedAt: toFiniteNumber(raw.updatedAt, Date.now()),
+      scoreboard: migrateLegacyV1Scoreboard(rawSb)
+    }
+  }
+
+  const variables = Array.isArray(rawSb.variables)
+    ? normalizeStatusDefList(rawSb.variables, [])
+    : defaults.scoreboard.variables
+
+  const allVarLabels = variables.map((v) => v.label)
+
+  const normalizedModes: ScoreboardModeDef[] = []
+  const seenModeNames = new Set<string>()
+  if (Array.isArray(rawSb.modes)) {
+    for (const item of rawSb.modes) {
+      const name = typeof item?.name === "string" ? item.name.trim() : ""
+      if (!name || seenModeNames.has(name)) continue
+      seenModeNames.add(name)
+      normalizedModes.push({
+        name,
+        vars: normalizeModeVarRules(item.vars, allVarLabels)
+      })
     }
   } else {
-    normalizedModes.push(...defaults.scoreboard.modes)
-  }
-
-  const sharedStatuses = Array.isArray(rawSb.sharedStatuses)
-    ? normalizeStatusDefList(rawSb.sharedStatuses, [])
-    : defaults.scoreboard.sharedStatuses
-
-  const rawActiveId =
-    typeof rawSb.activeModeId === "string" ? rawSb.activeModeId.trim() : ""
-  const activeModeId = normalizedModes.some((m) => m.id === rawActiveId)
-    ? rawActiveId
-    : normalizedModes[0]?.id || ""
-
-  const modeStatusCache: Record<string, Record<string, ScoreboardStatusValue>> = {}
-  if (rawSb.modeStatusCache && typeof rawSb.modeStatusCache === "object") {
-    for (const [modeId, cacheMap] of Object.entries(rawSb.modeStatusCache)) {
-      if (!modeId.trim()) continue
-      modeStatusCache[modeId.trim()] = normalizeStatusValueMap(cacheMap)
+    for (const defMode of defaults.scoreboard.modes) {
+      normalizedModes.push({
+        name: defMode.name,
+        vars: normalizeModeVarRules(defMode.vars, allVarLabels)
+      })
     }
   }
+
+  const rawActive =
+    typeof rawSb.activeMode === "string" ? rawSb.activeMode.trim() : ""
+  const activeMode = normalizedModes.some((m) => m.name === rawActive)
+    ? rawActive
+    : normalizedModes[0]?.name || ""
 
   return {
     version: MAJOR_STATE_VERSION,
@@ -262,11 +382,10 @@ export function normalizeMajorRoomState(
         typeof rawSb.characterId === "string" && rawSb.characterId.trim()
           ? rawSb.characterId.trim()
           : null,
-      activeModeId,
-      sharedStatuses,
+      activeMode,
+      variables,
       modes: normalizedModes,
-      sharedValues: normalizeStatusValueMap(rawSb.sharedValues),
-      modeStatusCache,
+      savedValues: normalizeStatusValueMap(rawSb.savedValues),
       announceSystemChat:
         typeof rawSb.announceSystemChat === "boolean"
           ? rawSb.announceSystemChat
@@ -321,7 +440,7 @@ function parseNoteJson(rawText: string): MajorRoomState {
     .trim()
 
   if (!stripped) return createDefaultMajorRoomState()
-  const parsed = JSON.parse(stripped) as Partial<MajorRoomState>
+  const parsed = JSON.parse(stripped) as Record<string, any>
   return normalizeMajorRoomState(parsed)
 }
 
@@ -341,6 +460,9 @@ export async function loadMajorRoomState(options?: {
     if (!note || !note.text) {
       const defaults = createDefaultMajorRoomState()
       cachedState = cloneJson(defaults)
+      if (activeUndoCapture && activeUndoCapture.beforeStateJson === null) {
+        activeUndoCapture.beforeStateJson = JSON.stringify(defaults)
+      }
       return defaults
     }
 
@@ -352,7 +474,9 @@ export async function loadMajorRoomState(options?: {
     return normalized
   } catch (err) {
     console.warn("[MajorBattle] #MBH_MAJOR_STATE 로드 실패, 기본값 사용:", err)
-    const fallback = cachedState ? cloneJson(cachedState) : createDefaultMajorRoomState()
+    const fallback = cachedState
+      ? cloneJson(cachedState)
+      : createDefaultMajorRoomState()
     cachedState = cloneJson(fallback)
     if (activeUndoCapture && activeUndoCapture.beforeStateJson === null) {
       activeUndoCapture.beforeStateJson = JSON.stringify(fallback)
@@ -494,10 +618,6 @@ export async function mutateMajorRoomState(
   })
 }
 
-/**
- * 진행 중인 명령어 Undo 기록 세션이 있을 경우,
- * 전광판 캐릭터의 패치 전 전체 상태(status 배열 구조, iconUrl, color 등)를 첨부합니다.
- */
 export function recordScoreboardCharUndoSnapshot(
   snapshot: ScoreboardCharUndoSnapshot
 ): void {
@@ -555,6 +675,5 @@ export function registerMajorRoomStateUndoHook(): void {
     }
   })
 
-  // 초기 캐시 예열 (비차단)
   void loadMajorRoomState().catch(() => {})
 }

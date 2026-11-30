@@ -28,17 +28,25 @@ export interface CombatTabProps {
   onRefresh: () => Promise<void>
 }
 
-const DAMAGE_BASE_TYPES = [
-  "일반",
+// UI에 노출되는 6개 다중 선택 피해 속성 버튼
+const DAMAGE_TYPE_BUTTONS = [
   "관통",
-  "폭발",
   "방사",
-  "관통폭발",
-  "관통방사",
-  "고정"
+  "고정",
+  "폭발",
+  "절반",
+  "엄폐"
 ] as const
 
-const DAMAGE_MODIFIERS = ["", "절반", "엄폐"] as const
+// battle-init.ts 파서(특히 '엄폐방사' 연속 문자열 매칭)와 호환되는 결합 순서
+const CANONICAL_DAMAGE_ORDER = [
+  "절반",
+  "고정",
+  "관통",
+  "엄폐",
+  "방사",
+  "폭발"
+] as const
 
 const QUICK_STAT_ORDER = ["HP", "DEF", "MP", "AP", "EX", "#", "잔류"]
 
@@ -49,7 +57,6 @@ export function CombatTab({
 }: CombatTabProps) {
   const [busy, setBusy] = useState(false)
   const [hideScoreboardChar, setHideScoreboardChar] = useState(true)
-  const [onlyStatusVisible, setOnlyStatusVisible] = useState(true)
   const [selectedNames, setSelectedNames] = useState<string[]>([])
   const [lastDice, setLastDice] = useState<DiceResult | null>(() =>
     getLastDiceResult()
@@ -58,8 +65,7 @@ export function CombatTab({
   // 액션 실행기 서브모드
   const [toolMode, setToolMode] = useState<"dmg" | "heal" | "unit">("dmg")
   const [dmgAmount, setDmgAmount] = useState("10")
-  const [dmgBaseType, setDmgBaseType] = useState<string>("일반")
-  const [dmgModifier, setDmgModifier] = useState<string>("")
+  const [selectedDmgTags, setSelectedDmgTags] = useState<string[]>([])
   const [dmgHits, setDmgHits] = useState("1")
 
   const [healAmount, setHealAmount] = useState("")
@@ -67,7 +73,6 @@ export function CombatTab({
 
   const [unitSetInput, setUnitSetInput] = useState("1")
 
-  // 최신 주사위 판정 주기적 동기화
   useEffect(() => {
     const syncDice = () => setLastDice(getLastDiceResult())
     syncDice()
@@ -75,17 +80,20 @@ export function CombatTab({
     return () => clearInterval(timer)
   }, [])
 
+  // character.active === true 인 활성 캐릭터만 표시
   const combatUnits = useMemo(() => {
     return allCharacters.filter((c) => {
-      if (hideScoreboardChar && scoreboardCharacterId && c._id === scoreboardCharacterId) {
-        return false
-      }
-      if (onlyStatusVisible && c.hideStatus) {
+      if (!c.active) return false
+      if (
+        hideScoreboardChar &&
+        scoreboardCharacterId &&
+        c._id === scoreboardCharacterId
+      ) {
         return false
       }
       return true
     })
-  }, [allCharacters, hideScoreboardChar, onlyStatusVisible, scoreboardCharacterId])
+  }, [allCharacters, hideScoreboardChar, scoreboardCharacterId])
 
   useEffect(() => {
     const validSet = new Set(combatUnits.map((u) => u.name))
@@ -97,6 +105,19 @@ export function CombatTab({
       prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]
     )
   }
+
+  const toggleDmgTag = (tag: string) => {
+    setSelectedDmgTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    )
+  }
+
+  const combinedDamageType = useMemo(() => {
+    if (selectedDmgTags.length === 0) return ""
+    return CANONICAL_DAMAGE_ORDER.filter((t) =>
+      selectedDmgTags.includes(t)
+    ).join("")
+  }, [selectedDmgTags])
 
   const runCombatOp = async (fn: () => Promise<void>) => {
     if (busy) return
@@ -205,7 +226,10 @@ export function CombatTab({
               })
             }
           >
-            ⚔️ {selectedNames.length > 0 ? `선택 초기화 (${selectedNames.length})` : "전체 전투 초기화"}
+            ⚔️{" "}
+            {selectedNames.length > 0
+              ? `선택 초기화 (${selectedNames.length})`
+              : "전체 전투 초기화"}
           </button>
 
           <button
@@ -261,20 +285,18 @@ export function CombatTab({
               className={`mbh-hud-btn mbh-hud-btn-sm ${toolMode === "unit" ? "mbh-hud-btn-primary" : ""}`}
               onClick={() => setToolMode("unit")}
             >
-              👥 기수(#) 조정
+              👥 기수(#) 증감
             </button>
           </div>
 
-          <span className="mbh-hud-badge">
-            대상 {selectedNames.length}명
-          </span>
+          <span className="mbh-hud-badge">대상 {selectedNames.length}명</span>
         </div>
 
         {/* 선택된 대상 요약 */}
         <div className="mbh-hud-row" style={{ minHeight: "22px" }}>
           {selectedNames.length === 0 ? (
             <span className="mbh-hud-muted">
-              아래 유닛 목록에서 적용할 대상을 클릭해 선택하세요. (방사 피해 시 1번이 주 대상)
+              아래 활성 캐릭터 목록에서 대상을 클릭해 선택하세요. (방사 시 1번이 주 대상)
             </span>
           ) : (
             <>
@@ -338,31 +360,22 @@ export function CombatTab({
               </select>
             </div>
 
-            <div className="mbh-hud-row" style={{ gap: "4px" }}>
-              {DAMAGE_BASE_TYPES.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={`mbh-hud-chip ${dmgBaseType === t ? "selected" : ""}`}
-                  onClick={() => setDmgBaseType(t)}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            <div className="mbh-hud-row" style={{ justifyContent: "space-between" }}>
+            {/* 다중 선택 가능한 6개 피해 속성 버튼 */}
+            <div
+              className="mbh-hud-row"
+              style={{ justifyContent: "space-between", gap: "6px" }}
+            >
               <div className="mbh-hud-row" style={{ gap: "4px" }}>
-                {DAMAGE_MODIFIERS.map((mod) => {
-                  const label = mod || "배율없음"
+                {DAMAGE_TYPE_BUTTONS.map((tag) => {
+                  const isOn = selectedDmgTags.includes(tag)
                   return (
                     <button
-                      key={label}
+                      key={tag}
                       type="button"
-                      className={`mbh-hud-chip ${dmgModifier === mod ? "selected" : ""}`}
-                      onClick={() => setDmgModifier(mod)}
+                      className={`mbh-hud-chip ${isOn ? "selected" : ""}`}
+                      onClick={() => toggleDmgTag(tag)}
                     >
-                      {label}
+                      {tag}
                     </button>
                   )
                 })}
@@ -371,21 +384,22 @@ export function CombatTab({
               <button
                 type="button"
                 className="mbh-hud-btn mbh-hud-btn-danger"
-                disabled={busy || selectedNames.length === 0 || !dmgAmount.trim()}
+                disabled={
+                  busy || selectedNames.length === 0 || !dmgAmount.trim()
+                }
                 onClick={() =>
                   void runCombatOp(async () => {
-                    const combinedType =
-                      dmgBaseType === "일반"
-                        ? dmgModifier || "일반"
-                        : `${dmgModifier}${dmgBaseType}`
-                    const hitPart = Number(dmgHits) > 1 ? ` x${Number(dmgHits)}` : ""
-                    const typePart = combinedType !== "일반" ? ` ${combinedType}` : ""
+                    const hitPart =
+                      Number(dmgHits) > 1 ? ` x${Number(dmgHits)}` : ""
+                    const typePart = combinedDamageType
+                      ? ` ${combinedDamageType}`
+                      : ""
                     const cmd = `/dmg ${targetBracketStr} ${Number(dmgAmount) || 0}${typePart}${hitPart}`
                     await handleDmgCommand(null, cmd)
                   })
                 }
               >
-                💥 피해 집행
+                💥 {combinedDamageType ? `${combinedDamageType} 피해` : "일반 피해"}
               </button>
             </div>
           </div>
@@ -397,7 +411,9 @@ export function CombatTab({
               <select
                 className="mbh-hud-select"
                 value={healTargetStat}
-                onChange={(e) => setHealTargetStat(e.target.value as "HP" | "DEF")}
+                onChange={(e) =>
+                  setHealTargetStat(e.target.value as "HP" | "DEF")
+                }
               >
                 <option value="HP">체력 (HP)</option>
                 <option value="DEF">방어도 (DEF)</option>
@@ -420,7 +436,9 @@ export function CombatTab({
               onClick={() =>
                 void runCombatOp(async () => {
                   const typeStr = healTargetStat === "DEF" ? " 방어" : ""
-                  const amtStr = healAmount.trim() ? ` ${Number(healAmount)}` : ""
+                  const amtStr = healAmount.trim()
+                    ? ` ${Number(healAmount)}`
+                    : ""
                   const cmd = `/heal ${targetBracketStr}${amtStr}${typeStr}`
                   await handleHealCommand(null, cmd)
                 })
@@ -479,9 +497,15 @@ export function CombatTab({
                 disabled={busy || selectedNames.length === 0}
                 onClick={() =>
                   void runCombatOp(async () => {
-                    const targetCount = Math.max(0, Math.floor(Number(unitSetInput) || 0))
+                    const targetCount = Math.max(
+                      0,
+                      Math.floor(Number(unitSetInput) || 0)
+                    )
                     for (const name of selectedNames) {
-                      await setUnitCount(null, `/unit [${name}] ${targetCount}`)
+                      await setUnitCount(
+                        null,
+                        `/unit [${name}] ${targetCount}`
+                      )
                     }
                   })
                 }
@@ -493,20 +517,20 @@ export function CombatTab({
         )}
       </div>
 
-      {/* 3. 전장 유닛 목록 */}
+      {/* 3. 활성(character.active) 전장 유닛 목록 */}
       <div className="mbh-hud-card">
         <div className="mbh-hud-section-title">
-          <span>🛡️ 전장 유닛 현황 ({combatUnits.length})</span>
-          <div className="mbh-hud-row" style={{ gap: "8px", fontWeight: 500 }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={onlyStatusVisible}
-                onChange={(e) => setOnlyStatusVisible(e.target.checked)}
-              />
-              <span className="mbh-hud-muted">스테이터스 공개만</span>
-            </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "3px", cursor: "pointer" }}>
+          <span>🛡️ 활성 전장 유닛 ({combatUnits.length})</span>
+          {scoreboardCharacterId && (
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                fontWeight: 500,
+                cursor: "pointer"
+              }}
+            >
               <input
                 type="checkbox"
                 checked={hideScoreboardChar}
@@ -514,11 +538,13 @@ export function CombatTab({
               />
               <span className="mbh-hud-muted">전광판 제외</span>
             </label>
-          </div>
+          )}
         </div>
 
         {combatUnits.length === 0 ? (
-          <div className="mbh-hud-muted">표시할 전장 캐릭터가 없습니다.</div>
+          <div className="mbh-hud-muted">
+            현재 활성화된(active) 전장 캐릭터가 없습니다.
+          </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
             {combatUnits.map((unit) => {
@@ -536,7 +562,10 @@ export function CombatTab({
                   : 0
               const hpPct =
                 hpSt && effMaxHp > 0
-                  ? Math.max(0, Math.min(100, Math.round((hpSt.value / effMaxHp) * 100)))
+                  ? Math.max(
+                      0,
+                      Math.min(100, Math.round((hpSt.value / effMaxHp) * 100))
+                    )
                   : 100
 
               const orderedStats = [...(unit.status || [])].sort((a, b) => {
@@ -558,7 +587,14 @@ export function CombatTab({
                     style={{ justifyContent: "space-between", cursor: "pointer" }}
                     onClick={() => toggleSelectUnit(unit.name)}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: "7px", minWidth: 0 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "7px",
+                        minWidth: 0
+                      }}
+                    >
                       <input
                         type="checkbox"
                         checked={isSelected}
@@ -590,15 +626,26 @@ export function CombatTab({
                         {unit.name}
                       </span>
                       {isSelected && (
-                        <span className="mbh-hud-mode-pill" style={{ padding: "0 6px", fontSize: "10px" }}>
+                        <span
+                          className="mbh-hud-mode-pill"
+                          style={{ padding: "0 6px", fontSize: "10px" }}
+                        >
                           {selIndex === 0 ? "주 대상" : `부 대상 ${selIndex}`}
                         </span>
                       )}
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "4px"
+                      }}
+                    >
                       {armorParam && (
-                        <span className="mbh-hud-badge">장갑 {armorParam.value}</span>
+                        <span className="mbh-hud-badge">
+                          장갑 {armorParam.value}
+                        </span>
                       )}
                       {unitSt && (
                         <span
@@ -650,7 +697,11 @@ export function CombatTab({
                           <button
                             type="button"
                             className="mbh-hud-icon-btn"
-                            style={{ width: "17px", height: "17px", fontSize: "11px" }}
+                            style={{
+                              width: "17px",
+                              height: "17px",
+                              fontSize: "11px"
+                            }}
                             disabled={busy}
                             onClick={(e) => {
                               e.stopPropagation()
@@ -659,13 +710,24 @@ export function CombatTab({
                           >
                             -
                           </button>
-                          <span style={{ fontWeight: 700, color: "#f1f5f9", minWidth: "18px", textAlign: "center" }}>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              color: "#f1f5f9",
+                              minWidth: "18px",
+                              textAlign: "center"
+                            }}
+                          >
                             {st.max > 0 ? `${st.value}/${st.max}` : st.value}
                           </span>
                           <button
                             type="button"
                             className="mbh-hud-icon-btn"
-                            style={{ width: "17px", height: "17px", fontSize: "11px" }}
+                            style={{
+                              width: "17px",
+                              height: "17px",
+                              fontSize: "11px"
+                            }}
                             disabled={busy}
                             onClick={(e) => {
                               e.stopPropagation()

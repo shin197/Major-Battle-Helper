@@ -293,9 +293,9 @@ function MajorBattleHudApp() {
   const activeMode = useMemo(
     () =>
       roomState.scoreboard.modes.find(
-        (m) => m.id === roomState.scoreboard.activeModeId
+        (m) => m.name === roomState.scoreboard.activeMode
       ),
-    [roomState.scoreboard.modes, roomState.scoreboard.activeModeId]
+    [roomState.scoreboard.modes, roomState.scoreboard.activeMode]
   )
 
   if (!isOwner || !prefs.isOpen || !isFeatureEnabledSync("major-battle", true)) {
@@ -319,20 +319,20 @@ function MajorBattleHudApp() {
         {roomState.scoreboard.characterId ? (
           <div style={{ display: "inline-flex", gap: "3px", alignItems: "center" }}>
             {roomState.scoreboard.modes.map((m) => {
-              const isAct = m.id === roomState.scoreboard.activeModeId
+              const isAct = m.name === roomState.scoreboard.activeMode
               return (
                 <button
-                  key={m.id}
+                  key={m.name}
                   type="button"
                   disabled={miniBusy}
                   className={`mbh-hud-chip ${isAct ? "selected" : ""}`}
                   style={{ padding: "2px 7px", fontSize: "11px" }}
                   onClick={() => {
                     setMiniBusy(true)
-                    void switchScoreboardMode(m.id)
+                    void switchScoreboardMode(m.name)
                       .then((res) => {
                         showToast(
-                          `🎭 모드 전환: ${res.previousModeLabel} → ${res.currentMode.label}`
+                          `🎭 모드 전환: ${res.previousModeName} → ${res.currentMode.name}`
                         )
                         return refreshData()
                       })
@@ -342,7 +342,7 @@ function MajorBattleHudApp() {
                       .finally(() => setMiniBusy(false))
                   }}
                 >
-                  {m.label}
+                  {m.name}
                 </button>
               )
             })}
@@ -387,7 +387,7 @@ function MajorBattleHudApp() {
         <div className="mbh-hud-title">
           <span>⚔️ 메이저배틀 관제탑</span>
           {activeMode && (
-            <span className="mbh-hud-mode-pill">{activeMode.label}</span>
+            <span className="mbh-hud-mode-pill">{activeMode.name}</span>
           )}
         </div>
 
@@ -460,12 +460,7 @@ function MajorBattleHudApp() {
             onRefresh={refreshData}
           />
         )}
-        {prefs.activeTab === "buffs" && (
-          <BuffsTab
-            allCharacters={allCharacters}
-            scoreboardCharacterId={roomState.scoreboard.characterId}
-          />
-        )}
+        {prefs.activeTab === "buffs" && <BuffsTab />}
       </div>
     </div>
   )

@@ -5,40 +5,30 @@ import {
   assertRoomOwner,
   loadMajorRoomState,
   mutateMajorRoomState,
-  normalizeModeDef,
   normalizeStatusDef,
   recordScoreboardCharUndoSnapshot,
   saveMajorRoomState,
   type MajorRoomState,
   type ScoreboardModeDef,
+  type ScoreboardModeVarRule,
   type ScoreboardState,
-  type ScoreboardStatusDef,
-  type ScoreboardStatusValue
+  type ScoreboardStatusDef
 } from "./room-state"
 
 export interface SwitchModeOptions {
-  /** true일 경우 대상 모드의 캐시된 값 대신 설정된 initialValue/maxValue로 초기화 */
-  resetModeStatuses?: boolean
-  /** true일 경우 공용 변수도 설정된 initialValue/maxValue로 초기화 */
-  resetSharedStatuses?: boolean
+  /** true일 경우 전환 시 모든 변수를 강제로 초기값으로 리셋 (/mode <이름> --reset 지원) */
+  forceResetAll?: boolean
   /** false일 경우 시스템 채팅 알림 생략 */
   announce?: boolean
 }
 
 export interface SwitchModeResult {
-  previousModeId: string
-  previousModeLabel: string
+  previousModeName: string
   currentMode: ScoreboardModeDef
   characterId: string
   characterName: string
   status: CcfoliaStatus[]
-  iconUrlChanged: boolean
   state: MajorRoomState
-}
-
-export interface ConfigMutationOptions {
-  /** true(기본값)일 경우 현재 활성 모드라면 즉시 전광판 캐릭터에 변경된 변수 구성을 반영 */
-  syncLive?: boolean
 }
 
 let scoreboardQueue: Promise<unknown> = Promise.resolve()
@@ -49,13 +39,6 @@ function enqueueScoreboardOp<T>(task: () => Promise<T>): Promise<T> {
   return next
 }
 
-function findModeById(
-  scoreboard: ScoreboardState,
-  modeId: string
-): ScoreboardModeDef | undefined {
-  return scoreboard.modes.find((m) => m.id === modeId)
-}
-
 export function findModeByQuery(
   scoreboard: ScoreboardState,
   query: string
@@ -63,12 +46,9 @@ export function findModeByQuery(
   const q = query.trim()
   if (!q) return undefined
   const lower = q.toLowerCase()
-
   return (
-    scoreboard.modes.find((m) => m.id === q) ||
-    scoreboard.modes.find((m) => m.label === q) ||
-    scoreboard.modes.find((m) => m.id.toLowerCase() === lower) ||
-    scoreboard.modes.find((m) => m.label.toLowerCase() === lower)
+    scoreboard.modes.find((m) => m.name === q) ||
+    scoreboard.modes.find((m) => m.name.toLowerCase() === lower)
   )
 }
 
@@ -83,141 +63,98 @@ export async function resolveScoreboardCharacter(
   return all.find((c) => c._id === characterId) || null
 }
 
-function buildLiveStatusMap(
-  character: CcfoliaCharacter
-): Map<string, ScoreboardStatusValue> {
-  const map = new Map<string, ScoreboardStatusValue>()
-  for (const s of character.status || []) {
-    const label = String(s.label || "").trim()
-    if (!label) continue
-    map.set(label, {
-      value: Number.isFinite(Number(s.value)) ? Number(s.value) : 0,
-      max: Number.isFinite(Number(s.max)) ? Number(s.max) : 0
-    })
-  }
-  return map
-}
-
 /**
- * 모드 전환/동기화 직전 전광판 캐릭터의 현재 status 배열을 읽어
- * 공용 변수 최신값(sharedValues)과 이전 모드 전용 변수 캐시(modeStatusCache)에 보관합니다.
+ * 코코포리아 전광판 캐릭터에 현재 올라와 있는 모든 status 값을 savedValues에 백업합니다.
+ * 이를 통해 변수가 숨겨지거나 다른 모드로 전환되어도 직전 수치가 소실되지 않습니다.
  */
-function stashLiveStatusesIntoScoreboard(
+function stashLiveStatuses(
   scoreboard: ScoreboardState,
-  character: CcfoliaCharacter,
-  sourceModeId: string
+  character: CcfoliaCharacter
 ): void {
-  const sourceMode = findModeById(scoreboard, sourceModeId)
-  const sharedLabelSet = new Set(scoreboard.sharedStatuses.map((s) => s.label))
-  const excludedSet = new Set(sourceMode?.excludeSharedLabels || [])
-  const sourceModeLabelSet = new Set(
-    (sourceMode?.statuses || []).map((s) => s.label)
-  )
-
-  if (sourceMode && !scoreboard.modeStatusCache[sourceMode.id]) {
-    scoreboard.modeStatusCache[sourceMode.id] = {}
-  }
-
+  const validVarSet = new Set(scoreboard.variables.map((v) => v.label))
   for (const s of character.status || []) {
     const label = String(s.label || "").trim()
-    if (!label) continue
-    const snapshot: ScoreboardStatusValue = {
+    if (!label || !validVarSet.has(label)) continue
+    scoreboard.savedValues[label] = {
       value: Number.isFinite(Number(s.value)) ? Number(s.value) : 0,
       max: Number.isFinite(Number(s.max)) ? Number(s.max) : 0
-    }
-
-    if (sharedLabelSet.has(label) && !excludedSet.has(label)) {
-      scoreboard.sharedValues[label] = snapshot
-      continue
-    }
-
-    if (sourceMode && sourceModeLabelSet.has(label)) {
-      scoreboard.modeStatusCache[sourceMode.id][label] = snapshot
     }
   }
 }
 
 /**
- * 대상 모드의 공용 변수 + 고유 변수 정의를 바탕으로 코코포리아 status 배열을 조립합니다.
+ * 통합 변수 목록 순서대로 대상 모드의 공개(visible) 변수를 추려 status 배열을 생성합니다.
  */
 export function buildStatusArrayForMode(
   scoreboard: ScoreboardState,
   targetMode: ScoreboardModeDef,
   options?: {
-    resetModeStatuses?: boolean
-    resetSharedStatuses?: boolean
-    liveStatusMap?: Map<string, ScoreboardStatusValue>
+    forceResetAll?: boolean
+    skipResetOnEnter?: boolean
   }
 ): CcfoliaStatus[] {
-  const excludedSet = new Set(targetMode.excludeSharedLabels || [])
-  const emittedLabels = new Set<string>()
   const nextStatus: CcfoliaStatus[] = []
 
-  // 1) 공용 변수 배치
-  for (const def of scoreboard.sharedStatuses) {
-    if (excludedSet.has(def.label) || emittedLabels.has(def.label)) continue
-    emittedLabels.add(def.label)
+  for (const def of scoreboard.variables) {
+    const rule = targetMode.vars[def.label] ?? {
+      visible: false,
+      resetOnEnter: false
+    }
 
-    const resolved = options?.resetSharedStatuses
-      ? { value: def.initialValue, max: def.maxValue }
-      : options?.liveStatusMap?.get(def.label) ||
-        scoreboard.sharedValues[def.label] || {
-          value: def.initialValue,
-          max: def.maxValue
-        }
+    const shouldReset = options?.forceResetAll
+      ? true
+      : options?.skipResetOnEnter
+        ? false
+        : rule.resetOnEnter
 
-    nextStatus.push({
-      label: def.label,
-      value: resolved.value,
-      max: resolved.max
-    })
-  }
+    if (shouldReset) {
+      scoreboard.savedValues[def.label] = {
+        value: def.initialValue,
+        max: def.maxValue
+      }
+    } else if (!scoreboard.savedValues[def.label]) {
+      scoreboard.savedValues[def.label] = {
+        value: def.initialValue,
+        max: def.maxValue
+      }
+    }
 
-  // 2) 대상 모드 고유 변수 배치
-  const cachedModeValues = scoreboard.modeStatusCache[targetMode.id] || {}
-  for (const def of targetMode.statuses) {
-    if (emittedLabels.has(def.label)) continue
-    emittedLabels.add(def.label)
-
-    const resolved = options?.resetModeStatuses
-      ? { value: def.initialValue, max: def.maxValue }
-      : options?.liveStatusMap?.get(def.label) ||
-        cachedModeValues[def.label] || {
-          value: def.initialValue,
-          max: def.maxValue
-        }
-
-    nextStatus.push({
-      label: def.label,
-      value: resolved.value,
-      max: resolved.max
-    })
+    if (rule.visible) {
+      const saved = scoreboard.savedValues[def.label]
+      nextStatus.push({
+        label: def.label,
+        value: saved.value,
+        max: saved.max
+      })
+    }
   }
 
   return nextStatus
 }
 
-export function resolveFaceIconUrl(
+function resolveMatchingFaceUrl(
   character: CcfoliaCharacter,
-  mode: ScoreboardModeDef
+  modeName: string
 ): string | undefined {
-  const faceLabel = mode.faceLabel?.trim()
-  if (!faceLabel || !Array.isArray(character.faces)) return undefined
-
-  const lower = faceLabel.toLowerCase()
+  if (!Array.isArray(character.faces) || !modeName.trim()) return undefined
+  const trimmed = modeName.trim()
+  const lower = trimmed.toLowerCase()
   const matched =
-    character.faces.find((f) => String(f.label || "").trim() === faceLabel) ||
+    character.faces.find((f) => String(f.label || "").trim() === trimmed) ||
     character.faces.find(
       (f) => String(f.label || "").trim().toLowerCase() === lower
     )
-
   return matched?.iconUrl || undefined
 }
 
 async function applyModeToCharacterAndSave(
   state: MajorRoomState,
   targetMode: ScoreboardModeDef,
-  options?: SwitchModeOptions & { preserveLiveSameMode?: boolean }
+  options?: {
+    forceResetAll?: boolean
+    skipResetOnEnter?: boolean
+    skipLiveStashForLabel?: string
+  }
 ): Promise<SwitchModeResult> {
   if (!state.scoreboard.characterId) {
     throw new Error("전광판 캐릭터가 지정되지 않았습니다.")
@@ -230,10 +167,8 @@ async function applyModeToCharacterAndSave(
     )
   }
 
-  const prevModeId = state.scoreboard.activeModeId
-  const prevMode = findModeById(state.scoreboard, prevModeId)
+  const prevModeName = state.scoreboard.activeMode
 
-  // Undo 복원용 패치 전 스냅샷 기록
   recordScoreboardCharUndoSnapshot({
     characterId: character._id,
     payload: {
@@ -249,62 +184,51 @@ async function applyModeToCharacterAndSave(
     }
   })
 
-  // 1) 직전 라이브 수치를 스냅샷/캐시에 보관
-  stashLiveStatusesIntoScoreboard(state.scoreboard, character, prevModeId)
-
-  // 2) 다음 모드의 status 배열 및 표정/색상 계산
-  const isSameMode = prevModeId === targetMode.id
-  const liveMap =
-    isSameMode && options?.preserveLiveSameMode
-      ? buildLiveStatusMap(character)
-      : undefined
+  // 직전 라이브 수치를 savedValues에 백업 (단일 변수 강제 초기화 시 해당 변수만 덮어쓰기 방지)
+  const skipLabel = options?.skipLiveStashForLabel
+  if (skipLabel) {
+    const savedOverride = state.scoreboard.savedValues[skipLabel]
+    stashLiveStatuses(state.scoreboard, character)
+    if (savedOverride) {
+      state.scoreboard.savedValues[skipLabel] = savedOverride
+    }
+  } else {
+    stashLiveStatuses(state.scoreboard, character)
+  }
 
   const nextStatus = buildStatusArrayForMode(state.scoreboard, targetMode, {
-    resetModeStatuses: options?.resetModeStatuses,
-    resetSharedStatuses: options?.resetSharedStatuses,
-    liveStatusMap: liveMap
+    forceResetAll: options?.forceResetAll,
+    skipResetOnEnter: options?.skipResetOnEnter
   })
 
   const charPayload: Record<string, any> = {
     status: nextStatus
   }
 
-  const nextIconUrl = resolveFaceIconUrl(character, targetMode)
-  const iconUrlChanged = Boolean(nextIconUrl && nextIconUrl !== character.iconUrl)
+  const nextIconUrl = resolveMatchingFaceUrl(character, targetMode.name)
   if (nextIconUrl) {
     charPayload.iconUrl = nextIconUrl
-  }
-  if (targetMode.color) {
-    charPayload.color = targetMode.color
   }
   if (state.scoreboard.ensureCharacterVisible) {
     charPayload.active = true
     charPayload.hideStatus = false
   }
 
-  // 3) 캐릭터 업데이트 및 상태 저장
   await ccf.characters.update(character._id, charPayload)
 
-  state.scoreboard.activeModeId = targetMode.id
+  state.scoreboard.activeMode = targetMode.name
   const savedState = await saveMajorRoomState(state)
 
   return {
-    previousModeId: prevModeId,
-    previousModeLabel: prevMode?.label || prevModeId || "(없음)",
+    previousModeName: prevModeName || "(없음)",
     currentMode: targetMode,
     characterId: character._id,
     characterName: character.name,
     status: nextStatus,
-    iconUrlChanged,
     state: savedState
   }
 }
 
-/**
- * 단일 전광판 캐릭터를 지정된 모드로 전환합니다.
- * - 전환 전 현재 전광판 캐릭터의 라이브 스테이터스를 읽어 공용 값과 이전 모드 캐시에 자동 백업합니다.
- * - 새 모드의 공용 + 고유 변수 구성을 반영하고, 필요 시 표정(iconUrl) 및 색상을 교체합니다.
- */
 export async function switchScoreboardMode(
   modeQuery: string,
   options?: SwitchModeOptions
@@ -315,24 +239,26 @@ export async function switchScoreboardMode(
     const state = await loadMajorRoomState({ forceReload: true })
     const targetMode = findModeByQuery(state.scoreboard, modeQuery)
     if (!targetMode) {
-      const available = state.scoreboard.modes
-        .map((m) => `${m.label}(${m.id})`)
-        .join(", ")
+      const available = state.scoreboard.modes.map((m) => m.name).join(", ")
       throw new Error(
         `모드 '${modeQuery}'를 찾을 수 없습니다. (사용 가능: ${available || "없음"})`
       )
     }
 
     const result = await applyModeToCharacterAndSave(state, targetMode, {
-      ...options,
-      preserveLiveSameMode: targetMode.id === state.scoreboard.activeModeId
+      forceResetAll: options?.forceResetAll,
+      skipResetOnEnter: false
     })
 
     if (state.scoreboard.announceSystemChat && options?.announce !== false) {
       const summary = result.status
-        .map((s) => (s.max > 0 ? `${s.label} ${s.value}/${s.max}` : `${s.label} ${s.value}`))
+        .map((s) =>
+          s.max > 0 ? `${s.label} ${s.value}/${s.max}` : `${s.label} ${s.value}`
+        )
         .join(" · ")
-      const msgText = `[전광판 모드 전환] ${result.previousModeLabel} → ${result.currentMode.label} (${result.characterName})\n${summary}`
+      const msgText = summary
+        ? `[전광판 모드 전환] ${result.previousModeName} → ${result.currentMode.name} (${result.characterName})\n${summary}`
+        : `[전광판 모드 전환] ${result.previousModeName} → ${result.currentMode.name} (${result.characterName})`
       const msgId = await ccf.messages.sendSystemMessage(msgText)
       recordSystemMessage(msgId)
     }
@@ -341,60 +267,49 @@ export async function switchScoreboardMode(
   })
 }
 
-/**
- * 현재 활성 모드의 변수 정의 변경(공용/고유 변수 추가·삭제·수정)을
- * 전광판 캐릭터에 즉시 동기화합니다. 기존에 이미 존재하던 변수의 라이브 수치는 유지합니다.
- */
-export async function syncCurrentScoreboard(
-  options?: SwitchModeOptions
-): Promise<SwitchModeResult> {
+export async function syncCurrentScoreboard(options?: {
+  forceResetAll?: boolean
+}): Promise<SwitchModeResult> {
   return enqueueScoreboardOp(async () => {
     await assertRoomOwner()
 
     const state = await loadMajorRoomState({ forceReload: true })
     const targetMode =
-      findModeById(state.scoreboard, state.scoreboard.activeModeId) ||
+      findModeByQuery(state.scoreboard, state.scoreboard.activeMode) ||
       state.scoreboard.modes[0]
     if (!targetMode) {
       throw new Error("활성화할 모드가 정의되어 있지 않습니다.")
     }
 
     return applyModeToCharacterAndSave(state, targetMode, {
-      ...options,
-      announce: false,
-      preserveLiveSameMode: true
+      forceResetAll: options?.forceResetAll,
+      skipResetOnEnter: !options?.forceResetAll
     })
   })
 }
 
 async function syncLiveIfBound(
   state: MajorRoomState,
-  syncLive?: boolean
+  skipLiveStashForLabel?: string
 ): Promise<MajorRoomState> {
-  if (syncLive === false || !state.scoreboard.characterId) {
-    return state
-  }
+  if (!state.scoreboard.characterId) return state
   const character = await resolveScoreboardCharacter(state.scoreboard.characterId)
   if (!character) return state
 
   const activeMode =
-    findModeById(state.scoreboard, state.scoreboard.activeModeId) ||
+    findModeByQuery(state.scoreboard, state.scoreboard.activeMode) ||
     state.scoreboard.modes[0]
   if (!activeMode) return state
 
   const res = await applyModeToCharacterAndSave(state, activeMode, {
-    announce: false,
-    preserveLiveSameMode: true
+    skipResetOnEnter: true,
+    skipLiveStashForLabel
   })
   return res.state
 }
 
-/**
- * 전광판으로 사용할 단일 캐릭터를 지정하거나 해제합니다.
- */
 export async function setScoreboardCharacter(
-  characterId: string | null,
-  options?: { applyCurrentMode?: boolean }
+  characterId: string | null
 ): Promise<MajorRoomState> {
   return enqueueScoreboardOp(async () => {
     const nextId = characterId?.trim() || null
@@ -402,17 +317,8 @@ export async function setScoreboardCharacter(
       draft.scoreboard.characterId = nextId
     })
 
-    if (nextId && options?.applyCurrentMode !== false) {
-      const targetMode =
-        findModeById(updated.scoreboard, updated.scoreboard.activeModeId) ||
-        updated.scoreboard.modes[0]
-      if (targetMode) {
-        const res = await applyModeToCharacterAndSave(updated, targetMode, {
-          announce: false,
-          preserveLiveSameMode: true
-        })
-        return res.state
-      }
+    if (nextId) {
+      return syncLiveIfBound(updated)
     }
     return updated
   })
@@ -435,178 +341,259 @@ export async function setScoreboardOptions(options: {
 }
 
 /**
- * 공용 변수(희망, 위기 등)를 동적으로 추가하거나 초기값/최대값을 수정합니다.
+ * 이름만 입력받아 새 모드를 생성합니다.
  */
-export async function upsertSharedStatus(
-  rawDef: ScoreboardStatusDef,
-  options?: ConfigMutationOptions
-): Promise<MajorRoomState> {
-  const def = normalizeStatusDef(rawDef)
-  if (!def) throw new Error("유효한 변수 이름(label)이 필요합니다.")
+export async function addScoreboardMode(modeName: string): Promise<MajorRoomState> {
+  const trimmed = modeName.trim()
+  if (!trimmed) throw new Error("모드 이름을 입력하세요.")
 
-  return enqueueScoreboardOp(async () => {
-    const state = await mutateMajorRoomState((draft) => {
-      const idx = draft.scoreboard.sharedStatuses.findIndex(
-        (s) => s.label === def.label
+  return enqueueScoreboardOp(async () =>
+    mutateMajorRoomState((draft) => {
+      if (draft.scoreboard.modes.some((m) => m.name === trimmed)) {
+        throw new Error(`이미 '${trimmed}' 모드가 존재합니다.`)
+      }
+      const active = draft.scoreboard.modes.find(
+        (m) => m.name === draft.scoreboard.activeMode
       )
-      if (idx >= 0) {
-        draft.scoreboard.sharedStatuses[idx] = def
-      } else {
-        draft.scoreboard.sharedStatuses.push(def)
+      const vars: Record<string, ScoreboardModeVarRule> = {}
+      for (const v of draft.scoreboard.variables) {
+        const refRule = active?.vars[v.label]
+        vars[v.label] = {
+          visible: refRule ? refRule.visible : true,
+          resetOnEnter: false
+        }
+      }
+      draft.scoreboard.modes.push({ name: trimmed, vars })
+      if (!draft.scoreboard.activeMode) {
+        draft.scoreboard.activeMode = trimmed
       }
     })
-    return syncLiveIfBound(state, options?.syncLive)
-  })
+  )
 }
 
-export async function removeSharedStatus(
-  label: string,
-  options?: ConfigMutationOptions
+export async function removeScoreboardMode(
+  modeName: string
 ): Promise<MajorRoomState> {
-  const trimmed = label.trim()
-  if (!trimmed) throw new Error("제거할 변수 이름이 비어 있습니다.")
-
-  return enqueueScoreboardOp(async () => {
-    const state = await mutateMajorRoomState((draft) => {
-      draft.scoreboard.sharedStatuses = draft.scoreboard.sharedStatuses.filter(
-        (s) => s.label !== trimmed
-      )
-      delete draft.scoreboard.sharedValues[trimmed]
-    })
-    return syncLiveIfBound(state, options?.syncLive)
-  })
-}
-
-/**
- * 전광판 모드(예: 전투, 탐사, 모험 등)를 동적으로 추가하거나 수정합니다.
- */
-export async function upsertMode(
-  rawMode: ScoreboardModeDef,
-  options?: ConfigMutationOptions
-): Promise<MajorRoomState> {
-  const mode = normalizeModeDef(rawMode)
-  if (!mode) throw new Error("유효한 모드 ID와 이름(label)이 필요합니다.")
-
-  return enqueueScoreboardOp(async () => {
-    const state = await mutateMajorRoomState((draft) => {
-      const idx = draft.scoreboard.modes.findIndex((m) => m.id === mode.id)
-      if (idx >= 0) {
-        draft.scoreboard.modes[idx] = mode
-      } else {
-        draft.scoreboard.modes.push(mode)
-      }
-      if (!draft.scoreboard.activeModeId) {
-        draft.scoreboard.activeModeId = mode.id
-      }
-    })
-    if (state.scoreboard.activeModeId === mode.id) {
-      return syncLiveIfBound(state, options?.syncLive)
-    }
-    return state
-  })
-}
-
-export async function removeMode(
-  modeId: string,
-  options?: ConfigMutationOptions
-): Promise<MajorRoomState> {
-  const trimmed = modeId.trim()
-  if (!trimmed) throw new Error("삭제할 모드 ID가 비어 있습니다.")
+  const trimmed = modeName.trim()
+  if (!trimmed) throw new Error("삭제할 모드 이름이 비어 있습니다.")
 
   return enqueueScoreboardOp(async () => {
     let activeChanged = false
     const state = await mutateMajorRoomState((draft) => {
+      if (draft.scoreboard.modes.length <= 1) {
+        throw new Error("최소 1개의 모드는 남아 있어야 합니다.")
+      }
       draft.scoreboard.modes = draft.scoreboard.modes.filter(
-        (m) => m.id !== trimmed
+        (m) => m.name !== trimmed
       )
-      delete draft.scoreboard.modeStatusCache[trimmed]
-      if (draft.scoreboard.activeModeId === trimmed) {
-        draft.scoreboard.activeModeId = draft.scoreboard.modes[0]?.id || ""
+      if (draft.scoreboard.activeMode === trimmed) {
+        draft.scoreboard.activeMode = draft.scoreboard.modes[0]?.name || ""
         activeChanged = true
       }
     })
     if (activeChanged) {
-      return syncLiveIfBound(state, options?.syncLive)
+      return syncLiveIfBound(state)
     }
     return state
   })
 }
 
 /**
- * 특정 모드 전용 변수를 동적으로 추가하거나 초기값/최대값을 수정합니다.
+ * 전광판 변수를 추가하거나 초기값/최대값을 수정합니다.
  */
-export async function upsertModeStatus(
-  modeId: string,
-  rawDef: ScoreboardStatusDef,
-  options?: ConfigMutationOptions
+export async function upsertScoreboardVariable(
+  rawDef: ScoreboardStatusDef
 ): Promise<MajorRoomState> {
-  const targetModeId = modeId.trim()
   const def = normalizeStatusDef(rawDef)
-  if (!targetModeId || !def) {
-    throw new Error("유효한 모드 ID와 변수 정의(label)가 필요합니다.")
-  }
+  if (!def) throw new Error("유효한 변수 이름이 필요합니다.")
 
   return enqueueScoreboardOp(async () => {
     const state = await mutateMajorRoomState((draft) => {
-      const mode = draft.scoreboard.modes.find((m) => m.id === targetModeId)
-      if (!mode) {
-        throw new Error(`모드 '${targetModeId}'를 찾을 수 없습니다.`)
-      }
-      const idx = mode.statuses.findIndex((s) => s.label === def.label)
+      const idx = draft.scoreboard.variables.findIndex(
+        (v) => v.label === def.label
+      )
       if (idx >= 0) {
-        mode.statuses[idx] = def
+        draft.scoreboard.variables[idx] = def
       } else {
-        mode.statuses.push(def)
+        draft.scoreboard.variables.push(def)
+        draft.scoreboard.savedValues[def.label] = {
+          value: def.initialValue,
+          max: def.maxValue
+        }
+        for (const mode of draft.scoreboard.modes) {
+          mode.vars[def.label] = {
+            visible: mode.name === draft.scoreboard.activeMode,
+            resetOnEnter: false
+          }
+        }
       }
     })
-    if (state.scoreboard.activeModeId === targetModeId) {
-      return syncLiveIfBound(state, options?.syncLive)
-    }
-    return state
+    return syncLiveIfBound(state)
   })
 }
 
-export async function removeModeStatus(
-  modeId: string,
-  label: string,
-  options?: ConfigMutationOptions
+export async function removeScoreboardVariable(
+  label: string
 ): Promise<MajorRoomState> {
-  const targetModeId = modeId.trim()
-  const trimmedLabel = label.trim()
-  if (!targetModeId || !trimmedLabel) {
-    throw new Error("모드 ID와 변수 이름이 필요합니다.")
-  }
+  const trimmed = label.trim()
+  if (!trimmed) throw new Error("삭제할 변수 이름이 비어 있습니다.")
 
   return enqueueScoreboardOp(async () => {
     const state = await mutateMajorRoomState((draft) => {
-      const mode = draft.scoreboard.modes.find((m) => m.id === targetModeId)
-      if (!mode) {
-        throw new Error(`모드 '${targetModeId}'를 찾을 수 없습니다.`)
-      }
-      mode.statuses = mode.statuses.filter((s) => s.label !== trimmedLabel)
-      if (draft.scoreboard.modeStatusCache[targetModeId]) {
-        delete draft.scoreboard.modeStatusCache[targetModeId][trimmedLabel]
+      draft.scoreboard.variables = draft.scoreboard.variables.filter(
+        (v) => v.label !== trimmed
+      )
+      delete draft.scoreboard.savedValues[trimmed]
+      for (const mode of draft.scoreboard.modes) {
+        delete mode.vars[trimmed]
       }
     })
-    if (state.scoreboard.activeModeId === targetModeId) {
-      return syncLiveIfBound(state, options?.syncLive)
+    return syncLiveIfBound(state)
+  })
+}
+
+/**
+ * 드래그 앤 드롭으로 변경된 변수 순서를 저장하고 전광판 캐릭터에 즉시 반영합니다.
+ */
+export async function reorderScoreboardVariables(
+  orderedLabels: string[]
+): Promise<MajorRoomState> {
+  return enqueueScoreboardOp(async () => {
+    const state = await mutateMajorRoomState((draft) => {
+      const byLabel = new Map(
+        draft.scoreboard.variables.map((v) => [v.label, v])
+      )
+      const nextList: ScoreboardStatusDef[] = []
+      const seen = new Set<string>()
+
+      for (const label of orderedLabels) {
+        const item = byLabel.get(label)
+        if (item && !seen.has(label)) {
+          seen.add(label)
+          nextList.push(item)
+        }
+      }
+      for (const item of draft.scoreboard.variables) {
+        if (!seen.has(item.label)) {
+          seen.add(item.label)
+          nextList.push(item)
+        }
+      }
+      draft.scoreboard.variables = nextList
+    })
+    return syncLiveIfBound(state)
+  })
+}
+
+/**
+ * 특정 모드에서 변수의 공개/숨김(visible) 또는 초기화/저장(resetOnEnter) 설정을 변경합니다.
+ */
+export async function setModeVariableRule(
+  modeName: string,
+  label: string,
+  patch: Partial<ScoreboardModeVarRule>
+): Promise<MajorRoomState> {
+  const mName = modeName.trim()
+  const vLabel = label.trim()
+  if (!mName || !vLabel) throw new Error("모드와 변수 이름이 필요합니다.")
+
+  return enqueueScoreboardOp(async () => {
+    const state = await mutateMajorRoomState((draft) => {
+      const mode = draft.scoreboard.modes.find((m) => m.name === mName)
+      if (!mode) throw new Error(`모드 '${mName}'를 찾을 수 없습니다.`)
+
+      const prev = mode.vars[vLabel] ?? { visible: false, resetOnEnter: false }
+      mode.vars[vLabel] = {
+        visible:
+          typeof patch.visible === "boolean" ? patch.visible : prev.visible,
+        resetOnEnter:
+          typeof patch.resetOnEnter === "boolean"
+            ? patch.resetOnEnter
+            : prev.resetOnEnter
+      }
+    })
+    if (state.scoreboard.activeMode === mName) {
+      return syncLiveIfBound(state)
     }
     return state
   })
 }
 
 /**
- * 저장된 모드 캐시를 초기화합니다. (modeId 생략 시 모든 모드 캐시 초기화)
+ * 단일 변수의 값을 즉시 초기값(initialValue/maxValue)으로 리셋합니다.
  */
-export async function resetModeCache(modeId?: string): Promise<MajorRoomState> {
-  const trimmed = modeId?.trim()
-  return enqueueScoreboardOp(async () =>
-    mutateMajorRoomState((draft) => {
-      if (trimmed) {
-        delete draft.scoreboard.modeStatusCache[trimmed]
-      } else {
-        draft.scoreboard.modeStatusCache = {}
+export async function resetSingleScoreboardVariable(
+  label: string
+): Promise<MajorRoomState> {
+  const trimmed = label.trim()
+  if (!trimmed) throw new Error("초기화할 변수 이름이 비어 있습니다.")
+
+  return enqueueScoreboardOp(async () => {
+    const state = await mutateMajorRoomState((draft) => {
+      const def = draft.scoreboard.variables.find((v) => v.label === trimmed)
+      if (!def) throw new Error(`변수 '${trimmed}'를 찾을 수 없습니다.`)
+      draft.scoreboard.savedValues[trimmed] = {
+        value: def.initialValue,
+        max: def.maxValue
       }
     })
-  )
+    return syncLiveIfBound(state, trimmed)
+  })
+}
+
+/**
+ * 지정된 모드(생략 시 현재 모드)에서 공개 중인 변수들의 저장값을 초기값으로 일괄 리셋합니다.
+ */
+export async function resetModeVariables(
+  modeName?: string
+): Promise<MajorRoomState> {
+  return enqueueScoreboardOp(async () => {
+    const targetQuery = modeName?.trim()
+    const baseState = await loadMajorRoomState({ forceReload: true })
+    const targetMode = targetQuery
+      ? findModeByQuery(baseState.scoreboard, targetQuery)
+      : findModeByQuery(baseState.scoreboard, baseState.scoreboard.activeMode)
+
+    if (!targetMode) {
+      throw new Error("초기화할 모드를 찾을 수 없습니다.")
+    }
+
+    // 현재 라이브 캐릭터가 있으면 먼저 다른 변수들의 최신값을 백업
+    if (baseState.scoreboard.characterId) {
+      const char = await resolveScoreboardCharacter(
+        baseState.scoreboard.characterId
+      )
+      if (char) {
+        stashLiveStatuses(baseState.scoreboard, char)
+      }
+    }
+
+    for (const def of baseState.scoreboard.variables) {
+      if (targetMode.vars[def.label]?.visible) {
+        baseState.scoreboard.savedValues[def.label] = {
+          value: def.initialValue,
+          max: def.maxValue
+        }
+      }
+    }
+
+    if (
+      baseState.scoreboard.activeMode === targetMode.name &&
+      baseState.scoreboard.characterId
+    ) {
+      const activeChar = await resolveScoreboardCharacter(
+        baseState.scoreboard.characterId
+      )
+      if (activeChar) {
+        const nextStatus = buildStatusArrayForMode(
+          baseState.scoreboard,
+          targetMode,
+          { skipResetOnEnter: true }
+        )
+        await ccf.characters.update(activeChar._id, { status: nextStatus })
+      }
+    }
+
+    return saveMajorRoomState(baseState)
+  })
 }

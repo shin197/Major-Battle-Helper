@@ -19,7 +19,7 @@ import {
 } from "~major-battle/room-state"
 import {
   findModeByQuery,
-  resetModeCache,
+  resetModeVariables,
   resolveScoreboardCharacter,
   setScoreboardCharacter,
   switchScoreboardMode,
@@ -37,10 +37,9 @@ async function handleModeCommand(
       const state = await loadMajorRoomState({ forceReload: true })
       const sb = state.scoreboard
       const char = await resolveScoreboardCharacter(sb.characterId)
-      const activeMode = sb.modes.find((m) => m.id === sb.activeModeId)
-      const modeNames = sb.modes.map((m) => `${m.label}(${m.id})`).join(", ")
+      const modeNames = sb.modes.map((m) => m.name).join(", ")
       showToast(
-        `📋 전광판: ${char ? char.name : "(미지정)"} | 현재 모드: ${activeMode ? activeMode.label : sb.activeModeId || "(없음)"} | 모드 목록: ${modeNames}`
+        `📋 전광판: ${char ? char.name : "(미지정)"} | 현재 모드: ${sb.activeMode || "(없음)"} | 모드 목록: ${modeNames}`
       )
       return
     }
@@ -66,7 +65,7 @@ async function handleModeCommand(
 
     if (sub === "sync") {
       const res = await syncCurrentScoreboard()
-      showToast(`🔄 전광판 동기화 완료: [${res.currentMode.label}] ${res.characterName}`)
+      showToast(`🔄 전광판 동기화 완료: [${res.currentMode.name}] ${res.characterName}`)
       return
     }
 
@@ -75,27 +74,24 @@ async function handleModeCommand(
       const modeArg = tokens.slice(1).join(" ").trim()
       const targetMode = modeArg
         ? findModeByQuery(state.scoreboard, modeArg)
-        : state.scoreboard.modes.find((m) => m.id === state.scoreboard.activeModeId)
+        : findModeByQuery(state.scoreboard, state.scoreboard.activeMode)
 
       if (!targetMode) {
         showToast("❌ 초기화할 모드를 찾을 수 없습니다.")
         return
       }
-      await resetModeCache(targetMode.id)
-      if (state.scoreboard.activeModeId === targetMode.id && state.scoreboard.characterId) {
-        await syncCurrentScoreboard({ resetModeStatuses: true })
-      }
-      showToast(`♻️ [${targetMode.label}] 모드 변수 캐시를 초기화했습니다.`)
+      await resetModeVariables(targetMode.name)
+      showToast(`♻️ [${targetMode.name}] 모드의 표시 변수를 초기화했습니다.`)
       return
     }
 
     const resetFlag = tokens.includes("--reset")
     const modeQuery = tokens.filter((t) => t !== "--reset").join(" ").trim()
     const result = await switchScoreboardMode(modeQuery, {
-      resetModeStatuses: resetFlag
+      forceResetAll: resetFlag
     })
     showToast(
-      `🎭 모드 전환 완료: ${result.previousModeLabel} → ${result.currentMode.label} (${result.characterName})`
+      `🎭 모드 전환 완료: ${result.previousModeName} → ${result.currentMode.name} (${result.characterName})`
     )
   } catch (err: any) {
     showToast(`❌ ${err?.message || "모드 명령 처리 중 오류가 발생했습니다."}`)

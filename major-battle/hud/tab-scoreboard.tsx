@@ -1,29 +1,22 @@
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 
-import { ccf } from "~core/isolated/ccfolia-api"
 import type {
   MajorRoomState,
-  ScoreboardModeDef,
   ScoreboardStatusDef
 } from "~major-battle/room-state"
 import {
-  removeMode,
-  removeModeStatus,
-  removeSharedStatus,
-  resetModeCache,
+  addScoreboardMode,
+  removeScoreboardMode,
+  removeScoreboardVariable,
+  reorderScoreboardVariables,
+  resetSingleScoreboardVariable,
+  setModeVariableRule,
   setScoreboardCharacter,
   setScoreboardOptions,
   switchScoreboardMode,
   syncCurrentScoreboard,
-  upsertMode,
-  upsertModeStatus,
-  upsertSharedStatus
+  upsertScoreboardVariable
 } from "~major-battle/scoreboard"
-import {
-  beginCommandRecord,
-  commitCommandRecord,
-  recordCharacterBeforePatch
-} from "~utils/command-history"
 import { showToast } from "~utils/isolated/toast"
 import type { CcfoliaCharacter } from "~utils/types"
 
@@ -33,19 +26,17 @@ export interface ScoreboardTabProps {
   onRefresh: () => Promise<void>
 }
 
-interface StatusRowEditorProps {
+interface VariableBoundsRowProps {
   def: ScoreboardStatusDef
-  badgeText?: string
-  onSave: (updated: ScoreboardStatusDef) => Promise<void>
-  onDelete: () => Promise<void>
+  disabled: boolean
+  onSaveBounds: (updated: ScoreboardStatusDef) => Promise<void>
 }
 
-function StatusDefRow({
+function VariableBoundsEditor({
   def,
-  badgeText,
-  onSave,
-  onDelete
-}: StatusRowEditorProps) {
+  disabled,
+  onSaveBounds
+}: VariableBoundsRowProps) {
   const [initStr, setInitStr] = useState(String(def.initialValue))
   const [maxStr, setMaxStr] = useState(String(def.maxValue))
 
@@ -61,59 +52,46 @@ function StatusDefRow({
     <div
       className="mbh-hud-row"
       style={{
-        justifyContent: "space-between",
-        background: "#141822",
-        padding: "5px 8px",
-        borderRadius: "6px",
-        border: "1px solid rgba(255,255,255,0.06)"
+        paddingLeft: "22px",
+        paddingTop: "3px",
+        fontSize: "11px",
+        justifyContent: "flex-end"
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
-        <span style={{ fontWeight: 700, color: "#f1f5f9" }}>{def.label}</span>
-        {badgeText && <span className="mbh-hud-badge">{badgeText}</span>}
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-        <span className="mbh-hud-muted">초기</span>
-        <input
-          className="mbh-hud-input"
-          type="number"
-          style={{ width: "52px", padding: "3px 5px" }}
-          value={initStr}
-          onChange={(e) => setInitStr(e.target.value)}
-        />
-        <span className="mbh-hud-muted">최대</span>
-        <input
-          className="mbh-hud-input"
-          type="number"
-          style={{ width: "52px", padding: "3px 5px" }}
-          value={maxStr}
-          onChange={(e) => setMaxStr(e.target.value)}
-        />
-        {dirty && (
-          <button
-            type="button"
-            className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-primary"
-            onClick={() =>
-              void onSave({
-                label: def.label,
-                initialValue: Number(initStr) || 0,
-                maxValue: Number(maxStr) || 0
-              })
-            }
-          >
-            적용
-          </button>
-        )}
+      <span className="mbh-hud-muted">초기값</span>
+      <input
+        className="mbh-hud-input"
+        type="number"
+        style={{ width: "54px", padding: "2px 5px" }}
+        disabled={disabled}
+        value={initStr}
+        onChange={(e) => setInitStr(e.target.value)}
+      />
+      <span className="mbh-hud-muted">최대값</span>
+      <input
+        className="mbh-hud-input"
+        type="number"
+        style={{ width: "54px", padding: "2px 5px" }}
+        disabled={disabled}
+        value={maxStr}
+        onChange={(e) => setMaxStr(e.target.value)}
+      />
+      {dirty && (
         <button
           type="button"
-          className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-danger"
-          title="변수 삭제"
-          onClick={() => void onDelete()}
+          className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-primary"
+          disabled={disabled}
+          onClick={() =>
+            void onSaveBounds({
+              label: def.label,
+              initialValue: Number(initStr) || 0,
+              maxValue: Number(maxStr) || 0
+            })
+          }
         >
-          삭제
+          저장
         </button>
-      </div>
+      )}
     </div>
   )
 }
@@ -126,71 +104,57 @@ export function ScoreboardTab({
   const sb = roomState.scoreboard
 
   const [busy, setBusy] = useState(false)
-  const [resetOnSwitch, setResetOnSwitch] = useState(false)
-  const [showEditor, setShowEditor] = useState(false)
+  const [detailMode, setDetailMode] = useState(false)
 
-  // 공용 변수 추가 폼
-  const [newSharedLabel, setNewSharedLabel] = useState("")
-  const [newSharedInit, setNewSharedInit] = useState("0")
-  const [newSharedMax, setNewSharedMax] = useState("0")
+  // 모드 생성 입력 (이름만)
+  const [newModeName, setNewModeName] = useState("")
 
-  // 편집 대상 모드 선택
-  const [selectedEditModeId, setSelectedEditModeId] = useState<string>(
-    sb.activeModeId || sb.modes[0]?.id || ""
+  // 새 변수 추가 입력
+  const [newVarLabel, setNewVarLabel] = useState("")
+  const [newVarInit, setNewVarInit] = useState("0")
+  const [newVarMax, setNewVarMax] = useState("0")
+
+  // 드래그 순서 변경용 로컬 배열
+  const [orderedLabels, setOrderedLabels] = useState<string[]>(() =>
+    sb.variables.map((v) => v.label)
   )
-
-  // 새 모드 추가 폼
-  const [addingMode, setAddingMode] = useState(false)
-  const [newModeId, setNewModeId] = useState("")
-  const [newModeLabel, setNewModeLabel] = useState("")
-  const [newModeFace, setNewModeFace] = useState("")
-
-  // 선택 모드 속성 편집 드래프트
-  const editingMode: ScoreboardModeDef | undefined = useMemo(
-    () =>
-      sb.modes.find((m) => m.id === selectedEditModeId) || sb.modes[0],
-    [sb.modes, selectedEditModeId]
-  )
-
-  const [editLabel, setEditLabel] = useState("")
-  const [editFaceLabel, setEditFaceLabel] = useState("")
-  const [editColor, setEditColor] = useState("")
-  const [editExcluded, setEditExcluded] = useState<string[]>([])
-
-  // 선택 모드 고유 변수 추가 폼
-  const [newModeVarLabel, setNewModeVarLabel] = useState("")
-  const [newModeVarInit, setNewModeVarInit] = useState("0")
-  const [newModeVarMax, setNewModeVarMax] = useState("0")
+  const [draggingLabel, setDraggingLabel] = useState<string | null>(null)
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const orderedLabelsRef = useRef<string[]>(orderedLabels)
+  orderedLabelsRef.current = orderedLabels
 
   useEffect(() => {
-    if (!sb.modes.some((m) => m.id === selectedEditModeId)) {
-      setSelectedEditModeId(sb.activeModeId || sb.modes[0]?.id || "")
+    if (!draggingLabel) {
+      setOrderedLabels(sb.variables.map((v) => v.label))
     }
-  }, [sb.modes, sb.activeModeId, selectedEditModeId])
+  }, [sb.variables, draggingLabel])
 
-  useEffect(() => {
-    if (!editingMode) return
-    setEditLabel(editingMode.label)
-    setEditFaceLabel(editingMode.faceLabel || "")
-    setEditColor(editingMode.color || "")
-    setEditExcluded(editingMode.excludeSharedLabels || [])
-  }, [editingMode])
+  const activeModeObj = useMemo(
+    () =>
+      sb.modes.find((m) => m.name === sb.activeMode) || sb.modes[0] || null,
+    [sb.modes, sb.activeMode]
+  )
 
   const boundChar = useMemo(
     () => allCharacters.find((c) => c._id === sb.characterId) || null,
     [allCharacters, sb.characterId]
   )
 
-  const availableFaceLabels = useMemo(() => {
-    if (!boundChar || !Array.isArray(boundChar.faces)) return []
-    return Array.from(
-      new Set(
-        boundChar.faces
-          .map((f) => String(f.label || "").trim())
-          .filter(Boolean)
-      )
-    )
+  const liveStatusMap = useMemo(() => {
+    const map = new Map<string, { value: number; max: number }>()
+    if (!boundChar) return map
+    for (const s of boundChar.status || []) {
+      map.set(s.label, { value: s.value, max: s.max })
+    }
+    return map
   }, [boundChar])
+
+  const orderedDefs = useMemo(() => {
+    const byLabel = new Map(sb.variables.map((v) => [v.label, v]))
+    return orderedLabels
+      .map((l) => byLabel.get(l))
+      .filter((v): v is ScoreboardStatusDef => Boolean(v))
+  }, [sb.variables, orderedLabels])
 
   const runAction = async (fn: () => Promise<void>) => {
     if (busy) return
@@ -205,682 +169,521 @@ export function ScoreboardTab({
     }
   }
 
-  const adjustLiveStatus = async (label: string, delta: number) => {
-    if (!boundChar) return
-    await runAction(async () => {
-      const target = boundChar.status.find((s) => s.label === label)
-      if (!target) return
-      const nextVal = target.value + delta
-      beginCommandRecord(`[HUD 전광판] ${label} ${delta >= 0 ? `+${delta}` : delta}`)
-      try {
-        recordCharacterBeforePatch(boundChar)
-        await ccf.patchCharacter(boundChar.name, {
-          status: { [label]: nextVal }
-        })
-      } finally {
-        commitCommandRecord()
+  // 드래그 핸들로 변수 순서 교체
+  const startRowDrag = (label: string, e: React.PointerEvent<HTMLElement>) => {
+    if (busy || e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+
+    const initialOrder = [...orderedLabelsRef.current]
+    setDraggingLabel(label)
+
+    const onMove = (ev: PointerEvent) => {
+      const current = [...orderedLabelsRef.current]
+      const fromIdx = current.indexOf(label)
+      if (fromIdx === -1) return
+
+      for (let i = 0; i < current.length; i++) {
+        if (i === fromIdx) continue
+        const otherLabel = current[i]
+        const el = rowRefs.current[otherLabel]
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        const midY = rect.top + rect.height / 2
+        if (
+          (fromIdx < i && ev.clientY > midY) ||
+          (fromIdx > i && ev.clientY < midY)
+        ) {
+          const next = [...current]
+          next.splice(fromIdx, 1)
+          next.splice(i, 0, label)
+          orderedLabelsRef.current = next
+          setOrderedLabels(next)
+          break
+        }
       }
-    })
+    }
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove, true)
+      window.removeEventListener("pointerup", onUp, true)
+      setDraggingLabel(null)
+
+      const finalOrder = [...orderedLabelsRef.current]
+      const changed =
+        finalOrder.length === initialOrder.length &&
+        finalOrder.some((item, idx) => item !== initialOrder[idx])
+
+      if (changed) {
+        void runAction(async () => {
+          await reorderScoreboardVariables(finalOrder)
+        })
+      }
+    }
+
+    window.addEventListener("pointermove", onMove, true)
+    window.addEventListener("pointerup", onUp, true)
   }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-      {/* 1. 전광판 캐릭터 지정 & 전환 컨트롤 */}
+      {/* 1. 모드 선택 & 상세 모드 설정 카드 */}
       <div className="mbh-hud-card">
         <div className="mbh-hud-section-title">
-          <span>📌 단일 전광판 캐릭터 & 모드 전환</span>
+          <span>
+            🎭 전광판 모드
+            {boundChar ? (
+              <span className="mbh-hud-muted" style={{ fontWeight: 500, marginLeft: "6px" }}>
+                ({boundChar.name})
+              </span>
+            ) : null}
+          </span>
           <button
             type="button"
-            className="mbh-hud-btn mbh-hud-btn-sm"
-            disabled={busy || !boundChar}
-            onClick={() =>
-              void runAction(async () => {
-                const res = await syncCurrentScoreboard()
-                showToast(`🔄 [${res.currentMode.label}] 전광판 동기화 완료`)
-              })
-            }
+            className={`mbh-hud-btn mbh-hud-btn-sm ${detailMode ? "mbh-hud-btn-primary" : ""}`}
+            onClick={() => setDetailMode((v) => !v)}
           >
-            🔄 동기화
+            ⚙️ {detailMode ? "상세 닫기" : "상세 모드"}
           </button>
         </div>
 
-        <div className="mbh-hud-row">
-          <select
-            className="mbh-hud-select"
-            style={{ flex: 1, minWidth: "160px" }}
-            disabled={busy}
-            value={sb.characterId || ""}
-            onChange={(e) => {
-              const nextId = e.target.value || null
-              void runAction(async () => {
-                await setScoreboardCharacter(nextId)
-                showToast(
-                  nextId
-                    ? "📌 전광판 캐릭터가 연결되었습니다."
-                    : "📌 전광판 캐릭터 연결을 해제했습니다."
-                )
-              })
-            }}
-          >
-            <option value="">-- 전광판으로 사용할 캐릭터 선택 --</option>
-            {allCharacters.map((c) => (
-              <option key={c._id} value={c._id}>
-                {c.name} {c.active === false ? "(숨김)" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
+        {!boundChar && !detailMode && (
+          <div className="mbh-hud-muted">
+            전광판 캐릭터가 아직 연결되지 않았습니다. 우측 [⚙️ 상세 모드]에서 캐릭터를 지정하세요.
+          </div>
+        )}
 
-        {/* 모드 버튼 그리드 */}
+        {/* 모드 버튼 목록 */}
         <div className="mbh-hud-row" style={{ gap: "5px" }}>
           {sb.modes.map((mode) => {
-            const isActive = mode.id === sb.activeModeId
+            const isActive = mode.name === sb.activeMode
             return (
-              <button
-                key={mode.id}
-                type="button"
-                disabled={busy || !sb.characterId}
-                className={`mbh-hud-btn ${isActive ? "mbh-hud-btn-active" : ""}`}
-                style={{ flex: "1 1 auto" }}
-                title={
-                  !sb.characterId
-                    ? "먼저 전광판 캐릭터를 선택하세요"
-                    : `${mode.label} (${mode.id})${mode.faceLabel ? ` · 표정: ${mode.faceLabel}` : ""}`
-                }
-                onClick={() =>
-                  void runAction(async () => {
-                    const res = await switchScoreboardMode(mode.id, {
-                      resetModeStatuses: resetOnSwitch
-                    })
-                    showToast(
-                      `🎭 모드 전환: ${res.previousModeLabel} → ${res.currentMode.label}`
-                    )
-                  })
-                }
+              <div
+                key={mode.name}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  flex: "1 1 auto",
+                  gap: "2px"
+                }}
               >
-                {mode.color && (
-                  <span
-                    style={{
-                      width: "8px",
-                      height: "8px",
-                      borderRadius: "50%",
-                      background: mode.color,
-                      display: "inline-block"
-                    }}
-                  />
+                <button
+                  type="button"
+                  disabled={busy || !sb.characterId}
+                  className={`mbh-hud-btn ${isActive ? "mbh-hud-btn-active" : ""}`}
+                  style={{ flex: 1 }}
+                  title={
+                    !sb.characterId
+                      ? "상세 모드에서 전광판 캐릭터를 먼저 지정하세요"
+                      : `${mode.name} 모드로 전환`
+                  }
+                  onClick={() =>
+                    void runAction(async () => {
+                      const res = await switchScoreboardMode(mode.name)
+                      showToast(
+                        `🎭 모드 전환: ${res.previousModeName} → ${res.currentMode.name}`
+                      )
+                    })
+                  }
+                >
+                  <span>{mode.name}</span>
+                </button>
+
+                {detailMode && sb.modes.length > 1 && (
+                  <button
+                    type="button"
+                    className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-danger"
+                    style={{ padding: "5px 6px" }}
+                    disabled={busy}
+                    title={`'${mode.name}' 모드 삭제`}
+                    onClick={() =>
+                      void runAction(async () => {
+                        await removeScoreboardMode(mode.name)
+                        showToast(`🗑️ '${mode.name}' 모드 삭제됨`)
+                      })
+                    }
+                  >
+                    ✕
+                  </button>
                 )}
-                <span>{mode.label}</span>
-                {isActive && <span style={{ fontSize: "10px" }}>●</span>}
-              </button>
+              </div>
             )
           })}
         </div>
 
-        <div
-          className="mbh-hud-row"
-          style={{ justifyContent: "space-between", fontSize: "11.5px" }}
-        >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={resetOnSwitch}
-              onChange={(e) => setResetOnSwitch(e.target.checked)}
-            />
-            <span className="mbh-hud-muted">전환 시 대상 모드 초기값으로 리셋</span>
-          </label>
+        {/* 상세 모드 전용: 전광판 캐릭터 바인딩 & 극간소화 모드 생성 */}
+        {detailMode && (
+          <div
+            style={{
+              marginTop: "4px",
+              paddingTop: "8px",
+              borderTop: "1px solid rgba(255,255,255,0.08)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "7px"
+            }}
+          >
+            <div className="mbh-hud-row">
+              <span className="mbh-hud-muted" style={{ width: "62px" }}>
+                전광판 캐릭터
+              </span>
+              <select
+                className="mbh-hud-select"
+                style={{ flex: 1 }}
+                disabled={busy}
+                value={sb.characterId || ""}
+                onChange={(e) => {
+                  const nextId = e.target.value || null
+                  void runAction(async () => {
+                    await setScoreboardCharacter(nextId)
+                    showToast(
+                      nextId
+                        ? "📌 전광판 캐릭터가 연결되었습니다."
+                        : "📌 전광판 캐릭터 연결이 해제되었습니다."
+                    )
+                  })
+                }}
+              >
+                <option value="">-- 캐릭터 선택 --</option>
+                {allCharacters.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name} {c.active === false ? "(비활성)" : ""}
+                  </option>
+                ))}
+              </select>
 
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={sb.announceSystemChat}
-              disabled={busy}
-              onChange={(e) =>
-                void runAction(async () => {
-                  await setScoreboardOptions({ announceSystemChat: e.target.checked })
-                })
-              }
-            />
-            <span className="mbh-hud-muted">시스템 채팅 알림</span>
-          </label>
-        </div>
+              <button
+                type="button"
+                className="mbh-hud-btn mbh-hud-btn-sm"
+                disabled={busy || !sb.characterId}
+                onClick={() =>
+                  void runAction(async () => {
+                    await syncCurrentScoreboard()
+                    showToast("🔄 전광판 캐릭터 동기화 완료")
+                  })
+                }
+              >
+                동기화
+              </button>
+            </div>
+
+            <div className="mbh-hud-row">
+              <input
+                className="mbh-hud-input"
+                placeholder="새 모드 이름 입력"
+                style={{ flex: 1 }}
+                value={newModeName}
+                onChange={(e) => setNewModeName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && newModeName.trim()) {
+                    e.preventDefault()
+                    const name = newModeName.trim()
+                    void runAction(async () => {
+                      await addScoreboardMode(name)
+                      setNewModeName("")
+                      showToast(`✅ '${name}' 모드가 추가되었습니다.`)
+                    })
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="mbh-hud-btn mbh-hud-btn-primary"
+                disabled={busy || !newModeName.trim()}
+                onClick={() => {
+                  const name = newModeName.trim()
+                  void runAction(async () => {
+                    await addScoreboardMode(name)
+                    setNewModeName("")
+                    showToast(`✅ '${name}' 모드가 추가되었습니다.`)
+                  })
+                }}
+              >
+                + 모드 추가
+              </button>
+            </div>
+
+            <div className="mbh-hud-row" style={{ justifyContent: "flex-end" }}>
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  cursor: "pointer"
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={sb.announceSystemChat}
+                  disabled={busy}
+                  onChange={(e) =>
+                    void runAction(async () => {
+                      await setScoreboardOptions({
+                        announceSystemChat: e.target.checked
+                      })
+                    })
+                  }
+                />
+                <span className="mbh-hud-muted">모드 전환 시 시스템 채팅 알림</span>
+              </label>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 2. 현재 전광판 라이브 스테이터스 빠른 증감 */}
+      {/* 2. 통합 변수 목록 (드래그 순서 변경 + 공개/숨김 + 초기화/저장 + 초기화 + 삭제) */}
       <div className="mbh-hud-card">
         <div className="mbh-hud-section-title">
-          <span>📊 현재 전광판 실시간 스테이터스</span>
-          {boundChar && (
-            <span className="mbh-hud-badge">{boundChar.name}</span>
-          )}
+          <span>
+            📋 [{activeModeObj ? activeModeObj.name : "모드 없음"}] 변수 설정
+          </span>
+          <span className="mbh-hud-muted" style={{ fontWeight: 400 }}>
+            ⠿ 드래그로 순서 변경
+          </span>
         </div>
 
-        {!boundChar ? (
-          <div className="mbh-hud-muted">
-            위 드롭다운에서 전광판 캐릭터를 지정하면 현재 모드의 스테이터스를 여기서 바로 조작할 수 있습니다.
-          </div>
-        ) : (boundChar.status || []).length === 0 ? (
-          <div className="mbh-hud-muted">
-            현재 표시 중인 스테이터스가 없습니다. [🔄 동기화]를 눌러 적용하세요.
-          </div>
+        {orderedDefs.length === 0 ? (
+          <div className="mbh-hud-muted">등록된 변수가 없습니다.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-            {boundChar.status.map((st) => {
-              const isShared = sb.sharedStatuses.some((s) => s.label === st.label)
+            {orderedDefs.map((def) => {
+              const rule = activeModeObj?.vars[def.label] ?? {
+                visible: false,
+                resetOnEnter: false
+              }
+              const liveOrSaved =
+                liveStatusMap.get(def.label) ??
+                sb.savedValues[def.label] ?? {
+                  value: def.initialValue,
+                  max: def.maxValue
+                }
+              const isDragging = draggingLabel === def.label
+
               return (
                 <div
-                  key={st.label}
-                  className="mbh-hud-row"
+                  key={def.label}
+                  ref={(el) => {
+                    rowRefs.current[def.label] = el
+                  }}
                   style={{
-                    justifyContent: "space-between",
-                    background: "#141822",
-                    padding: "5px 8px",
-                    borderRadius: "6px"
+                    background: isDragging
+                      ? "rgba(59, 130, 246, 0.18)"
+                      : "#141822",
+                    border: isDragging
+                      ? "1px solid rgba(96, 165, 250, 0.65)"
+                      : "1px solid rgba(255, 255, 255, 0.06)",
+                    borderRadius: "6px",
+                    padding: "5px 7px",
+                    opacity: rule.visible ? 1 : 0.68
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span style={{ fontWeight: 700, color: "#f8fafc" }}>
-                      {st.label}
-                    </span>
-                    <span className="mbh-hud-badge">
-                      {isShared ? "공용" : "모드"}
-                    </span>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm"
-                      disabled={busy}
-                      onClick={() => void adjustLiveStatus(st.label, -5)}
-                    >
-                      -5
-                    </button>
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm"
-                      disabled={busy}
-                      onClick={() => void adjustLiveStatus(st.label, -1)}
-                    >
-                      -1
-                    </button>
-                    <span
+                  <div
+                    className="mbh-hud-row"
+                    style={{ justifyContent: "space-between", flexWrap: "nowrap" }}
+                  >
+                    {/* 좌측: 드래그 핸들 + 변수명 + 저장/표시 값 */}
+                    <div
                       style={{
-                        minWidth: "54px",
-                        textAlign: "center",
-                        fontWeight: 700,
-                        color: "#93c5fd"
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        minWidth: 0
                       }}
                     >
-                      {st.max > 0 ? `${st.value} / ${st.max}` : `${st.value}`}
-                    </span>
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm"
-                      disabled={busy}
-                      onClick={() => void adjustLiveStatus(st.label, 1)}
+                      <span
+                        title="드래그하여 순서 변경"
+                        onPointerDown={(e) => startRowDrag(def.label, e)}
+                        style={{
+                          cursor: busy ? "not-allowed" : "grab",
+                          color: "#94a3b8",
+                          fontSize: "14px",
+                          padding: "0 2px",
+                          lineHeight: 1,
+                          userSelect: "none"
+                        }}
+                      >
+                        ⠿
+                      </span>
+
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: rule.visible ? "#f8fafc" : "#94a3b8",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap"
+                        }}
+                      >
+                        {def.label}
+                      </span>
+
+                      <span className="mbh-hud-badge">
+                        {liveOrSaved.max > 0
+                          ? `${liveOrSaved.value}/${liveOrSaved.max}`
+                          : `${liveOrSaved.value}`}
+                      </span>
+                    </div>
+
+                    {/* 우측: 공개/숨김 · 초기화/저장 · 즉시초기화 · 삭제 */}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        flexShrink: 0
+                      }}
                     >
-                      +1
-                    </button>
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm"
-                      disabled={busy}
-                      onClick={() => void adjustLiveStatus(st.label, 5)}
-                    >
-                      +5
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busy || !activeModeObj}
+                        className={`mbh-hud-btn mbh-hud-btn-sm ${rule.visible ? "mbh-hud-btn-active" : ""}`}
+                        title="이 모드에서 전광판에 표시할지 숨길지 전환"
+                        onClick={() => {
+                          if (!activeModeObj) return
+                          void runAction(async () => {
+                            await setModeVariableRule(
+                              activeModeObj.name,
+                              def.label,
+                              { visible: !rule.visible }
+                            )
+                          })
+                        }}
+                      >
+                        {rule.visible ? "공개" : "숨김"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy || !activeModeObj}
+                        className={`mbh-hud-btn mbh-hud-btn-sm ${rule.resetOnEnter ? "mbh-hud-btn-warn" : ""}`}
+                        title={
+                          rule.resetOnEnter
+                            ? "이 모드로 전환 시 초기값으로 리셋됩니다"
+                            : "다른 모드로 갔다가 돌아와도 직전 값을 유지합니다"
+                        }
+                        onClick={() => {
+                          if (!activeModeObj) return
+                          void runAction(async () => {
+                            await setModeVariableRule(
+                              activeModeObj.name,
+                              def.label,
+                              { resetOnEnter: !rule.resetOnEnter }
+                            )
+                          })
+                        }}
+                      >
+                        {rule.resetOnEnter ? "초기화" : "저장"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="mbh-hud-btn mbh-hud-btn-sm"
+                        title={`지금 즉시 초기값(${def.initialValue})으로 되돌리기`}
+                        onClick={() =>
+                          void runAction(async () => {
+                            await resetSingleScoreboardVariable(def.label)
+                            showToast(
+                              `↺ '${def.label}' 값을 초기값(${def.initialValue})으로 되돌렸습니다.`
+                            )
+                          })
+                        }
+                      >
+                        ↺
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-danger"
+                        title={`'${def.label}' 변수 삭제`}
+                        onClick={() =>
+                          void runAction(async () => {
+                            await removeScoreboardVariable(def.label)
+                            showToast(`🗑️ '${def.label}' 변수가 삭제되었습니다.`)
+                          })
+                        }
+                      >
+                        삭제
+                      </button>
+                    </div>
                   </div>
+
+                  {detailMode && (
+                    <VariableBoundsEditor
+                      def={def}
+                      disabled={busy}
+                      onSaveBounds={(updated) =>
+                        runAction(async () => {
+                          await upsertScoreboardVariable(updated)
+                          showToast(`✅ '${updated.label}' 초기/최대값 저장됨`)
+                        })
+                      }
+                    />
+                  )}
                 </div>
               )
             })}
           </div>
         )}
+
+        {/* 새 변수 추가 바 */}
+        <div
+          className="mbh-hud-row"
+          style={{
+            marginTop: "4px",
+            paddingTop: "6px",
+            borderTop: "1px solid rgba(255,255,255,0.07)"
+          }}
+        >
+          <input
+            className="mbh-hud-input"
+            placeholder="새 변수 이름"
+            style={{ flex: 1, minWidth: "100px" }}
+            value={newVarLabel}
+            onChange={(e) => setNewVarLabel(e.target.value)}
+          />
+          <input
+            className="mbh-hud-input"
+            type="number"
+            placeholder="초기"
+            title="초기값"
+            style={{ width: "52px" }}
+            value={newVarInit}
+            onChange={(e) => setNewVarInit(e.target.value)}
+          />
+          <input
+            className="mbh-hud-input"
+            type="number"
+            placeholder="최대"
+            title="최대값 (0=없음)"
+            style={{ width: "52px" }}
+            value={newVarMax}
+            onChange={(e) => setNewVarMax(e.target.value)}
+          />
+          <button
+            type="button"
+            className="mbh-hud-btn mbh-hud-btn-primary"
+            disabled={busy || !newVarLabel.trim()}
+            onClick={() => {
+              const label = newVarLabel.trim()
+              void runAction(async () => {
+                await upsertScoreboardVariable({
+                  label,
+                  initialValue: Number(newVarInit) || 0,
+                  maxValue: Number(newVarMax) || 0
+                })
+                setNewVarLabel("")
+                setNewVarInit("0")
+                setNewVarMax("0")
+                showToast(`✅ '${label}' 변수가 추가되었습니다.`)
+              })
+            }}
+          >
+            + 추가
+          </button>
+        </div>
       </div>
-
-      {/* 3. 동적 모드 & 공용/고유 변수 설정 편집기 토글 */}
-      <button
-        type="button"
-        className="mbh-hud-btn"
-        style={{ width: "100%", justifyContent: "space-between" }}
-        onClick={() => setShowEditor((v) => !v)}
-      >
-        <span>⚙️ 모드 · 공용 변수 · 모드별 변수 동적 편집</span>
-        <span>{showEditor ? "▲ 접기" : "▼ 펼치기"}</span>
-      </button>
-
-      {showEditor && (
-        <>
-          {/* 3-A. 공용 변수 편집 카드 */}
-          <div className="mbh-hud-card">
-            <div className="mbh-hud-section-title">
-              <span>🌐 공용 변수 설정 (모든 모드 공유)</span>
-              <span className="mbh-hud-badge">{sb.sharedStatuses.length}개</span>
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-              {sb.sharedStatuses.map((def) => (
-                <StatusDefRow
-                  key={def.label}
-                  def={def}
-                  onSave={(updated) =>
-                    runAction(async () => {
-                      await upsertSharedStatus(updated)
-                      showToast(`✅ 공용 변수 '${updated.label}' 저장 완료`)
-                    })
-                  }
-                  onDelete={() =>
-                    runAction(async () => {
-                      await removeSharedStatus(def.label)
-                      showToast(`🗑️ 공용 변수 '${def.label}' 삭제됨`)
-                    })
-                  }
-                />
-              ))}
-            </div>
-
-            <div className="mbh-hud-row" style={{ marginTop: "2px" }}>
-              <input
-                className="mbh-hud-input"
-                placeholder="새 공용 변수명 (예: 자금)"
-                style={{ flex: 1, minWidth: "110px" }}
-                value={newSharedLabel}
-                onChange={(e) => setNewSharedLabel(e.target.value)}
-              />
-              <input
-                className="mbh-hud-input"
-                type="number"
-                placeholder="초기"
-                title="초기값"
-                style={{ width: "54px" }}
-                value={newSharedInit}
-                onChange={(e) => setNewSharedInit(e.target.value)}
-              />
-              <input
-                className="mbh-hud-input"
-                type="number"
-                placeholder="최대"
-                title="최대값 (0=제한없음)"
-                style={{ width: "54px" }}
-                value={newSharedMax}
-                onChange={(e) => setNewSharedMax(e.target.value)}
-              />
-              <button
-                type="button"
-                className="mbh-hud-btn mbh-hud-btn-primary"
-                disabled={busy || !newSharedLabel.trim()}
-                onClick={() =>
-                  void runAction(async () => {
-                    const label = newSharedLabel.trim()
-                    await upsertSharedStatus({
-                      label,
-                      initialValue: Number(newSharedInit) || 0,
-                      maxValue: Number(newSharedMax) || 0
-                    })
-                    setNewSharedLabel("")
-                    setNewSharedInit("0")
-                    setNewSharedMax("0")
-                    showToast(`✅ 공용 변수 '${label}' 추가됨`)
-                  })
-                }
-              >
-                + 추가
-              </button>
-            </div>
-          </div>
-
-          {/* 3-B. 모드 및 모드 전용 변수 편집 카드 */}
-          <div className="mbh-hud-card">
-            <div className="mbh-hud-section-title">
-              <span>🎭 모드별 세부 구성 & 전용 변수</span>
-              <button
-                type="button"
-                className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-primary"
-                onClick={() => setAddingMode((v) => !v)}
-              >
-                {addingMode ? "취소" : "+ 새 모드"}
-              </button>
-            </div>
-
-            {addingMode && (
-              <div
-                style={{
-                  background: "#131722",
-                  border: "1px solid rgba(96,165,250,0.35)",
-                  borderRadius: "7px",
-                  padding: "8px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "6px"
-                }}
-              >
-                <div className="mbh-hud-row">
-                  <input
-                    className="mbh-hud-input"
-                    placeholder="모드 ID (예: stealth)"
-                    style={{ flex: 1 }}
-                    value={newModeId}
-                    onChange={(e) => setNewModeId(e.target.value)}
-                  />
-                  <input
-                    className="mbh-hud-input"
-                    placeholder="표시 이름 (예: 잠입)"
-                    style={{ flex: 1 }}
-                    value={newModeLabel}
-                    onChange={(e) => setNewModeLabel(e.target.value)}
-                  />
-                </div>
-                <div className="mbh-hud-row">
-                  <input
-                    className="mbh-hud-input"
-                    placeholder="연동할 표정 라벨 (선택)"
-                    style={{ flex: 1 }}
-                    value={newModeFace}
-                    onChange={(e) => setNewModeFace(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="mbh-hud-btn mbh-hud-btn-primary"
-                    disabled={busy || !newModeId.trim() || !newModeLabel.trim()}
-                    onClick={() =>
-                      void runAction(async () => {
-                        const id = newModeId.trim()
-                        const label = newModeLabel.trim()
-                        await upsertMode({
-                          id,
-                          label,
-                          faceLabel: newModeFace.trim() || undefined,
-                          statuses: []
-                        })
-                        setSelectedEditModeId(id)
-                        setNewModeId("")
-                        setNewModeLabel("")
-                        setNewModeFace("")
-                        setAddingMode(false)
-                        showToast(`✅ 새 모드 '${label}(${id})' 생성 완료`)
-                      })
-                    }
-                  >
-                    모드 생성
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* 편집할 모드 선택 칩 */}
-            <div className="mbh-hud-row">
-              {sb.modes.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`mbh-hud-chip ${editingMode?.id === m.id ? "selected" : ""}`}
-                  onClick={() => setSelectedEditModeId(m.id)}
-                >
-                  {m.label} ({m.id})
-                </button>
-              ))}
-            </div>
-
-            {editingMode && (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                  paddingTop: "4px",
-                  borderTop: "1px solid rgba(255,255,255,0.07)"
-                }}
-              >
-                <div className="mbh-hud-row">
-                  <span className="mbh-hud-muted" style={{ width: "54px" }}>
-                    표시명
-                  </span>
-                  <input
-                    className="mbh-hud-input"
-                    style={{ flex: 1 }}
-                    value={editLabel}
-                    onChange={(e) => setEditLabel(e.target.value)}
-                  />
-                  <span className="mbh-hud-muted">색상</span>
-                  <input
-                    type="color"
-                    value={editColor || "#3b82f6"}
-                    onChange={(e) => setEditColor(e.target.value)}
-                    style={{
-                      width: "28px",
-                      height: "26px",
-                      padding: 0,
-                      border: "none",
-                      background: "transparent",
-                      cursor: "pointer"
-                    }}
-                  />
-                  {editColor && (
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm"
-                      onClick={() => setEditColor("")}
-                    >
-                      색상해제
-                    </button>
-                  )}
-                </div>
-
-                <div className="mbh-hud-row">
-                  <span className="mbh-hud-muted" style={{ width: "54px" }}>
-                    표정라벨
-                  </span>
-                  <input
-                    className="mbh-hud-input"
-                    placeholder="캐릭터 표정(faces) 이름"
-                    style={{ flex: 1 }}
-                    value={editFaceLabel}
-                    onChange={(e) => setEditFaceLabel(e.target.value)}
-                  />
-                </div>
-
-                {availableFaceLabels.length > 0 && (
-                  <div className="mbh-hud-row" style={{ gap: "4px" }}>
-                    <span className="mbh-hud-muted">표정 빠른선택:</span>
-                    {availableFaceLabels.map((fl) => (
-                      <button
-                        key={fl}
-                        type="button"
-                        className={`mbh-hud-chip ${editFaceLabel === fl ? "selected" : ""}`}
-                        style={{ padding: "1px 7px", fontSize: "10.5px" }}
-                        onClick={() => setEditFaceLabel(fl)}
-                      >
-                        {fl}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {sb.sharedStatuses.length > 0 && (
-                  <div className="mbh-hud-row" style={{ gap: "8px" }}>
-                    <span className="mbh-hud-muted">이 모드에서 숨길 공용 변수:</span>
-                    {sb.sharedStatuses.map((sh) => {
-                      const checked = editExcluded.includes(sh.label)
-                      return (
-                        <label
-                          key={sh.label}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "3px",
-                            fontSize: "11.5px",
-                            cursor: "pointer"
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setEditExcluded([...editExcluded, sh.label])
-                              } else {
-                                setEditExcluded(
-                                  editExcluded.filter((x) => x !== sh.label)
-                                )
-                              }
-                            }}
-                          />
-                          <span>{sh.label}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                )}
-
-                <div className="mbh-hud-row" style={{ justifyContent: "space-between" }}>
-                  <div className="mbh-hud-row">
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-primary"
-                      disabled={busy || !editLabel.trim()}
-                      onClick={() =>
-                        void runAction(async () => {
-                          await upsertMode({
-                            id: editingMode.id,
-                            label: editLabel.trim(),
-                            faceLabel: editFaceLabel.trim() || undefined,
-                            color: editColor.trim() || undefined,
-                            statuses: editingMode.statuses,
-                            excludeSharedLabels: editExcluded
-                          })
-                          showToast(`✅ [${editLabel.trim()}] 모드 속성 저장됨`)
-                        })
-                      }
-                    >
-                      💾 모드 속성 저장
-                    </button>
-
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-warn"
-                      disabled={busy}
-                      onClick={() =>
-                        void runAction(async () => {
-                          await resetModeCache(editingMode.id)
-                          if (sb.activeModeId === editingMode.id && sb.characterId) {
-                            await syncCurrentScoreboard({ resetModeStatuses: true })
-                          }
-                          showToast(`♻️ [${editingMode.label}] 캐시 초기화 완료`)
-                        })
-                      }
-                    >
-                      ♻️ 캐시 초기화
-                    </button>
-                  </div>
-
-                  {sb.modes.length > 1 && (
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-sm mbh-hud-btn-danger"
-                      disabled={busy}
-                      onClick={() =>
-                        void runAction(async () => {
-                          await removeMode(editingMode.id)
-                          showToast(`🗑️ [${editingMode.label}] 모드 삭제됨`)
-                        })
-                      }
-                    >
-                      모드 삭제
-                    </button>
-                  )}
-                </div>
-
-                {/* 해당 모드의 고유 변수 목록 */}
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "5px",
-                    marginTop: "4px"
-                  }}
-                >
-                  <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#cbd5e1" }}>
-                    [{editingMode.label}] 전용 변수 ({editingMode.statuses.length}개)
-                  </span>
-
-                  {editingMode.statuses.map((def) => (
-                    <StatusDefRow
-                      key={def.label}
-                      def={def}
-                      onSave={(updated) =>
-                        runAction(async () => {
-                          await upsertModeStatus(editingMode.id, updated)
-                          showToast(
-                            `✅ [${editingMode.label}] 변수 '${updated.label}' 저장 완료`
-                          )
-                        })
-                      }
-                      onDelete={() =>
-                        runAction(async () => {
-                          await removeModeStatus(editingMode.id, def.label)
-                          showToast(
-                            `🗑️ [${editingMode.label}] 변수 '${def.label}' 삭제됨`
-                          )
-                        })
-                      }
-                    />
-                  ))}
-
-                  <div className="mbh-hud-row" style={{ marginTop: "2px" }}>
-                    <input
-                      className="mbh-hud-input"
-                      placeholder={`[${editingMode.label}] 전용 변수명 (예: 격화)`}
-                      style={{ flex: 1, minWidth: "110px" }}
-                      value={newModeVarLabel}
-                      onChange={(e) => setNewModeVarLabel(e.target.value)}
-                    />
-                    <input
-                      className="mbh-hud-input"
-                      type="number"
-                      placeholder="초기"
-                      title="초기값"
-                      style={{ width: "54px" }}
-                      value={newModeVarInit}
-                      onChange={(e) => setNewModeVarInit(e.target.value)}
-                    />
-                    <input
-                      className="mbh-hud-input"
-                      type="number"
-                      placeholder="최대"
-                      title="최대값"
-                      style={{ width: "54px" }}
-                      value={newModeVarMax}
-                      onChange={(e) => setNewModeVarMax(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="mbh-hud-btn mbh-hud-btn-primary"
-                      disabled={busy || !newModeVarLabel.trim()}
-                      onClick={() =>
-                        void runAction(async () => {
-                          const label = newModeVarLabel.trim()
-                          await upsertModeStatus(editingMode.id, {
-                            label,
-                            initialValue: Number(newModeVarInit) || 0,
-                            maxValue: Number(newModeVarMax) || 0
-                          })
-                          setNewModeVarLabel("")
-                          setNewModeVarInit("0")
-                          setNewModeVarMax("0")
-                          showToast(
-                            `✅ [${editingMode.label}] 전용 변수 '${label}' 추가됨`
-                          )
-                        })
-                      }
-                    >
-                      + 추가
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </>
-      )}
     </div>
   )
 }
