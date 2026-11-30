@@ -7,9 +7,16 @@ import {
   initBattle,
   setUnitCount
 } from "~major-battle/battle-init"
+import {
+  computeQueuedAttackDamage,
+  enqueueAttack,
+  enqueueEffect,
+  parseDmgCommandToQueuePayload
+} from "~major-battle/combat-manager"
 import { expandDiceVars } from "~major-battle/dice-var-exp"
 import {
   openMajorBattleHud,
+  requestMajorHudRefresh,
   toggleMajorBattleHud,
   type MajorHudTab
 } from "~major-battle/hud/major-hud"
@@ -120,8 +127,82 @@ export function registerMajorBattleHooks(): void {
   registerChatCommand({
     id: "major-battle:dmg",
     pattern: /^\/(dmg|d|ㅇ)(?:\s+|$)/,
-    handler: async ({ character, commandLine }) => {
+    handler: async ({ character, commandLine, rawInput }) => {
+      const hasQueueFlag = /(?:^|\s)(?:-q|--queue)(?=\s|$)/i.test(commandLine)
+      const state = await loadMajorRoomState()
+      if (hasQueueFlag || state.combat.interceptDmgToQueue) {
+        const payload = parseDmgCommandToQueuePayload(
+          character,
+          commandLine,
+          rawInput
+        )
+        if (!payload) {
+          showToast("❗ 대기열에 적재할 피해량 인자를 확인하세요.")
+          return
+        }
+        await enqueueAttack(payload)
+        requestMajorHudRefresh()
+        const calc = computeQueuedAttackDamage(payload)
+        showToast(
+          `📥 대기열 적재 완료: 총 피해 ${calc.initialTotalDamage} (기당 차감 -${calc.reductionPerUnit})`
+        )
+        return
+      }
+
       await handleDmgCommand(character, commandLine)
+    }
+  })
+
+  registerChatCommand({
+    id: "major-battle:qdmg",
+    pattern: /^\/qdmg(?:\s+|$)/i,
+    handler: async ({ character, commandLine, rawInput }) => {
+      const payload = parseDmgCommandToQueuePayload(
+        character,
+        commandLine,
+        rawInput
+      )
+      if (!payload) {
+        showToast("❗ 대기열에 적재할 피해량 인자를 확인하세요.")
+        return
+      }
+      await enqueueAttack(payload)
+      requestMajorHudRefresh()
+      const calc = computeQueuedAttackDamage(payload)
+      showToast(
+        `📥 대기열 적재 완료: 총 피해 ${calc.initialTotalDamage} (기당 차감 -${calc.reductionPerUnit})`
+      )
+    }
+  })
+
+  registerChatCommand({
+    id: "major-battle:queue-effect",
+    pattern: /^\/(q|queue)(?:\s+|$)/i,
+    handler: async ({ character, commandLine }) => {
+      let body = commandLine.replace(/^\/(q|queue)(?:\s+|$)/i, "").trim()
+      if (!body) {
+        openMajorBattleHud("queue")
+        return
+      }
+      const targetNames: string[] = []
+      body = body
+        .replace(/\[(.*?)\]/g, (_, name: string) => {
+          const t = name.trim()
+          if (t) targetNames.push(t)
+          return ""
+        })
+        .trim()
+      if (!body) {
+        showToast("❗ 적재할 리마인드 효과 텍스트를 입력하세요.")
+        return
+      }
+      await enqueueEffect({
+        actorName: character?.name || undefined,
+        targetNames,
+        text: body
+      })
+      requestMajorHudRefresh()
+      showToast("📥 리마인드 효과가 대기열에 적재되었습니다.")
     }
   })
 
@@ -179,6 +260,8 @@ export function registerMajorBattleHooks(): void {
         tab = "scoreboard"
       } else if (arg === "combat" || arg === "전투" || arg === "battle") {
         tab = "combat"
+      } else if (arg === "queue" || arg === "대기열" || arg === "q") {
+        tab = "queue"
       } else if (arg === "buff" || arg === "buffs" || arg === "버프" || arg === "도감") {
         tab = "buffs"
       }

@@ -46,10 +46,74 @@ export interface ScoreboardState {
   ensureCharacterVisible: boolean
 }
 
+export type BattleModeType = "faction" | "brawl"
+export type UnitFaction = "player" | "enemy"
+
+export interface CombatUnitState {
+  faction: UnitFaction
+  mainActions: number
+  subActions: number
+  reactions: number
+  turnDone: boolean
+}
+
+export interface QueuedAttackItem {
+  id: string
+  kind: "attack"
+  createdAt: number
+  attackerName?: string
+  targetNames: string[]
+  /** 판정 성공도 S */
+  baseS: number
+  /** 성공 유닛 수 {S.#} (단일 유닛이면 1) */
+  initialUnits: number
+  /** 기당 증가량 계수 (예: S+1이면 1, 계수 없으면 0) */
+  perUnitModifier: number
+  /** 반격/제압으로 저지된 기수 (0 ~ initialUnits) */
+  blockedUnits: number
+  /** 다중 선택된 피해 속성 태그 (관통, 방사, 고정, 폭발, 절반, 엄폐) */
+  damageTags: string[]
+  /** 타수 (기본 1) */
+  hits: number
+  /** 액션/기술 이름 또는 메모 (선택) */
+  label?: string
+}
+
+export interface QueuedEffectItem {
+  id: string
+  kind: "effect"
+  createdAt: number
+  actorName?: string
+  targetNames: string[]
+  /** 리마인드용 텍스트 효과 */
+  text: string
+}
+
+export type CombatQueueItem = QueuedAttackItem | QueuedEffectItem
+
+export interface CombatState {
+  round: number
+  /** 진영전("faction") vs 난전("brawl") */
+  battleMode: BattleModeType
+  /** 진영전 선공 진영 */
+  firstFaction: UnitFaction
+  /** 진영전 현재 진행 진영 */
+  currentFaction: UnitFaction
+  /** 현재 턴 진행 중인 캐릭터 ID */
+  currentUnitId: string | null
+  /** 캐릭터 ID별 진영 및 행동권/보조행동권/반응권 상태 */
+  unitStates: Record<string, CombatUnitState>
+  /** /dmg 커맨드 입력 시 즉시 피해 적용 대신 대기열에 적재할지 여부 */
+  interceptDmgToQueue: boolean
+  /** 공격 및 텍스트 효과 대기열 */
+  queue: CombatQueueItem[]
+}
+
 export interface MajorRoomState {
   version: 2
   updatedAt: number
   scoreboard: ScoreboardState
+  combat: CombatState
 }
 
 export interface ScoreboardCharUndoSnapshot {
@@ -148,6 +212,16 @@ export function createDefaultMajorRoomState(): MajorRoomState {
       savedValues: {},
       announceSystemChat: true,
       ensureCharacterVisible: true
+    },
+    combat: {
+      round: 1,
+      battleMode: "faction",
+      firstFaction: "player",
+      currentFaction: "player",
+      currentUnitId: null,
+      unitStates: {},
+      interceptDmgToQueue: false,
+      queue: []
     }
   }
 }
@@ -324,6 +398,131 @@ function migrateLegacyV1Scoreboard(rawSb: any): ScoreboardState {
   }
 }
 
+function normalizeCombatQueueItem(raw: any): CombatQueueItem | null {
+  if (!raw || typeof raw !== "object") return null
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : ""
+  if (!id) return null
+
+  const createdAt = toFiniteNumber(raw.createdAt, Date.now())
+  const targetNames = Array.isArray(raw.targetNames)
+    ? raw.targetNames
+        .filter((t: unknown): t is string => typeof t === "string")
+        .map((t: string) => t.trim())
+        .filter(Boolean)
+    : []
+
+  if (raw.kind === "effect") {
+    const text = typeof raw.text === "string" ? raw.text.trim() : ""
+    if (!text) return null
+    return {
+      id,
+      kind: "effect",
+      createdAt,
+      actorName:
+        typeof raw.actorName === "string" && raw.actorName.trim()
+          ? raw.actorName.trim()
+          : undefined,
+      targetNames,
+      text
+    }
+  }
+
+  if (raw.kind === "attack") {
+    const initialUnits = Math.max(0, Math.floor(toFiniteNumber(raw.initialUnits, 1)))
+    const blockedUnits = Math.max(
+      0,
+      Math.min(
+        Math.max(1, initialUnits),
+        Math.floor(toFiniteNumber(raw.blockedUnits, 0))
+      )
+    )
+    const damageTags = Array.isArray(raw.damageTags)
+      ? raw.damageTags
+          .filter((t: unknown): t is string => typeof t === "string")
+          .map((t: string) => t.trim())
+          .filter(Boolean)
+      : []
+
+    return {
+      id,
+      kind: "attack",
+      createdAt,
+      attackerName:
+        typeof raw.attackerName === "string" && raw.attackerName.trim()
+          ? raw.attackerName.trim()
+          : undefined,
+      targetNames,
+      baseS: toFiniteNumber(raw.baseS, 0),
+      initialUnits,
+      perUnitModifier: toFiniteNumber(raw.perUnitModifier, 0),
+      blockedUnits,
+      damageTags,
+      hits: Math.max(1, Math.floor(toFiniteNumber(raw.hits, 1))),
+      label:
+        typeof raw.label === "string" && raw.label.trim()
+          ? raw.label.trim()
+          : undefined
+    }
+  }
+
+  return null
+}
+
+function normalizeCombatState(rawCombat: any): CombatState {
+  const defaults = createDefaultMajorRoomState().combat
+  if (!rawCombat || typeof rawCombat !== "object") return defaults
+
+  const battleMode: BattleModeType =
+    rawCombat.battleMode === "brawl" ? "brawl" : "faction"
+  const firstFaction: UnitFaction =
+    rawCombat.firstFaction === "enemy" ? "enemy" : "player"
+  const currentFaction: UnitFaction =
+    rawCombat.currentFaction === "enemy" ? "enemy" : "player"
+
+  const unitStates: Record<string, CombatUnitState> = {}
+  if (rawCombat.unitStates && typeof rawCombat.unitStates === "object") {
+    for (const [charId, st] of Object.entries<any>(rawCombat.unitStates)) {
+      if (!charId.trim() || !st || typeof st !== "object") continue
+      unitStates[charId.trim()] = {
+        faction: st.faction === "enemy" ? "enemy" : "player",
+        mainActions: Math.max(0, Math.floor(toFiniteNumber(st.mainActions, 1))),
+        subActions: Math.max(0, Math.floor(toFiniteNumber(st.subActions, 1))),
+        reactions: Math.max(0, Math.floor(toFiniteNumber(st.reactions, 0))),
+        turnDone: Boolean(st.turnDone)
+      }
+    }
+  }
+
+  const queue: CombatQueueItem[] = []
+  const seenIds = new Set<string>()
+  if (Array.isArray(rawCombat.queue)) {
+    for (const rawItem of rawCombat.queue) {
+      const normalized = normalizeCombatQueueItem(rawItem)
+      if (!normalized || seenIds.has(normalized.id)) continue
+      seenIds.add(normalized.id)
+      queue.push(normalized)
+    }
+  }
+
+  return {
+    round: Math.max(1, Math.floor(toFiniteNumber(rawCombat.round, 1))),
+    battleMode,
+    firstFaction,
+    currentFaction,
+    currentUnitId:
+      typeof rawCombat.currentUnitId === "string" &&
+      rawCombat.currentUnitId.trim()
+        ? rawCombat.currentUnitId.trim()
+        : null,
+    unitStates,
+    interceptDmgToQueue:
+      typeof rawCombat.interceptDmgToQueue === "boolean"
+        ? rawCombat.interceptDmgToQueue
+        : false,
+    queue
+  }
+}
+
 export function normalizeMajorRoomState(
   raw: Partial<MajorRoomState> | Record<string, any> | null | undefined
 ): MajorRoomState {
@@ -331,13 +530,15 @@ export function normalizeMajorRoomState(
   if (!raw || typeof raw !== "object") return defaults
 
   const rawSb = (raw.scoreboard || {}) as Record<string, any>
+  const normalizedCombat = normalizeCombatState(raw.combat)
 
   // 구버전(sharedStatuses 존재 및 variables 부재) 자동 마이그레이션
   if (!Array.isArray(rawSb.variables) && Array.isArray(rawSb.sharedStatuses)) {
     return {
       version: MAJOR_STATE_VERSION,
       updatedAt: toFiniteNumber(raw.updatedAt, Date.now()),
-      scoreboard: migrateLegacyV1Scoreboard(rawSb)
+      scoreboard: migrateLegacyV1Scoreboard(rawSb),
+      combat: normalizedCombat
     }
   }
 
@@ -394,7 +595,8 @@ export function normalizeMajorRoomState(
         typeof rawSb.ensureCharacterVisible === "boolean"
           ? rawSb.ensureCharacterVisible
           : defaults.scoreboard.ensureCharacterVisible
-    }
+    },
+    combat: normalizedCombat
   }
 }
 

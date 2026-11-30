@@ -6,6 +6,7 @@ import { registerBuffSpawnerUndoHook } from "~major-battle/hud/buff-spawner"
 import { ensureMajorHudStyles } from "~major-battle/hud/hud-styles"
 import { BuffsTab } from "~major-battle/hud/tab-buffs"
 import { CombatTab } from "~major-battle/hud/tab-combat"
+import { QueueTab } from "~major-battle/hud/tab-queue"
 import { ScoreboardTab } from "~major-battle/hud/tab-scoreboard"
 import {
   createDefaultMajorRoomState,
@@ -18,7 +19,7 @@ import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 import type { CcfoliaCharacter } from "~utils/types"
 
-export type MajorHudTab = "scoreboard" | "combat" | "buffs"
+export type MajorHudTab = "scoreboard" | "combat" | "queue" | "buffs"
 
 const HUD_ROOT_ID = "mbh-major-hud-root"
 const HUD_HEADER_BTN_ID = "mbh-major-hud-header-btn"
@@ -68,6 +69,7 @@ function loadPrefs(): HudPrefs {
     )
     const tab: MajorHudTab =
       parsed.activeTab === "combat" ||
+      parsed.activeTab === "queue" ||
       parsed.activeTab === "buffs" ||
       parsed.activeTab === "scoreboard"
         ? parsed.activeTab
@@ -96,6 +98,7 @@ type HudCommandAction =
   | { type: "toggle"; tab?: MajorHudTab }
   | { type: "open"; tab?: MajorHudTab }
   | { type: "close" }
+  | { type: "refresh" }
 
 let hudActionDispatcher: ((action: HudCommandAction) => void) | null = null
 
@@ -107,6 +110,10 @@ export function toggleMajorBattleHud(tab?: MajorHudTab): void {
 export function openMajorBattleHud(tab?: MajorHudTab): void {
   ensureHudMounted()
   hudActionDispatcher?.({ type: "open", tab })
+}
+
+export function requestMajorHudRefresh(): void {
+  hudActionDispatcher?.({ type: "refresh" })
 }
 
 function stopInputKeyLeak(e: React.KeyboardEvent<HTMLElement>) {
@@ -164,6 +171,10 @@ function MajorBattleHudApp() {
   // 전역 열기/토글 디스패처 연결
   useEffect(() => {
     hudActionDispatcher = (action) => {
+      if (action.type === "refresh") {
+        void refreshData()
+        return
+      }
       void isCurrentUserRoomOwner().then((owner) => {
         setIsOwner(owner)
         if (!owner) {
@@ -437,10 +448,29 @@ function MajorBattleHudApp() {
         </button>
         <button
           type="button"
+          className={`mbh-hud-tab ${prefs.activeTab === "queue" ? "active" : ""}`}
+          onClick={() => updatePrefs((p) => ({ ...p, activeTab: "queue" }))}
+        >
+          <span>🎯 대기열</span>
+          {roomState.combat.queue.length > 0 && (
+            <span
+              className="mbh-hud-badge"
+              style={{
+                background: "rgba(239,68,68,0.28)",
+                color: "#fecaca",
+                padding: "0 5px"
+              }}
+            >
+              {roomState.combat.queue.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
           className={`mbh-hud-tab ${prefs.activeTab === "buffs" ? "active" : ""}`}
           onClick={() => updatePrefs((p) => ({ ...p, activeTab: "buffs" }))}
         >
-          ✨ 버프 도감
+          ✨ 버프
         </button>
       </div>
 
@@ -455,8 +485,18 @@ function MajorBattleHudApp() {
         )}
         {prefs.activeTab === "combat" && (
           <CombatTab
+            roomState={roomState}
             allCharacters={allCharacters}
-            scoreboardCharacterId={roomState.scoreboard.characterId}
+            onRefresh={refreshData}
+            onOpenQueueTab={() =>
+              updatePrefs((p) => ({ ...p, activeTab: "queue" }))
+            }
+          />
+        )}
+        {prefs.activeTab === "queue" && (
+          <QueueTab
+            roomState={roomState}
+            allCharacters={allCharacters}
             onRefresh={refreshData}
           />
         )}

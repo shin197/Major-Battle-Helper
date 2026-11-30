@@ -62,7 +62,13 @@ const FORBIDDEN_SIGNATURES = [
   { pattern: "initMajorBattleHud", reason: "major-hud.tsx 초기화 함수 포함" },
   { pattern: "spawnBuffToken", reason: "buff-spawner.ts 버프 토큰 생성 함수 포함" },
   { pattern: "major-battle:buff-spawner", reason: "buff-spawner.ts Undo 훅 ID 포함" },
-  { pattern: "major-battle:hud", reason: "register-hooks.ts /hud 명령어 훅 ID 포함" }
+  { pattern: "major-battle:hud", reason: "register-hooks.ts /hud 명령어 훅 ID 포함" },
+
+  // Milestone 2: 턴/행동권 관제 및 공격 대기열 (combat-manager.ts, tab-queue.tsx)
+  { pattern: "computeQueuedAttackDamage", reason: "combat-manager.ts 대기열 피해 계산 함수 포함" },
+  { pattern: "advanceCombatTurn", reason: "combat-manager.ts 턴 진행 함수 포함" },
+  { pattern: "major-battle:qdmg", reason: "register-hooks.ts /qdmg 명령어 훅 ID 포함" },
+  { pattern: "major-battle:queue-effect", reason: "register-hooks.ts /q 명령어 훅 ID 포함" }
 ]
 
 function toUnicodeEscaped(str) {
