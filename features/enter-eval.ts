@@ -1,3 +1,4 @@
+import { getChatCommands, getVarExpanders } from "~core/plugin-hooks"
 import { getCurrentCharacterName } from "~features/slot-shortcut"
 import type { PlasmoCSConfig } from "~node_modules/plasmo/dist/type"
 import {
@@ -25,9 +26,18 @@ export const config: PlasmoCSConfig = {
  * ----------------------------------------------*/
 export function transformMessage(
   msg: string,
-  character: CcfoliaCharacter
+  character: CcfoliaCharacter | null = null
 ): string {
   let result = msg
+
+  // 0. 등록된 플러그인 변수 확장기 먼저 실행 (예: {S}, {S.#} 등이 수식 계산 전에 치환되도록 함)
+  for (const expander of getVarExpanders()) {
+    try {
+      result = expander.expand(result, { character, rawText: msg })
+    } catch (err) {
+      console.warn(`[BattleHelper] VarExpander '${expander.id}' failed:`, err)
+    }
+  }
 
   // 1. 변수 치환 (Status & Params)
   // 예: {HP} -> 10, {STR} -> 5
@@ -404,30 +414,47 @@ export async function evalChatInputBox(ev: KeyboardEvent) {
 
   try {
     // 1. 캐릭터 데이터 가져오기
-    const character = await ccf.getCharacterByName(charName)
-    // callCcfolia<CcfoliaCharacter>("getChar", charName)
+    const character = (charName ? await ccf.getCharacterByName(charName) : null) ?? null
 
-    if (!character) {
+    if (charName && !character) {
       showToast(`❗ 캐릭터: ${charName} 를 찾을 수 없습니다.`)
-      // console.warn(`[Major Battle Helper] Character not found: ${charName}`)
     }
 
-    // 3. 메시지 변환 (Status/Params 치환 + 수식 계산)
+    // 2. 메시지 변환 (플러그인 변수 확장 + Status/Params 치환 + 수식 계산)
     let finalVal = transformMessage(ta.value, character)
+    const trimmedFinal = finalVal.trim()
 
-    // 4. /stat 명령어 실행
-    if (/^\/(stat|s|ㄴ)(?:\s+|$)/.test(finalVal)) {
-      await handleStatCommand(character, finalVal)
+    // 3. 기본 명령어 및 등록된 플러그인 명령어 실행
+    if (/^\/(stat|s|ㄴ)(?:\s+|$)/.test(trimmedFinal)) {
+      await handleStatCommand(character, trimmedFinal)
       finalVal = ""
-    }
-    if (/^\/(z|ㅋ)(?:\s+|$)/.test(finalVal.trim())) {
+    } else if (/^\/(z|ㅋ)(?:\s+|$)/.test(trimmedFinal)) {
       await handleUndoCommand()
       finalVal = ""
+    } else {
+      for (const cmd of getChatCommands()) {
+        if (cmd.pattern.global || cmd.pattern.sticky) {
+          cmd.pattern.lastIndex = 0
+        }
+        if (cmd.pattern.test(trimmedFinal)) {
+          const handled = await cmd.handler({
+            character,
+            commandLine: trimmedFinal,
+            rawInput: ta.value
+          })
+          if (handled !== false) {
+            finalVal = ""
+            break
+          }
+        }
+      }
     }
 
-    // 6. 결과 반영
+    // 4. 결과 반영
     if (finalVal !== ta.value) {
       setNativeValue(ta, finalVal)
     }
-  } catch (err) {}
+  } catch (err) {
+    console.error("[BattleHelper] evalChatInputBox error:", err)
+  }
 }

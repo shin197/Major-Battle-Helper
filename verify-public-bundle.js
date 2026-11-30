@@ -35,7 +35,9 @@ const FORBIDDEN_SIGNATURES = [
   { pattern: "엄폐방사", reason: "battle-init.ts 고유 데미지 타입 로직 포함" },
   { pattern: "절반방사", reason: "battle-init.ts 고유 데미지 타입 로직 포함" },
   { pattern: "절반폭발", reason: "battle-init.ts 고유 데미지 타입 로직 포함" },
-  { pattern: "evalChatInputBoxMajorBattle", reason: "enter-eval-mb.ts 핸들러 식별자 포함" },
+  { pattern: "registerMajorBattleHooks", reason: "register-hooks.ts 플러그인 등록 식별자 포함" },
+  { pattern: "major-battle:dice-vars", reason: "register-hooks.ts 변수 훅 ID 포함" },
+  { pattern: "major-battle:dmg", reason: "register-hooks.ts 명령어 훅 ID 포함" },
 
   // 액션 선언 자원 자동 차감 (action-cost.ts)
   { pattern: "mbh:processedActionCostMsgs:", reason: "action-cost.ts 세션 스토리지 키 포함" },

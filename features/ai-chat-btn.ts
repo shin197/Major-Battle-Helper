@@ -1,4 +1,5 @@
 import { ccf } from "~core/isolated/ccfolia-api"
+import { getAiContextProviders } from "~core/plugin-hooks"
 import {
   DEFAULT_GM_SYSTEM_PROMPT,
   DEFAULT_NPC_SYSTEM_PROMPT,
@@ -120,6 +121,29 @@ export async function initAiChatBtn() {
         ""
       ).trim()
 
+      const extraAiSections: string[] = []
+      for (const providerHook of getAiContextProviders()) {
+        try {
+          const section = await providerHook.provide({
+            isGm: isGmMode,
+            activeCharacterName: targetCharName,
+            roomId
+          })
+          if (section && section.trim()) {
+            extraAiSections.push(section.trim())
+          }
+        } catch (err) {
+          console.warn(
+            `[BattleHelper] AI context provider '${providerHook.id}' failed:`,
+            err
+          )
+        }
+      }
+      const finalSystemPrompt =
+        extraAiSections.length > 0
+          ? `${ctx.finalSystemPrompt}\n\n${extraAiSections.join("\n\n")}`
+          : ctx.finalSystemPrompt
+
       // 현재 발화자(NPC 또는 GM)의 과거 발언만 assistant 턴으로 분리하고,
       // 주사위 판정 결과는 내부 플래그를 제외하고 extend.roll.result 텍스트만 전달합니다.
       const chatHistory: Array<{ role: "user" | "assistant"; content: string }> = []
@@ -175,7 +199,7 @@ export async function initAiChatBtn() {
               apiKey,
               model,
               localEndpoint,
-              systemPrompt: ctx.finalSystemPrompt,
+              systemPrompt: finalSystemPrompt,
               chatHistory,
               activeCharacterName: targetCharName,
               isGm: isGmMode,

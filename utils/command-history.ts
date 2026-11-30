@@ -1,4 +1,5 @@
 import { ccf } from "~core/isolated/ccfolia-api"
+import { getUndoParticipants } from "~core/plugin-hooks"
 import { showToast } from "~utils/isolated/toast"
 import type { CcfoliaCharacter } from "~utils/types"
 
@@ -8,24 +9,64 @@ export interface CharSnapshot {
   initiative: number
 }
 
+export interface ParticipantSnapshotEntry {
+  hookId: string
+  snapshot: unknown
+}
+
 export interface CommandHistoryEntry {
   commandLine: string
   characters: Map<string, CharSnapshot>
   systemMessageIds: string[]
+  participantSnapshots: ParticipantSnapshotEntry[]
+}
+
+interface CommandHistoryState {
+  undoStack: CommandHistoryEntry[]
+  activeEntry: CommandHistoryEntry | null
 }
 
 const MAX_UNDO_STACK = 10
-const undoStack: CommandHistoryEntry[] = []
-let activeEntry: CommandHistoryEntry | null = null
+const HISTORY_STATE_KEY = Symbol.for("mbh.commandHistory.v1")
+
+function getHistoryState(): CommandHistoryState {
+  const g = globalThis as Record<symbol, CommandHistoryState | undefined>
+  if (!g[HISTORY_STATE_KEY]) {
+    g[HISTORY_STATE_KEY] = {
+      undoStack: [],
+      activeEntry: null
+    }
+  }
+  return g[HISTORY_STATE_KEY]!
+}
 
 /**
  * 명령어 실행 전 롤백 기록 세션을 시작합니다.
  */
 export function beginCommandRecord(commandLine: string) {
-  activeEntry = {
-    commandLine: commandLine.trim(),
+  const state = getHistoryState()
+  const trimmed = commandLine.trim()
+  const participantSnapshots: ParticipantSnapshotEntry[] = []
+
+  for (const participant of getUndoParticipants()) {
+    try {
+      const snapshot = participant.capture(trimmed)
+      if (snapshot !== undefined) {
+        participantSnapshots.push({ hookId: participant.id, snapshot })
+      }
+    } catch (err) {
+      console.warn(
+        `[BattleHelper] Undo capture failed for '${participant.id}':`,
+        err
+      )
+    }
+  }
+
+  state.activeEntry = {
+    commandLine: trimmed,
     characters: new Map<string, CharSnapshot>(),
-    systemMessageIds: []
+    systemMessageIds: [],
+    participantSnapshots
   }
 }
 
@@ -34,6 +75,7 @@ export function beginCommandRecord(commandLine: string) {
  * 한 명령어 내에서 동일한 캐릭터가 여러 번 패치되더라도 최초 1회(원본 상태)만 기록합니다.
  */
 export function recordCharacterBeforePatch(char: CcfoliaCharacter) {
+  const { activeEntry } = getHistoryState()
   if (!activeEntry || !char || !char.name) return
   if (activeEntry.characters.has(char.name)) return
 
@@ -58,6 +100,7 @@ export function recordCharacterBeforePatch(char: CcfoliaCharacter) {
  * 명령어 실행 중 전송된 시스템 메시지 ID를 기록합니다. (롤백 시 함께 삭제)
  */
 export function recordSystemMessage(msgId: string | false | void) {
+  const { activeEntry } = getHistoryState()
   if (!activeEntry || typeof msgId !== "string" || !msgId) return
   activeEntry.systemMessageIds.push(msgId)
 }
@@ -66,24 +109,35 @@ export function recordSystemMessage(msgId: string | false | void) {
  * 명령어 실행이 끝난 후 변경 사항이 있으면 스택에 확정 저장합니다.
  */
 export function commitCommandRecord() {
+  const state = getHistoryState()
+  const activeEntry = state.activeEntry
   if (!activeEntry) return
+
+  const participants = getUndoParticipants()
+  const hasParticipantChanges = activeEntry.participantSnapshots.some((ps) => {
+    const hook = participants.find((h) => h.id === ps.hookId)
+    return hook?.hasChanged ? hook.hasChanged(ps.snapshot) : false
+  })
+
   if (
     activeEntry.characters.size > 0 ||
-    activeEntry.systemMessageIds.length > 0
+    activeEntry.systemMessageIds.length > 0 ||
+    hasParticipantChanges
   ) {
-    undoStack.push(activeEntry)
-    if (undoStack.length > MAX_UNDO_STACK) {
-      undoStack.shift()
+    state.undoStack.push(activeEntry)
+    if (state.undoStack.length > MAX_UNDO_STACK) {
+      state.undoStack.shift()
     }
   }
-  activeEntry = null
+  state.activeEntry = null
 }
 
 /**
  * 직전에 실행한 명령어를 롤백(/z, /ㅋ)합니다.
  */
 export async function handleUndoCommand() {
-  const entry = undoStack.pop()
+  const state = getHistoryState()
+  const entry = state.undoStack.pop()
   if (!entry) {
     showToast("❗ 되돌릴 이전 명령어 기록이 없습니다.")
     return
@@ -112,6 +166,21 @@ export async function handleUndoCommand() {
         await ccf.messages.delete(msgId)
       } catch (e) {
         // 메시지 삭제 실패 시 무시하고 진행
+      }
+    }
+
+    // 3. 등록된 플러그인 Undo 참여자 상태 복원
+    const participants = getUndoParticipants()
+    for (const ps of entry.participantSnapshots) {
+      const hook = participants.find((h) => h.id === ps.hookId)
+      if (!hook) continue
+      try {
+        await hook.restore(ps.snapshot, entry.commandLine)
+      } catch (err) {
+        console.warn(
+          `[BattleHelper] Undo restore failed for '${ps.hookId}':`,
+          err
+        )
       }
     }
 

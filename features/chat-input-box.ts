@@ -13,9 +13,6 @@ let savedCurrentInput = "" // 히스토리를 위로 올리기 직전에 치고 
 
 let editingMessageId: string | null = null
 
-// .env 파일의 값을 상수로 가져옴
-const IS_MAJOR_BATTLE = process.env.PLASMO_PUBLIC_MAJOR_BATTLE === "true"
-
 function enableAutoClosingPairs(ev: KeyboardEvent) {
   // TypeScript 에러 방지를 위해 Record 타입 지정
   const pairs: Record<string, string> = {
@@ -367,9 +364,7 @@ export function initChatInputBox() {
   document.addEventListener("keydown", enableAutoClosingPairs, true)
   document.addEventListener("keydown", enableChatHistory, true)
   try {
-    if (!IS_MAJOR_BATTLE) {
-      document.addEventListener("keydown", evalChatInputBox, true)
-    }
+    document.addEventListener("keydown", evalChatInputBox, true)
     // 메시지 호버 삭제 버튼 기능 초기화
     setTimeout(initMessageActions, 2000)
   } catch (e) {

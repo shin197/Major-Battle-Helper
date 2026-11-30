@@ -1,11 +1,9 @@
-// 💡 features 폴더에서 알맹이를 가져옵니다.
 import type { PlasmoCSConfig } from "plasmo"
 
 import { initCopyFaces } from "~major-battle/copy-faces"
 import { initDiceRollEffect } from "~major-battle/dice-roll"
+import { registerMajorBattleHooks } from "~major-battle/register-hooks"
 import { loadFeatures, type FeatureDefinition } from "~utils/feature-manager"
-
-import { evalChatInputBoxMajorBattle } from "../enter-eval-mb"
 
 export const config: PlasmoCSConfig = {
   matches: ["https://ccfolia.com/rooms/*"],
@@ -18,13 +16,12 @@ const IS_MAJOR_BATTLE = process.env.PLASMO_PUBLIC_MAJOR_BATTLE === "true"
 
 const majorBattleFeatures: FeatureDefinition[] = [
   {
-    id: "chat-input",
-    name: "채팅 입력창",
+    id: "major-battle",
+    name: "메이저배틀 채팅 입력 훅",
+    condition: () => IS_MAJOR_BATTLE,
     init: () => {
-      if (IS_MAJOR_BATTLE) {
-        console.log("Major Battle 수식 기능 활성화")
-        document.addEventListener("keydown", evalChatInputBoxMajorBattle, true)
-      }
+      console.log("Major Battle 수식/명령어 훅 등록 완료")
+      registerMajorBattleHooks()
     }
   },
   { id: "major-battle", name: "표정 복사", init: initCopyFaces },
@@ -37,14 +34,3 @@ const majorBattleFeatures: FeatureDefinition[] = [
 
 // 실행!
 loadFeatures(majorBattleFeatures)
-
-// try {
-
-// } catch (e) {
-//   console.error("채팅창 수식 기능 로드 실패:", e)
-// }
-// try {
-//   initCopyFaces()
-// } catch (e) {
-//   console.error("표정복사 로드 실패:", e)
-// }
