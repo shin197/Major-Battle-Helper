@@ -166,12 +166,12 @@ export function BuffsTab({ favoriteBuffs, onRefresh }: BuffsTabProps) {
       setDragState((prev) =>
         prev
           ? {
-              ...prev,
-              x: e.clientX,
-              y: e.clientY,
-              scale,
-              active: prev.active || moved
-            }
+            ...prev,
+            x: e.clientX,
+            y: e.clientY,
+            scale,
+            active: prev.active || moved
+          }
           : null
       )
     }
@@ -238,10 +238,10 @@ export function BuffsTab({ favoriteBuffs, onRefresh }: BuffsTabProps) {
             style={
               onlyFavorites
                 ? {
-                    background: "rgba(245, 158, 11, 0.24)",
-                    borderColor: "rgba(251, 191, 36, 0.65)",
-                    color: "#fde68a"
-                  }
+                  background: "rgba(245, 158, 11, 0.24)",
+                  borderColor: "rgba(251, 191, 36, 0.65)",
+                  color: "#fde68a"
+                }
                 : undefined
             }
             onClick={() => setOnlyFavorites((v) => !v)}
@@ -331,12 +331,12 @@ export function BuffsTab({ favoriteBuffs, onRefresh }: BuffsTabProps) {
                     />
                     <button
                       type="button"
-                      className={`mbh-hud-fav-btn ${isFav ? "is-fav" : ""}`}
+                      className={`mbh-hud-fav-btn ${isFav && !onlyFavorites ? "is-fav" : ""}`}
                       title={isFav ? "즐겨찾기 해제" : "즐겨찾기 등록"}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => void handleToggleFavorite(entry.name, e)}
                     >
-                      {isFav ? "★" : "☆"}
+                      {isFav && !onlyFavorites ? "★" : "☆"}
                     </button>
                   </div>
                 )
