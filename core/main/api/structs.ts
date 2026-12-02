@@ -3,6 +3,7 @@ import {
   addTagsToText,
   buildTokenTagPatchData,
   extractTagsFromText,
+  getCharacterTagsParamText,
   getTokenTagSourceText,
   isTaggableTokenType,
   matchesTagQuery,
@@ -756,7 +757,12 @@ export const structs = {
       const raw = tokens.getById(op.tokenId)
       if (!raw || !isTaggableTokenType(raw._type)) continue
 
-      const curText = getTokenTagSourceText(raw)
+      const curText = getTokenTagSourceText({
+        _type: raw._type,
+        memo: raw.memo,
+        text: raw.text,
+        params: raw.params
+      })
       let nextText = curText
 
       if (op.rename) {
@@ -783,6 +789,26 @@ export const structs = {
 
     if (patchUpdates.length > 0) {
       await tokens.patchBulk(patchUpdates)
+
+      // // Firestore batch.commit() 직후 Redux 스냅샷 반영까지 짧게 대기하여 호출부 refresh가 구버전을 읽지 않도록 보장
+      // const isSynced = () =>
+      //   patchUpdates.every((u) => {
+      //     const cur = tokens.getById(u.id)
+      //     if (!cur) return true
+      //     if (u._type === "roomItem") return cur.memo === u.data.memo
+      //     if (u._type === "roomMarker") return cur.text === u.data.text
+      //     if (u._type === "roomCharacter") {
+      //       return (
+      //         getCharacterTagsParamText(cur.params) ===
+      //         getCharacterTagsParamText(u.data.params)
+      //       )
+      //     }
+      //     return true
+      //   })
+
+      // for (let i = 0; i < 16 && !isSynced(); i++) {
+      //   await new Promise((resolve) => setTimeout(resolve, 25))
+      // }
     }
 
     return { updatedCount: patchUpdates.length }

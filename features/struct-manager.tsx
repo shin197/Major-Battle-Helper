@@ -1276,7 +1276,7 @@ function StructManagerApp() {
         const { updatedCount } = await ccf.structs.updateTokensTags(ops)
 
         if (regChanged) {
-          await ccf.structs.saveStore(nextStore).catch(() => {})
+          await ccf.structs.saveStore(nextStore).catch(() => { })
           savedStoreRef.current = JSON.parse(JSON.stringify(nextStore))
         }
         await refreshFromBoard(nextStore)
@@ -1448,7 +1448,7 @@ function StructManagerApp() {
 
     try {
       const { updatedCount } = await ccf.structs.updateTokensTags(ops)
-      await ccf.structs.saveStore(nextStore).catch(() => {})
+      await ccf.structs.saveStore(nextStore).catch(() => { })
       savedStoreRef.current = JSON.parse(JSON.stringify(nextStore))
       setSelectedTag(newTag)
       await refreshFromBoard(nextStore)
@@ -1493,7 +1493,7 @@ function StructManagerApp() {
       if (ops.length > 0) {
         await ccf.structs.updateTokensTags(ops)
       }
-      await ccf.structs.saveStore(nextStore).catch(() => {})
+      await ccf.structs.saveStore(nextStore).catch(() => { })
       savedStoreRef.current = JSON.parse(JSON.stringify(nextStore))
       await refreshFromBoard(nextStore)
       showToast(`🗑️ '${targetTag}' 태그를 삭제했습니다.`)
@@ -1981,8 +1981,8 @@ function StructManagerApp() {
                 const eligibleStructs =
                   targetType === "struct"
                     ? storeData.structs.filter(
-                        (st) => !field.targetSchemaId || st.schemaId === field.targetSchemaId
-                      )
+                      (st) => !field.targetSchemaId || st.schemaId === field.targetSchemaId
+                    )
                     : []
 
                 return (
@@ -2163,93 +2163,93 @@ function StructManagerApp() {
                         </select>
                       )
                     ) : /* 보드 토큰 드롭 슬롯 영역 */
-                    currentRefs.length > 0 ? (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                        {currentRefs.map((ref, rIdx) => {
-                          const tk =
-                            regTokens.find((t) => t.id === ref.tokenId) ||
-                            allTokens.find((t) => t.id === ref.tokenId) ||
-                            null
-                          return (
-                            <div
-                              key={ref.tokenId || rIdx}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "10px",
-                                padding: "7px 10px",
-                                borderRadius: "7px",
-                                background: "rgba(15,23,42,.55)",
-                                border: "1px solid rgba(59,130,246,.35)"
-                              }}
-                            >
-                              {tk?.imageUrl ? (
-                                <img
-                                  className="mb-st-thumb"
-                                  src={tk.imageUrl}
-                                  alt=""
-                                  draggable={false}
-                                />
-                              ) : (
-                                <div className="mb-st-thumb" />
-                              )}
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                  {tk && (
-                                    <span
-                                      className="mb-st-badge"
-                                      style={{ color: TOKEN_TYPE_COLORS[tk.type] }}
-                                    >
-                                      {TOKEN_TYPE_LABELS[tk.type]}
+                      currentRefs.length > 0 ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                          {currentRefs.map((ref, rIdx) => {
+                            const tk =
+                              regTokens.find((t) => t.id === ref.tokenId) ||
+                              allTokens.find((t) => t.id === ref.tokenId) ||
+                              null
+                            return (
+                              <div
+                                key={ref.tokenId || rIdx}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "10px",
+                                  padding: "7px 10px",
+                                  borderRadius: "7px",
+                                  background: "rgba(15,23,42,.55)",
+                                  border: "1px solid rgba(59,130,246,.35)"
+                                }}
+                              >
+                                {tk?.imageUrl ? (
+                                  <img
+                                    className="mb-st-thumb"
+                                    src={tk.imageUrl}
+                                    alt=""
+                                    draggable={false}
+                                  />
+                                ) : (
+                                  <div className="mb-st-thumb" />
+                                )}
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                    {tk && (
+                                      <span
+                                        className="mb-st-badge"
+                                        style={{ color: TOKEN_TYPE_COLORS[tk.type] }}
+                                      >
+                                        {TOKEN_TYPE_LABELS[tk.type]}
+                                      </span>
+                                    )}
+                                    <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                                      {tk ? tokenDisplayName(tk) : ref.lastLabel || ref.tokenId}
                                     </span>
-                                  )}
-                                  <span style={{ fontWeight: 600, fontSize: "13px" }}>
-                                    {tk ? tokenDisplayName(tk) : ref.lastLabel || ref.tokenId}
-                                  </span>
+                                  </div>
                                 </div>
+                                {field.multiple && (
+                                  <button
+                                    className="mb-st-btn"
+                                    style={{ padding: "3px 8px", fontSize: "11px" }}
+                                    onClick={() =>
+                                      setRegParts((prev) => ({
+                                        ...prev,
+                                        [field.key]: normalizePartRefs(prev[field.key]).filter(
+                                          (x) => x.tokenId !== ref.tokenId
+                                        )
+                                      }))
+                                    }
+                                  >
+                                    제거
+                                  </button>
+                                )}
                               </div>
-                              {field.multiple && (
-                                <button
-                                  className="mb-st-btn"
-                                  style={{ padding: "3px 8px", fontSize: "11px" }}
-                                  onClick={() =>
-                                    setRegParts((prev) => ({
-                                      ...prev,
-                                      [field.key]: normalizePartRefs(prev[field.key]).filter(
-                                        (x) => x.tokenId !== ref.tokenId
-                                      )
-                                    }))
-                                  }
-                                >
-                                  제거
-                                </button>
-                              )}
-                            </div>
-                          )
-                        })}
-                        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                          {field.multiple
-                            ? "다른 카드를 이곳에 드롭하면 목록에 추가됩니다."
-                            : "다른 카드를 이곳에 드롭하면 교체됩니다."}
+                            )
+                          })}
+                          <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                            {field.multiple
+                              ? "다른 카드를 이곳에 드롭하면 목록에 추가됩니다."
+                              : "다른 카드를 이곳에 드롭하면 교체됩니다."}
+                          </div>
                         </div>
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          padding: "12px",
-                          borderRadius: "7px",
-                          border: "1.5px dashed rgba(255,255,255,.15)",
-                          background: "rgba(15,23,42,.35)",
-                          textAlign: "center",
-                          fontSize: "12px",
-                          color: isDragOver ? "#7dd3fc" : "#64748b"
-                        }}
-                      >
-                        {isDragOver
-                          ? "여기에 놓아 슬롯에 지정"
-                          : "왼쪽의 토큰 카드를 이곳으로 드래그해서 놓으세요"}
-                      </div>
-                    )}
+                      ) : (
+                        <div
+                          style={{
+                            padding: "12px",
+                            borderRadius: "7px",
+                            border: "1.5px dashed rgba(255,255,255,.15)",
+                            background: "rgba(15,23,42,.35)",
+                            textAlign: "center",
+                            fontSize: "12px",
+                            color: isDragOver ? "#7dd3fc" : "#64748b"
+                          }}
+                        >
+                          {isDragOver
+                            ? "여기에 놓아 슬롯에 지정"
+                            : "왼쪽의 토큰 카드를 이곳으로 드래그해서 놓으세요"}
+                        </div>
+                      )}
                   </div>
                 )
               })}
@@ -2338,14 +2338,13 @@ function StructManagerApp() {
                           ).length
                           const offsceneCount = resolved
                             ? Object.values(resolved.parts).filter((p) => p.status === "offscene")
-                                .length
+                              .length
                             : 0
                           return (
                             <button
                               key={st.id}
-                              className={`mb-st-list-item ${
-                                st.id === selectedStructId ? "active" : ""
-                              }`}
+                              className={`mb-st-list-item ${st.id === selectedStructId ? "active" : ""
+                                }`}
                               onClick={() => setSelectedStructId(st.id)}
                             >
                               <div style={{ fontWeight: 700, fontSize: "13px" }}>{st.name}</div>
@@ -2616,12 +2615,12 @@ function StructManagerApp() {
                       const eligibleTargetStructs =
                         targetType === "struct"
                           ? storeData.structs.filter((st) => {
-                              if (forbiddenForSelectedStruct.has(st.id)) return false
-                              if (field.targetSchemaId && st.schemaId !== field.targetSchemaId) {
-                                return false
-                              }
-                              return true
-                            })
+                            if (forbiddenForSelectedStruct.has(st.id)) return false
+                            if (field.targetSchemaId && st.schemaId !== field.targetSchemaId) {
+                              return false
+                            }
+                            return true
+                          })
                           : []
 
                       return (
@@ -2660,8 +2659,8 @@ function StructManagerApp() {
                                         역추적:{" "}
                                         {field.containerTargetSchemaId
                                           ? storeData.schemas.find(
-                                              (s) => s.id === field.containerTargetSchemaId
-                                            )?.name || "지정 스키마"
+                                            (s) => s.id === field.containerTargetSchemaId
+                                          )?.name || "지정 스키마"
                                           : "전체 스키마"}
                                       </span>
                                     )}
@@ -2931,190 +2930,274 @@ function StructManagerApp() {
                               </div>
                             )
                           ) : /* 보드 토큰 필드 바인딩 상태 표시 (단일 & 다중 통합) */
-                          refs.length === 0 ||
-                            (resolvedPart && resolvedPart.items.length === 0) ? (
-                            <div style={{ fontSize: "12.5px", color: "#64748b" }}>
-                              미지정 — 우측{" "}
-                              <b>{field.multiple ? "보드에서 추가" : "보드에서 선택"}</b> 버튼을 눌러
-                              토큰을 지정하세요.
-                            </div>
-                          ) : (
-                            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                              {(resolvedPart?.items || []).map((item, itemIdx) => {
-                                const ref = item.ref
-                                const liveToken = item.token
-                                const isOffscene = item.status === "offscene" || !liveToken
+                            refs.length === 0 ||
+                              (resolvedPart && resolvedPart.items.length === 0) ? (
+                              <div style={{ fontSize: "12.5px", color: "#64748b" }}>
+                                미지정 — 우측{" "}
+                                <b>{field.multiple ? "보드에서 추가" : "보드에서 선택"}</b> 버튼을 눌러
+                                토큰을 지정하세요.
+                              </div>
+                            ) : (
+                              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                                {(resolvedPart?.items || []).map((item, itemIdx) => {
+                                  const ref = item.ref
+                                  const liveToken = item.token
+                                  const isOffscene = item.status === "offscene" || !liveToken
 
-                                return (
-                                  <div
-                                    key={ref.tokenId || itemIdx}
-                                    style={{
-                                      display: "flex",
-                                      flexDirection: "column",
-                                      gap: "6px",
-                                      padding: field.multiple ? "8px 10px" : "0",
-                                      borderRadius: field.multiple ? "7px" : "0",
-                                      background: field.multiple
-                                        ? "rgba(15,23,42,.4)"
-                                        : "transparent",
-                                      border: field.multiple
-                                        ? "1px solid rgba(255,255,255,.06)"
-                                        : "none"
-                                    }}
-                                  >
+                                  return (
                                     <div
+                                      key={ref.tokenId || itemIdx}
                                       style={{
                                         display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "space-between",
-                                        gap: "10px"
+                                        flexDirection: "column",
+                                        gap: "6px",
+                                        padding: field.multiple ? "8px 10px" : "0",
+                                        borderRadius: field.multiple ? "7px" : "0",
+                                        background: field.multiple
+                                          ? "rgba(15,23,42,.4)"
+                                          : "transparent",
+                                        border: field.multiple
+                                          ? "1px solid rgba(255,255,255,.06)"
+                                          : "none"
                                       }}
                                     >
-                                      {isOffscene ? (
-                                        <div
-                                          style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: "10px"
-                                          }}
-                                        >
-                                          {ref.lastImageUrl && (
-                                            <img
-                                              className="mb-st-thumb"
-                                              src={ref.lastImageUrl}
-                                              alt=""
-                                              style={{ opacity: 0.5 }}
-                                            />
-                                          )}
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "space-between",
+                                          gap: "10px"
+                                        }}
+                                      >
+                                        {isOffscene ? (
                                           <div
                                             style={{
                                               display: "flex",
-                                              flexDirection: "column",
-                                              gap: "3px"
+                                              alignItems: "center",
+                                              gap: "10px"
                                             }}
                                           >
+                                            {ref.lastImageUrl && (
+                                              <img
+                                                className="mb-st-thumb"
+                                                src={ref.lastImageUrl}
+                                                alt=""
+                                                style={{ opacity: 0.5 }}
+                                              />
+                                            )}
                                             <div
                                               style={{
                                                 display: "flex",
-                                                alignItems: "center",
-                                                gap: "6px"
+                                                flexDirection: "column",
+                                                gap: "3px"
                                               }}
                                             >
-                                              <span className="mb-st-badge mb-st-badge-warn">
-                                                ⚠ 현재 장면에 없음
-                                              </span>
-                                              {ref.tokenType && (
+                                              <div
+                                                style={{
+                                                  display: "flex",
+                                                  alignItems: "center",
+                                                  gap: "6px"
+                                                }}
+                                              >
+                                                <span className="mb-st-badge mb-st-badge-warn">
+                                                  ⚠ 현재 장면에 없음
+                                                </span>
+                                                {ref.tokenType && (
+                                                  <span
+                                                    className="mb-st-badge"
+                                                    style={{
+                                                      color: TOKEN_TYPE_COLORS[ref.tokenType]
+                                                    }}
+                                                  >
+                                                    {TOKEN_TYPE_LABELS[ref.tokenType]}
+                                                  </span>
+                                                )}
+                                                <span style={{ fontSize: "13px", color: "#cbd5e1" }}>
+                                                  {ref.lastLabel || ref.tokenId}
+                                                </span>
+                                              </div>
+                                              <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                                장면 전환으로 숨겨진 마커 패널이거나 삭제된
+                                                토큰입니다. (ID: {ref.tokenId?.slice(0, 12)})
+                                              </div>
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div
+                                            style={{
+                                              display: "flex",
+                                              alignItems: "center",
+                                              gap: "10px"
+                                            }}
+                                          >
+                                            {liveToken.imageUrl && (
+                                              <img
+                                                className="mb-st-thumb"
+                                                src={liveToken.imageUrl}
+                                                alt=""
+                                              />
+                                            )}
+                                            <div
+                                              style={{
+                                                display: "flex",
+                                                flexDirection: "column",
+                                                gap: "2px"
+                                              }}
+                                            >
+                                              <div
+                                                style={{
+                                                  display: "flex",
+                                                  alignItems: "center",
+                                                  gap: "6px"
+                                                }}
+                                              >
                                                 <span
                                                   className="mb-st-badge"
                                                   style={{
-                                                    color: TOKEN_TYPE_COLORS[ref.tokenType]
+                                                    color: TOKEN_TYPE_COLORS[liveToken.type]
                                                   }}
                                                 >
-                                                  {TOKEN_TYPE_LABELS[ref.tokenType]}
+                                                  {TOKEN_TYPE_LABELS[liveToken.type]}
                                                 </span>
-                                              )}
-                                              <span style={{ fontSize: "13px", color: "#cbd5e1" }}>
-                                                {ref.lastLabel || ref.tokenId}
+                                                <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                                                  {tokenDisplayName(liveToken)}
+                                                </span>
+                                              </div>
+                                              <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                                위치 ({Math.round(liveToken.x)},{" "}
+                                                {Math.round(liveToken.y)}) · 크기 {liveToken.width}×
+                                                {liveToken.height}
                                               </span>
                                             </div>
-                                            <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                              장면 전환으로 숨겨진 마커 패널이거나 삭제된
-                                              토큰입니다. (ID: {ref.tokenId?.slice(0, 12)})
-                                            </div>
                                           </div>
-                                        </div>
-                                      ) : (
+                                        )}
+
+                                        {field.multiple && (
+                                          <button
+                                            className="mb-st-btn"
+                                            style={{ padding: "4px 8px", fontSize: "11px" }}
+                                            onClick={() =>
+                                              updateStructDraft(
+                                                selectedStruct.id,
+                                                (s) => ({
+                                                  ...s,
+                                                  parts: {
+                                                    ...s.parts,
+                                                    [field.key]: normalizePartRefs(
+                                                      s.parts?.[field.key]
+                                                    ).filter((x) => x.tokenId !== ref.tokenId)
+                                                  },
+                                                  updatedAt: Date.now()
+                                                }),
+                                                true
+                                              )
+                                            }
+                                          >
+                                            제거
+                                          </button>
+                                        )}
+                                      </div>
+
+                                      {/* 컨테이너인 경우 현재 위에 놓인 자식 요소 표시 */}
+                                      {field.isContainer && !isOffscene && (
                                         <div
                                           style={{
+                                            padding: "7px 10px",
+                                            borderRadius: "6px",
+                                            background: "rgba(15,23,42,.55)",
+                                            fontSize: "11.5px",
+                                            color: "#cbd5e1",
                                             display: "flex",
-                                            alignItems: "center",
-                                            gap: "10px"
+                                            flexDirection: "column",
+                                            gap: "6px"
                                           }}
                                         >
-                                          {liveToken.imageUrl && (
-                                            <img
-                                              className="mb-st-thumb"
-                                              src={liveToken.imageUrl}
-                                              alt=""
-                                            />
-                                          )}
-                                          <div
-                                            style={{
-                                              display: "flex",
-                                              flexDirection: "column",
-                                              gap: "2px"
-                                            }}
-                                          >
-                                            <div
-                                              style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "6px"
-                                              }}
-                                            >
-                                              <span
-                                                className="mb-st-badge"
+                                          {field.containerTargetType === "struct" ? (
+                                            <>
+                                              <div
                                                 style={{
-                                                  color: TOKEN_TYPE_COLORS[liveToken.type]
+                                                  display: "flex",
+                                                  flexWrap: "wrap",
+                                                  gap: "6px",
+                                                  alignItems: "center"
                                                 }}
                                               >
-                                                {TOKEN_TYPE_LABELS[liveToken.type]}
-                                              </span>
-                                              <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                                                {tokenDisplayName(liveToken)}
-                                              </span>
-                                            </div>
-                                            <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                              위치 ({Math.round(liveToken.x)},{" "}
-                                              {Math.round(liveToken.y)}) · 크기 {liveToken.width}×
-                                              {liveToken.height}
-                                            </span>
-                                          </div>
-                                        </div>
-                                      )}
-
-                                      {field.multiple && (
-                                        <button
-                                          className="mb-st-btn"
-                                          style={{ padding: "4px 8px", fontSize: "11px" }}
-                                          onClick={() =>
-                                            updateStructDraft(
-                                              selectedStruct.id,
-                                              (s) => ({
-                                                ...s,
-                                                parts: {
-                                                  ...s.parts,
-                                                  [field.key]: normalizePartRefs(
-                                                    s.parts?.[field.key]
-                                                  ).filter((x) => x.tokenId !== ref.tokenId)
-                                                },
-                                                updatedAt: Date.now()
-                                              }),
-                                              true
-                                            )
-                                          }
-                                        >
-                                          제거
-                                        </button>
-                                      )}
-                                    </div>
-
-                                    {/* 컨테이너인 경우 현재 위에 놓인 자식 요소 표시 */}
-                                    {field.isContainer && !isOffscene && (
-                                      <div
-                                        style={{
-                                          padding: "7px 10px",
-                                          borderRadius: "6px",
-                                          background: "rgba(15,23,42,.55)",
-                                          fontSize: "11.5px",
-                                          color: "#cbd5e1",
-                                          display: "flex",
-                                          flexDirection: "column",
-                                          gap: "6px"
-                                        }}
-                                      >
-                                        {field.containerTargetType === "struct" ? (
-                                          <>
+                                                <span style={{ color: "#c4b5fd", fontWeight: 600 }}>
+                                                  역추적된 구조체 ({item.childStructs.length}개):
+                                                </span>
+                                                {item.childStructs.length === 0 ? (
+                                                  <span style={{ color: "#64748b" }}>없음</span>
+                                                ) : (
+                                                  item.childStructs.map((hit) => (
+                                                    <button
+                                                      key={hit.struct.id}
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setSelectedStructId(hit.struct.id)
+                                                      }
+                                                      title="클릭하여 해당 구조체로 이동"
+                                                      style={{
+                                                        display: "inline-flex",
+                                                        alignItems: "center",
+                                                        gap: "5px",
+                                                        padding: "3px 9px",
+                                                        borderRadius: "999px",
+                                                        background: "rgba(192,132,252,.18)",
+                                                        border: "1px solid rgba(192,132,252,.45)",
+                                                        color: "#e9d5ff",
+                                                        fontSize: "11.5px",
+                                                        fontWeight: 600,
+                                                        cursor: "pointer"
+                                                      }}
+                                                    >
+                                                      <span>🧩 {hit.struct.name}</span>
+                                                      {hit.schema && (
+                                                        <span
+                                                          style={{
+                                                            color: "#c4b5fd",
+                                                            fontSize: "10.5px",
+                                                            fontWeight: 500
+                                                          }}
+                                                        >
+                                                          ({hit.schema.name})
+                                                        </span>
+                                                      )}
+                                                      <span
+                                                        style={{
+                                                          color: "#94a3b8",
+                                                          fontSize: "10.5px",
+                                                          fontWeight: 400
+                                                        }}
+                                                      >
+                                                        ·{" "}
+                                                        {hit.matchedTokens
+                                                          .map((mt) => tokenDisplayName(mt))
+                                                          .join(", ")}
+                                                      </span>
+                                                    </button>
+                                                  ))
+                                                )}
+                                              </div>
+                                              {(() => {
+                                                const matchedTokenIds = new Set<string>()
+                                                for (const hit of item.childStructs) {
+                                                  for (const mt of hit.matchedTokens) {
+                                                    matchedTokenIds.add(mt.id)
+                                                  }
+                                                }
+                                                const unmatchedCount = item.children.filter(
+                                                  (ch) => !matchedTokenIds.has(ch.id)
+                                                ).length
+                                                if (unmatchedCount === 0) return null
+                                                return (
+                                                  <div style={{ fontSize: "10.5px", color: "#64748b" }}>
+                                                    (구조체 미소속 또는 스키마 필터 제외 토큰{" "}
+                                                    {unmatchedCount}개 감지됨)
+                                                  </div>
+                                                )
+                                              })()}
+                                            </>
+                                          ) : (
                                             <div
                                               style={{
                                                 display: "flex",
@@ -3123,152 +3206,68 @@ function StructManagerApp() {
                                                 alignItems: "center"
                                               }}
                                             >
-                                              <span style={{ color: "#c4b5fd", fontWeight: 600 }}>
-                                                역추적된 구조체 ({item.childStructs.length}개):
+                                              <span style={{ color: "#94a3b8" }}>
+                                                위에 놓인 토큰 ({item.children.length}개):
                                               </span>
-                                              {item.childStructs.length === 0 ? (
+                                              {item.children.length === 0 ? (
                                                 <span style={{ color: "#64748b" }}>없음</span>
                                               ) : (
-                                                item.childStructs.map((hit) => (
-                                                  <button
-                                                    key={hit.struct.id}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      setSelectedStructId(hit.struct.id)
-                                                    }
-                                                    title="클릭하여 해당 구조체로 이동"
-                                                    style={{
-                                                      display: "inline-flex",
-                                                      alignItems: "center",
-                                                      gap: "5px",
-                                                      padding: "3px 9px",
-                                                      borderRadius: "999px",
-                                                      background: "rgba(192,132,252,.18)",
-                                                      border: "1px solid rgba(192,132,252,.45)",
-                                                      color: "#e9d5ff",
-                                                      fontSize: "11.5px",
-                                                      fontWeight: 600,
-                                                      cursor: "pointer"
-                                                    }}
-                                                  >
-                                                    <span>🧩 {hit.struct.name}</span>
-                                                    {hit.schema && (
-                                                      <span
-                                                        style={{
-                                                          color: "#c4b5fd",
-                                                          fontSize: "10.5px",
-                                                          fontWeight: 500
-                                                        }}
-                                                      >
-                                                        ({hit.schema.name})
-                                                      </span>
-                                                    )}
+                                                item.children.map((ch) => {
+                                                  const owner = tokenOwnerMap.get(ch.id)
+                                                  return (
                                                     <span
+                                                      key={ch.id}
+                                                      className="mb-st-badge"
                                                       style={{
-                                                        color: "#94a3b8",
-                                                        fontSize: "10.5px",
-                                                        fontWeight: 400
+                                                        display: "inline-flex",
+                                                        alignItems: "center",
+                                                        gap: "5px",
+                                                        padding: "3px 8px"
                                                       }}
                                                     >
-                                                      ·{" "}
-                                                      {hit.matchedTokens
-                                                        .map((mt) => tokenDisplayName(mt))
-                                                        .join(", ")}
+                                                      {ch.imageUrl && (
+                                                        <img
+                                                          src={ch.imageUrl}
+                                                          alt=""
+                                                          style={{
+                                                            width: "18px",
+                                                            height: "18px",
+                                                            borderRadius: "4px",
+                                                            objectFit: "contain",
+                                                            background: "#0f1117"
+                                                          }}
+                                                        />
+                                                      )}
+                                                      <span>{tokenDisplayName(ch)}</span>
+                                                      {owner && (
+                                                        <span
+                                                          onClick={() =>
+                                                            setSelectedStructId(owner.struct.id)
+                                                          }
+                                                          title={`소속 구조체 '${owner.struct.name}'로 이동`}
+                                                          style={{
+                                                            color: "#c4b5fd",
+                                                            fontSize: "10.5px",
+                                                            cursor: "pointer",
+                                                            marginLeft: "2px"
+                                                          }}
+                                                        >
+                                                          (🧩 {owner.struct.name})
+                                                        </span>
+                                                      )}
                                                     </span>
-                                                  </button>
-                                                ))
+                                                  )
+                                                })
                                               )}
                                             </div>
-                                            {(() => {
-                                              const matchedTokenIds = new Set<string>()
-                                              for (const hit of item.childStructs) {
-                                                for (const mt of hit.matchedTokens) {
-                                                  matchedTokenIds.add(mt.id)
-                                                }
-                                              }
-                                              const unmatchedCount = item.children.filter(
-                                                (ch) => !matchedTokenIds.has(ch.id)
-                                              ).length
-                                              if (unmatchedCount === 0) return null
-                                              return (
-                                                <div style={{ fontSize: "10.5px", color: "#64748b" }}>
-                                                  (구조체 미소속 또는 스키마 필터 제외 토큰{" "}
-                                                  {unmatchedCount}개 감지됨)
-                                                </div>
-                                              )
-                                            })()}
-                                          </>
-                                        ) : (
-                                          <div
-                                            style={{
-                                              display: "flex",
-                                              flexWrap: "wrap",
-                                              gap: "6px",
-                                              alignItems: "center"
-                                            }}
-                                          >
-                                            <span style={{ color: "#94a3b8" }}>
-                                              위에 놓인 토큰 ({item.children.length}개):
-                                            </span>
-                                            {item.children.length === 0 ? (
-                                              <span style={{ color: "#64748b" }}>없음</span>
-                                            ) : (
-                                              item.children.map((ch) => {
-                                                const owner = tokenOwnerMap.get(ch.id)
-                                                return (
-                                                  <span
-                                                    key={ch.id}
-                                                    className="mb-st-badge"
-                                                    style={{
-                                                      display: "inline-flex",
-                                                      alignItems: "center",
-                                                      gap: "5px",
-                                                      padding: "3px 8px"
-                                                    }}
-                                                  >
-                                                    {ch.imageUrl && (
-                                                      <img
-                                                        src={ch.imageUrl}
-                                                        alt=""
-                                                        style={{
-                                                          width: "18px",
-                                                          height: "18px",
-                                                          borderRadius: "4px",
-                                                          objectFit: "contain",
-                                                          background: "#0f1117"
-                                                        }}
-                                                      />
-                                                    )}
-                                                    <span>{tokenDisplayName(ch)}</span>
-                                                    {owner && (
-                                                      <span
-                                                        onClick={() =>
-                                                          setSelectedStructId(owner.struct.id)
-                                                        }
-                                                        title={`소속 구조체 '${owner.struct.name}'로 이동`}
-                                                        style={{
-                                                          color: "#c4b5fd",
-                                                          fontSize: "10.5px",
-                                                          cursor: "pointer",
-                                                          marginLeft: "2px"
-                                                        }}
-                                                      >
-                                                        (🧩 {owner.struct.name})
-                                                      </span>
-                                                    )}
-                                                  </span>
-                                                )
-                                              })
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          )}
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
                         </div>
                       )
                     })
@@ -3830,7 +3829,11 @@ function StructManagerApp() {
                             {TOKEN_TYPE_LABELS[tk.type]}
                           </span>
                           <span style={{ fontSize: "10px", color: "#64748b" }}>
-                            {tk.type === "roomItem" ? "memo" : "text"}
+                            {tk.type === "roomItem"
+                              ? "memo"
+                              : tk.type === "roomCharacter"
+                                ? "@tags"
+                                : "text"}
                           </span>
                         </div>
                       </div>
@@ -3885,8 +3888,8 @@ function StructManagerApp() {
                   🏷️ 태그 일괄 추가 / 제거
                 </div>
                 <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-                  입력한 태그가 선택된 스크린 패널의 <code>memo</code>란과 마커 패널의 <code>text</code>란에{" "}
-                  <code>[#태그]</code> 형식으로 일괄 추가되거나 제거됩니다. (쉼표 또는 공백으로 여러 개 동시 입력 가능)
+                  입력한 태그가 선택된 스크린 패널(<code>memo</code>), 마커 패널(<code>text</code>), 캐릭터(
+                  <code>@tags</code>)에 <code>[#태그]</code> 형식으로 일괄 추가되거나 제거됩니다. (쉼표 또는 공백으로 여러 개 동시 입력 가능)
                 </div>
                 <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
                   <input

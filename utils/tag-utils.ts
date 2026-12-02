@@ -132,7 +132,8 @@ export function addTagsToText(
   tagsToAdd: string[]
 ): string {
   const baseText = typeof text === "string" ? text : ""
-  const existing = new Set(extractTagsFromText(baseText))
+  const existingTags = extractTagsFromText(baseText)
+  const existing = new Set(existingTags)
 
   const bracketsToAdd: string[] = []
   for (const rawTag of tagsToAdd) {
@@ -146,12 +147,18 @@ export function addTagsToText(
   if (bracketsToAdd.length === 0) return baseText
 
   const appended = bracketsToAdd.join(" ")
-  if (!baseText.trim()) {
+  const trimmedEnd = baseText.trimEnd()
+  if (!trimmedEnd) {
     return appended
   }
 
-  const needsSpace = !/[\s\n]$/.test(baseText)
-  return `${baseText}${needsSpace ? " " : ""}${appended}`
+  // 기존 태그가 하나도 없던 텍스트라면 줄바꿈(\n)으로 다음 줄에 태그 영역을 구분해 배치하고,
+  // 이미 태그가 존재한다면 기존 태그 뒤에 공백(" ")을 두고 이어 붙입니다.
+  if (existingTags.length === 0) {
+    return `${trimmedEnd}\n${appended}`
+  }
+
+  return `${trimmedEnd} ${appended}`
 }
 
 /**
@@ -169,15 +176,30 @@ export function removeTagsFromText(
   )
   if (removeSet.size === 0) return baseText
 
-  const replaced = baseText.replace(/\[(#[^\[\]]+)\]/g, (fullMatch, inner) => {
-    const norm = normalizeTagName(inner)
-    return removeSet.has(norm) ? "" : fullMatch
-  })
+  const lines: string[] = []
+  for (const line of baseText.split("\n")) {
+    let removedInLine = false
+    const nextLine = line.replace(/\[(#[^\[\]]+)\]/g, (fullMatch, inner) => {
+      const norm = normalizeTagName(inner)
+      if (removeSet.has(norm)) {
+        removedInLine = true
+        return ""
+      }
+      return fullMatch
+    })
+    const normalized = nextLine.replace(/[ \t]{2,}/g, " ").trimEnd()
+    if (removedInLine) {
+      const trimmed = normalized.trimStart()
+      // 태그만 있던 줄이 빈 줄로 바뀐 경우 빈 줄을 남기지 않고 제거
+      if (!trimmed) continue
+      lines.push(trimmed)
+    } else {
+      lines.push(normalized)
+    }
+  }
 
-  // 줄바꿈 구조는 유지하되, 태그가 빠진 자리의 연속 공백과 빈 줄 끝 공백을 정리
-  return replaced
-    .split("\n")
-    .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+  // 줄바꿈 구조는 유지하되, 앞뒤 빈 줄과 공백 정리
+  return lines
     .join("\n")
     .replace(/^\n+|\n+$/g, "")
     .trim()
@@ -292,7 +314,9 @@ export function getTokenTagSourceText(token: {
   text?: string
   params?: Array<{ label?: string; value?: string }>
 }): string {
-  const tType = token.type || token._type
+  // 주의: 코코포리아 원본 roomItem 객체에는 type: "object" 필드가 존재하므로
+  // 확장 프로그램의 정규화 타입인 _type("roomItem" | "roomMarker" | "roomCharacter")을 우선 사용해야 합니다.
+  const tType = token._type || token.type
   if (tType === "roomItem") return typeof token.memo === "string" ? token.memo : ""
   if (tType === "roomMarker") return typeof token.text === "string" ? token.text : ""
   if (tType === "roomCharacter") return getCharacterTagsParamText(token.params)
