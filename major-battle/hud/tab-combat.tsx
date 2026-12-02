@@ -293,7 +293,7 @@ export function CombatTab({
                 })
               }
             >
-              1R 개시
+              전투 시작
             </button>
 
             <button

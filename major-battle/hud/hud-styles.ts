@@ -381,7 +381,7 @@ export const MAJOR_HUD_CSS = `
 .mbh-hud-palette-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-  gap: 6px;
+  gap: 2px;
 }
 
 .mbh-hud-palette-card {
