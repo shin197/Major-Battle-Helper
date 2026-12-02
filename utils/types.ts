@@ -118,6 +118,7 @@ export interface BoardToken {
   width: number
   height: number
   z: number
+  angle?: number
   label: string
   imageUrl?: string
   memo?: string
@@ -126,7 +127,21 @@ export interface BoardToken {
   locked?: boolean
   freezed?: boolean
   active?: boolean
+  hideStatus?: boolean
   visible?: boolean
+}
+
+export interface TagQueryOptions {
+  include?: string[]
+  mode?: "all" | "any"
+  exclude?: string[]
+}
+
+export interface TokenTagUpdateOp {
+  tokenId: string
+  tagsToAdd?: string[]
+  tagsToRemove?: string[]
+  rename?: { oldTag: string; newTag: string }
 }
 
 export interface StructFieldDef {

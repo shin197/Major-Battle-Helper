@@ -306,7 +306,10 @@ async function injectContextMenuItems(paper: HTMLElement) {
     }))
 
     const hasTaggable = selectedObjects.some(
-      (obj) => obj.selectType === "item" || obj.selectType === "marker"
+      (obj) =>
+        obj.selectType === "item" ||
+        obj.selectType === "marker" ||
+        obj.selectType === "character"
     )
     if (hasTaggable) {
       ul.append(createBtn("태그 추가/제거...", async () => {

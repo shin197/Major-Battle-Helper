@@ -1,5 +1,16 @@
 import { findItemIdFromDom } from "~utils/main/token"
-import { extractTagsFromText, isTaggableTokenType, stripTagsFromText } from "~utils/tag-utils"
+import {
+  addTagsToText,
+  buildTokenTagPatchData,
+  extractTagsFromText,
+  getTokenTagSourceText,
+  isTaggableTokenType,
+  matchesTagQuery,
+  normalizeTagName,
+  removeTagsFromText,
+  renameTagInText,
+  stripTagsFromText
+} from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructPartRef,
@@ -13,7 +24,9 @@ import type {
   ResolvedContainerStructHit,
   ResolvedPartItem,
   ResolvedStructPart,
-  StructFieldDef
+  StructFieldDef,
+  TagQueryOptions,
+  TokenTagUpdateOp
 } from "~utils/types"
 
 import { getServices } from "../hijack"
@@ -142,13 +155,13 @@ export function normalizeToken(raw: any): BoardToken {
   const memo = typeof raw.memo === "string" ? raw.memo : undefined
   const text = typeof raw.text === "string" ? raw.text : undefined
 
-  // 스크린 패널은 memo, 마커 패널은 text에서 [#태그] 추출
-  const tagSource =
-    type === "roomItem"
-      ? memo || ""
-      : type === "roomMarker"
-        ? text || ""
-        : ""
+  // 스크린 패널(memo), 마커 패널(text), 캐릭터(params["@tags"])에서 [#태그] 추출
+  const tagSource = getTokenTagSourceText({
+    type,
+    memo,
+    text,
+    params: raw.params
+  })
   const tags = isTaggableTokenType(type) ? extractTagsFromText(tagSource) : []
 
   const rawLabel = String(raw.name || raw.text || raw.memo || "").trim()
@@ -166,6 +179,7 @@ export function normalizeToken(raw: any): BoardToken {
     width,
     height,
     z,
+    angle: typeof raw.angle === "number" ? raw.angle : undefined,
     label,
     imageUrl,
     memo,
@@ -174,6 +188,7 @@ export function normalizeToken(raw: any): BoardToken {
     locked: typeof raw.locked === "boolean" ? raw.locked : undefined,
     freezed: typeof raw.freezed === "boolean" ? raw.freezed : undefined,
     active: raw.active,
+    hideStatus: typeof raw.hideStatus === "boolean" ? raw.hideStatus : undefined,
     visible
   }
 }
@@ -661,6 +676,142 @@ export const structs = {
   resolveStruct: (structId: string): ResolvedBoardStruct | null => {
     const all = structs.resolveAll()
     return all.find((r) => r.struct.id === structId) || null
+  },
+
+  /**
+   * 구조체에 직접 소속된 보드 토큰 ID 목록을 반환합니다.
+   * (컨테이너 슬롯 내부의 임시 자식 토큰이나 참조 구조체는 제외)
+   */
+  getStructOwnedTokenIds: (
+    structId: string,
+    overrideData?: BoardStructStoreData
+  ): string[] => {
+    const storeData = overrideData || structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === structId)
+    if (!st) return []
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId)
+    const fields = schema ? schema.fields : []
+
+    const ids: string[] = []
+    const seen = new Set<string>()
+    for (const field of fields) {
+      if ((field.targetType || "token") !== "token") continue
+      for (const ref of normalizePartRefs(st.parts?.[field.key])) {
+        if (ref.tokenId && !seen.has(ref.tokenId)) {
+          seen.add(ref.tokenId)
+          ids.push(ref.tokenId)
+        }
+      }
+    }
+    return ids
+  },
+
+  /**
+   * 다중 태그 조건(AND/OR/제외)으로 보드 토큰(스크린/마커/캐릭터 포함)을 검색합니다.
+   */
+  findTokensByTags: (
+    query: TagQueryOptions,
+    options?: { includeHidden?: boolean; requireAnyTag?: boolean }
+  ): BoardToken[] => {
+    const all = structs.getNormalizedTokens(options?.includeHidden ?? true)
+    return all.filter((tk) => {
+      if (options?.requireAnyTag && (tk.tags?.length ?? 0) === 0) {
+        return false
+      }
+      return matchesTagQuery(tk.tags, query)
+    })
+  },
+
+  /**
+   * 다중 태그 조건(AND/OR/제외)으로 구조체를 검색합니다.
+   */
+  findStructsByTags: (
+    query: TagQueryOptions,
+    options?: { requireAnyTag?: boolean }
+  ): ResolvedBoardStruct[] => {
+    const all = structs.resolveAll()
+    return all.filter((res) => {
+      const normalized = (res.struct.tags || []).map(normalizeTagName).filter(Boolean)
+      if (options?.requireAnyTag && normalized.length === 0) {
+        return false
+      }
+      return matchesTagQuery(normalized, query)
+    })
+  },
+
+  /**
+   * 최신 Redux 상태를 기준으로 대상 토큰들(roomItem, roomMarker, roomCharacter)의 태그를 안전하게 일괄 갱신합니다.
+   */
+  updateTokensTags: async (
+    ops: TokenTagUpdateOp[]
+  ): Promise<{ updatedCount: number }> => {
+    if (!Array.isArray(ops) || ops.length === 0) {
+      return { updatedCount: 0 }
+    }
+
+    const patchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+    for (const op of ops) {
+      if (!op?.tokenId) continue
+      const raw = tokens.getById(op.tokenId)
+      if (!raw || !isTaggableTokenType(raw._type)) continue
+
+      const curText = getTokenTagSourceText(raw)
+      let nextText = curText
+
+      if (op.rename) {
+        nextText = renameTagInText(nextText, op.rename.oldTag, op.rename.newTag)
+      }
+      if (op.tagsToAdd && op.tagsToAdd.length > 0) {
+        nextText = addTagsToText(nextText, op.tagsToAdd)
+      }
+      if (op.tagsToRemove && op.tagsToRemove.length > 0) {
+        nextText = removeTagsFromText(nextText, op.tagsToRemove)
+      }
+
+      if (nextText !== curText) {
+        const patchData = buildTokenTagPatchData(raw._type, nextText, raw.params)
+        if (patchData) {
+          patchUpdates.push({
+            id: raw.id || raw._id || op.tokenId,
+            _type: raw._type,
+            data: patchData
+          })
+        }
+      }
+    }
+
+    if (patchUpdates.length > 0) {
+      await tokens.patchBulk(patchUpdates)
+    }
+
+    return { updatedCount: patchUpdates.length }
+  },
+
+  /**
+   * 구조체의 태그 변경분을 직접 소속 파츠 토큰(@tags, memo, text)에 단방향 동기화합니다.
+   */
+  syncStructTagsToTokens: async (
+    structId: string,
+    options: {
+      tagsToAdd?: string[]
+      tagsToRemove?: string[]
+      targetTokenIds?: string[]
+    }
+  ): Promise<{ updatedCount: number }> => {
+    const tokenIds = Array.isArray(options?.targetTokenIds)
+      ? Array.from(new Set(options.targetTokenIds.filter(Boolean)))
+      : structs.getStructOwnedTokenIds(structId)
+
+    if (tokenIds.length === 0) return { updatedCount: 0 }
+
+    const ops: TokenTagUpdateOp[] = tokenIds.map((tokenId) => ({
+      tokenId,
+      tagsToAdd: options.tagsToAdd,
+      tagsToRemove: options.tagsToRemove
+    }))
+
+    return structs.updateTokensTags(ops)
   },
 
   /**

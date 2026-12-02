@@ -1,25 +1,29 @@
-import type { BoardTokenType } from "./types"
+import type { BoardTokenType, CcfoliaParam, TagQueryOptions } from "./types"
 
 /**
  * 현재 태그 부착을 지원하는 보드 토큰 타입
  * - roomItem (스크린 패널): memo 필드에 [#태그] 형식으로 저장
  * - roomMarker (마커 패널): text 필드에 [#태그] 형식으로 저장
+ * - roomCharacter (캐릭터): params 배열 내 "@tags" 파라미터에 [#태그] 형식으로 저장
  * - roomDeck, roomDice: 태그 불가
- * - roomCharacter: 추후 캐릭터 params(예: "@tags") 연동 예정
  */
-export const TAGGABLE_TOKEN_TYPES: BoardTokenType[] = ["roomItem", "roomMarker"]
+export const TAGGABLE_TOKEN_TYPES: BoardTokenType[] = [
+  "roomItem",
+  "roomMarker",
+  "roomCharacter"
+]
 
 /**
- * 추후 캐릭터 토큰 내부용 태그 파라미터 이름 (변경 가능)
+ * 캐릭터 토큰 내부용 태그 파라미터 이름
  */
 export const CHARACTER_TAG_PARAM_KEY = "@tags"
 
 export function isTaggableTokenType(type?: BoardTokenType | string | null): boolean {
-  return type === "roomItem" || type === "roomMarker"
+  return type === "roomItem" || type === "roomMarker" || type === "roomCharacter"
 }
 
 export function isTaggableSelectType(selectType?: string | null): boolean {
-  return selectType === "item" || selectType === "marker"
+  return selectType === "item" || selectType === "marker" || selectType === "character"
 }
 
 /**
@@ -219,31 +223,97 @@ export function renameTagInText(
     .trim()
 }
 
+export function getCharacterTagsParamText(
+  params?: Array<{ label?: string; value?: string }> | null
+): string {
+  if (!Array.isArray(params)) return ""
+  const found = params.find((p) => String(p?.label || "").trim() === CHARACTER_TAG_PARAM_KEY)
+  return typeof found?.value === "string" ? found.value : ""
+}
+
+export function buildCharacterTagParamsPatch(
+  existingParams: CcfoliaParam[] | undefined | null,
+  newTagText: string
+): CcfoliaParam[] {
+  const base = Array.isArray(existingParams)
+    ? existingParams.map((p) => ({ label: String(p?.label || ""), value: String(p?.value ?? "") }))
+    : []
+  const cleaned = newTagText.trim()
+  const idx = base.findIndex((p) => p.label.trim() === CHARACTER_TAG_PARAM_KEY)
+
+  if (!cleaned) {
+    if (idx >= 0) base.splice(idx, 1)
+    return base
+  }
+
+  if (idx >= 0) {
+    base[idx] = { label: CHARACTER_TAG_PARAM_KEY, value: cleaned }
+  } else {
+    base.push({ label: CHARACTER_TAG_PARAM_KEY, value: cleaned })
+  }
+  return base
+}
+
+export function matchesTagQuery(
+  tags: readonly string[] | undefined | null,
+  query: TagQueryOptions
+): boolean {
+  const normalizedTags = new Set(
+    (tags || []).map((t) => normalizeTagName(t)).filter(Boolean)
+  )
+
+  const excludeList = (query.exclude || []).map(normalizeTagName).filter(Boolean)
+  for (const ex of excludeList) {
+    if (normalizedTags.has(ex)) return false
+  }
+
+  const includeList = (query.include || []).map(normalizeTagName).filter(Boolean)
+  if (includeList.length === 0) {
+    return true
+  }
+
+  const mode = query.mode === "any" ? "any" : "all"
+  if (mode === "any") {
+    return includeList.some((inc) => normalizedTags.has(inc))
+  }
+  return includeList.every((inc) => normalizedTags.has(inc))
+}
+
 /**
  * 토큰 객체에서 태그가 저장되는 원본 텍스트 필드 값을 가져옵니다.
  * - roomItem (스크린 패널): memo
  * - roomMarker (마커 패널): text
+ * - roomCharacter (캐릭터): params["@tags"]
  */
 export function getTokenTagSourceText(token: {
   type?: BoardTokenType | string
   _type?: string
   memo?: string
   text?: string
+  params?: Array<{ label?: string; value?: string }>
 }): string {
   const tType = token.type || token._type
   if (tType === "roomItem") return typeof token.memo === "string" ? token.memo : ""
   if (tType === "roomMarker") return typeof token.text === "string" ? token.text : ""
+  if (tType === "roomCharacter") return getCharacterTagsParamText(token.params)
   return ""
 }
 
 /**
- * 토큰 타입에 맞춰 업데이트할 Firestore 패치 데이터({ memo } 또는 { text })를 생성합니다.
+ * 토큰 타입에 맞춰 업데이트할 Firestore 패치 데이터를 생성합니다.
+ * - roomItem: { memo }
+ * - roomMarker: { text }
+ * - roomCharacter: { params } (기존 파라미터 보존 + "@tags" 갱신)
  */
 export function buildTokenTagPatchData(
   tokenType: BoardTokenType | string,
-  newSourceText: string
+  newSourceText: string,
+  existingParams?: CcfoliaParam[] | null
 ): Record<string, any> | null {
   if (tokenType === "roomItem") return { memo: newSourceText }
   if (tokenType === "roomMarker") return { text: newSourceText }
+  if (tokenType === "roomCharacter") {
+    return { params: buildCharacterTagParamsPatch(existingParams, newSourceText) }
+  }
   return null
 }

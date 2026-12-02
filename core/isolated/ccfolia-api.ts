@@ -3,7 +3,9 @@ import type {
   BoardToken,
   CcfoliaCharacter,
   HoveredTokenHit,
-  ResolvedBoardStruct
+  ResolvedBoardStruct,
+  TagQueryOptions,
+  TokenTagUpdateOp
 } from "../../utils/types"
 
 function uuid() {
@@ -264,6 +266,26 @@ export const ccf = {
       ccfoliaRPC<ResolvedBoardStruct[]>("structs.resolveAll", overrideData),
     resolveStruct: (structId: string) =>
       ccfoliaRPC<ResolvedBoardStruct | null>("structs.resolveStruct", structId),
+    getStructOwnedTokenIds: (structId: string, overrideData?: BoardStructStoreData) =>
+      ccfoliaRPC<string[]>("structs.getStructOwnedTokenIds", structId, overrideData),
+    findTokensByTags: (
+      query: TagQueryOptions,
+      options?: { includeHidden?: boolean; requireAnyTag?: boolean }
+    ) => ccfoliaRPC<BoardToken[]>("structs.findTokensByTags", query, options),
+    findStructsByTags: (
+      query: TagQueryOptions,
+      options?: { requireAnyTag?: boolean }
+    ) => ccfoliaRPC<ResolvedBoardStruct[]>("structs.findStructsByTags", query, options),
+    updateTokensTags: (ops: TokenTagUpdateOp[]) =>
+      ccfoliaRPC<{ updatedCount: number }>("structs.updateTokensTags", ops),
+    syncStructTagsToTokens: (
+      structId: string,
+      options: {
+        tagsToAdd?: string[]
+        tagsToRemove?: string[]
+        targetTokenIds?: string[]
+      }
+    ) => ccfoliaRPC<{ updatedCount: number }>("structs.syncStructTagsToTokens", structId, options),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }
