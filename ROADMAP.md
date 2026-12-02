@@ -300,7 +300,69 @@ flowchart TB
 
 ---
 
-## 5. 단계별 완료 검증 체크리스트 (Definition of Done)
+## 5. 범용 기능 포팅 백로그 (`branch-world-battle-advice` 연동)
+
+`branch-world-battle-advice`에서 검증된 기능 중 현재 `major-battle-helper`에 미구현되었거나 부분 구현 상태인 기술들을 공용 레이어(`core/`, `features/`) 중심으로 선별·정리한 포팅 대상 목록입니다. 모든 공용 포팅 항목은 **Public 빌드(`CCFolia Lover`)에도 함께 포함**되며, 필요 시 `core/plugin-hooks.ts`를 통해 메이저배틀 전용 데이터와 연동합니다.
+
+> **이미 포팅 완료된 영역 (참고)**
+> `bridge-util`/`redux-injector` 코어 브릿지(`core/main`, `core/isolated`), `home-history`, `log-export`, `message-actions`(메시지 호버 수정/삭제), `character-edit`(스테이터스/매개변수/스탠딩 드래그 정렬), `multi-image-picker`(표정 일괄 추가·덱 다중 추가), 기본 괄호 닫기 및 `Alt+숫자` 슬롯 전환(`slot-shortcut`) 등은 이미 구현 완료되었습니다.
+> *(단, 가지세계 룰 전용 `melee-engine`/`combat-engine`/`combat-controller`/`overlay` 및 GitHub Native Messaging `updater`는 본 프로젝트의 아키텍처와 달라 포팅 대상에서 제외합니다.)*
+
+### 5.1 우선순위 높음 — 즉시 체감 효과가 큰 범용 UX · 채팅 · 관리 도구
+
+1. **채팅 드롭다운 자동완성 & 괄호 순환 고도화** (`source: content/auto-complete.js` → `features/chat-input-box.ts` 확장)
+   * **현황**: 현재는 기본 괄호(`"`, `'`, `(`, `[`, `{`) 자동 닫기만 지원.
+   * **포팅 내용**:
+     * `#` 캐릭터 이름, `!` 캐릭터 스테이터스(`캐릭명!` 또는 현재 발화 캐릭터), `@` 컷인(이펙트, 맨 앞 `@` 제외), `$` 상태이상/도감 실시간 필터링 드롭다운 자동완성.
+     * 한국어 괄호/스마트 따옴표(`「」`, `『』`, `【】`, `《》`, `“”`, `‘’`) 자동 닫기 및 `Tab` / `Shift+Tab` 괄호 종류 순환 전환.
+     * *(메이저배틀 시너지)* `$` 자동완성에 `plugin-hooks`를 연결해 `버프 도감` 항목을 채팅에 즉시 삽입.
+2. **채팅 로그 마크다운 렌더링 & 시스템 메시지 가운데 정렬** (`source: content/content.js`)
+   * **마크다운 서식**: `**굵게**`, `*기울임*`, `__밑줄__`, `~~취소선~~`, `` `코드` ``, `(텍스트|#HEX)` 색상, `(텍스트|루비:...)` 후리가나, `(텍스트|툴팁:...)` 툴팁, `#`~`###` 헤딩 실시간 렌더링 + `Ctrl+B/I/U/D` 단축키 및 코코포리아 채팅 커맨드 도움말 다이얼로그 내 문법 안내 자동 주입.
+   * **시스템 메시지 가운데 정렬**: 순수 CSS(`:not(:has(.MuiListItemAvatar-root img))`) 기반으로 시스템 메시지의 아바타·이름 영역을 숨기고 텍스트를 가운데 정렬.
+3. **경량 사이트 음량 컨트롤러 ("더 나은 사운드바") & BGM 미리듣기 플레이어** (`source: content/site-volume*.js`, `content/content.js`, `content/bgm-player.js`)
+   * `document_start` 단계에서 `HTMLMediaElement.volume` 및 오디오 출력을 후킹하는 사이트 마스터 볼륨 제어 + 컷인이 많은 방에서 심한 렉을 유발하는 네이티브 MUI 음량 슬라이더를 경량 커스텀 슬라이더로 교체.
+   * BGM 편집 팝오버의 기본 "미리듣기" 버튼을 시크바(Seekbar)·버퍼·재생시간 표시가 포함된 경량 오디오 플레이어로 교체.
+4. **패널 일괄 선택 · 정렬 & 이미지 피커 드래그 정리** (`source: content/panel-manager.js`, `content/image-manager.js`)
+   * **패널 매니저**: 코코포리아 캐릭터·스크린·마커·시나리오 텍스트·컷인 목록 패널에 **목록 정렬**(기본/가나다순/이니셔티브순/겹침우선도순) 및 **선택 모드**(전체 선택, 일괄 공개·비공개·표시·숨김·꺼내기·집어넣기·복제·삭제) 추가.
+   * **이미지 피커 드래그 정리**: 네이티브 이미지 선택 다이얼로그에서 `Ctrl`/`Shift` 다중 선택 후 이미지를 카테고리 탭(전경/배경/캐릭터/스크린/마커/컷인)으로 드래그 앤 드롭하여 폴더(`dir`) 일괄 이동.
+5. **캐릭터 단축키 UI 바인딩 & 드롭다운/토큰 빠른 메뉴 보강** (`source: content/char-shortcut.js` 미포팅분 → `features/slot-shortcut.ts`, `features/context-menu-actions.ts`)
+   * 채팅 캐릭터 선택 드롭다운 우클릭 메뉴(편집, 네이티브 확대 보기 `openInspector`, 단축키 지정/해제, 꺼내기/집어넣기, 복제, 삭제) 및 드롭다운 내 `Alt + N` 배지 인라인 표시.
+   * 보드 캐릭터 토큰 우클릭 시 단축키 바인딩 다이얼로그 연결.
+
+### 5.2 우선순위 중간 — 범용 트리거 · 룸 백업 · UI/보드 보조 도구
+
+6. **모듈형 범용 트리거 엔진 & 관리 UI** (`source: content/trigger-engine.js`, `content/trigger-ui.js`, `content/module-loader.js`)
+   * 채팅 패턴(`《이름》| {파라미터}`) 감지 시 다중 동작 체인(`message`, `cutin`, `stat`, `dice`, `face`, `scene`, `bgm`, `se`, `wait`, `log`)을 순차 실행하는 범용 룰-프리 자동화 엔진 및 트리거 편집/JSON 가져오기·내보내기 다이얼로그.
+   * *(참고)* 현재 `popup.tsx`의 `struct-manager` 설명에 명시된 "규칙 자동화 트리거"를 실제 구현으로 채우는 과제로, JSON 프리셋 모듈 로더와 함께 공용 `features/`에 통합 가능.
+7. **커스텀 룸 데이터 내보내기 / 가져오기** (`source: content/room-copy.js`)
+   * 코코포리아 `룸 설정 → 룸 데이터` 섹션에 확장 전용 JSON 내보내기/가져오기 버튼을 주입하여 방 설정·캐릭터·스크린 패널·마커·시나리오 노트(`#MBH_STRUCTS`, `#MBH_MAJOR_STATE` 포함)를 손실 없이 백업·복원.
+8. **HSV 컬러 피커 + 스포이드 확장** (`source: content/color-picker.js`)
+   * 코코포리아 네이티브 색상 다이얼로그(`TwitterPicker`)에 SV 캔버스, Hue 바, `EyeDropper` 스포이드, 최근 사용 색상 히스토리를 주입.
+9. **대화창(말풍선) · 스탠딩 스케일링 & 채팅 자동 스크롤 & MUI 포커스 충돌 완화** (`source: content/display-scale.js`, `content/content.js`)
+   * 하단 대화창(`MuiPaper-elevation6:has(> img)`)과 내부 스탠딩 이미지 배율(`0.5x ~ 3.0x`) 개별 조절.
+   * 새 메시지 도착 시 자동 스크롤 옵션 및 MUI Dialog/Popover 닫힘 시 `aria-hidden` 포커스 잔류 충돌 완화(`fixAriaHiddenFocus`).
+10. **연필 FAB 좌측 플로팅 퀵버튼 인프라** (`source: content/fab-buttons.js`)
+    * 코코포리아 좌하단 연필 FAB 옆에 확장 도구(그리드, 이동 표시, 배치 모드 등) 토글 버튼을 일관된 스타일로 도킹하는 공용 버튼 레지스트리.
+
+### 5.3 우선순위 선택 / 고난도 — 전술 보드 · 미디어 편집 (아키텍처 검토 필요)
+
+11. **보드 배치 모드 (프리핸드 그리기 · 도형 · 리치 텍스트 · 이미지 스탬프)** (`source: modules/placement/placement.js`)
+    * 좌측 플로팅 툴바(`그리기 D` / `텍스트 T` / `도형 S` / `이미지 I` / `선택 V`)로 보드 위에 직접 도형(겹침 윤곽선 Union 합체), 브러시, 루비/서식 텍스트, 스탬프를 스테이징한 뒤 WebP로 합성해 코코포리아 스크린/마커로 커밋(`Ctrl+Z` 언두 지원).
+    * 전장 기믹·범위·임시 마킹에 매우 유용하나, 코드 규모(약 8,500줄)가 크므로 독립 피처 모듈로 분리 설계 필요.
+12. **커스텀 손그림풍 그리드 오버레이 & 전투 이동 거리 시각화** (`source: content/grid-overlay.js`, `content/combat-move.js`, `content/token-binding.js`)
+    * 네이티브 "전경에 그리드 표시"를 다단계 손그림풍 격자·체스판 틴트·교차점 다이아몬드 마커로 대체(`grid-overlay`).
+    * 스크린 패널↔캐릭터 바인딩 기반 맨해튼 거리 이동 범위·경유지(Waypoint) 시각화(`combat-move`).
+    * *(아키텍처 연동)* `major-battle-helper`에는 이미 `#MBH_STRUCTS`(`캐릭터 대시보드`·`전장 지형 세트`)가 있으므로, 별도 `token-binding` 대신 **구조체 스키마 및 Phase 5 전장 공간 그래프 계산기(`기동`·사거리·단절 판별)**와 통합 설계하는 것을 권장.
+13. **BGM 파형 편집기 & 10MB 초과 음원 FFmpeg 자동 압축** (`source: content/audio-editor.js`, `lib/ffmpeg-core.*`)
+    * BGM 업로드 시 Canvas 파형 트림/컷 편집기 제공 및 코코포리아 10MB 업로드 제한 초과 시 FFmpeg WASM으로 자동 압축 후 임포트.
+    * *(제약 사항)* `ffmpeg-core.wasm` 포함 시 확장 패키지 용량 및 웹 스토어(`Public` 빌드) 심사 부담이 커지므로, 별도 경량화/옵션화 여부를 검토한 뒤 도입 결정.
+14. **마우스 휠(중클릭) 보드 패닝** (`source: content/midpan-main.js`)
+    * `MAIN` world에서 중클릭(`button=1`)을 좌클릭(`button=0`)으로 위장해 휠 드래그로 보드 패닝 지원.
+    * *(충돌 주의)* 현재 `features/bulk-drag.ts`가 휠 드래그를 다중 토큰 선택 제스처로 점유하고 있으므로, 도입 시 **다중 선택 vs 보드 패닝 제스처 분리(예: 설정에서 선택 또는 수정자 키 분기)**가 선행되어야 함.
+
+---
+
+## 6. 단계별 완료 검증 체크리스트 (Definition of Done)
 
 각 Phase의 기능을 PR/커밋으로 마감할 때는 항상 아래 항목을 확인합니다.
 
