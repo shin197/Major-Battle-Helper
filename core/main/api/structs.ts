@@ -35,79 +35,28 @@ import { notes } from "./notes"
 import { tokens } from "./tokens"
 
 export const STRUCT_NOTE_NAME = "#MBH_STRUCTS"
+export const DEFAULT_GROUP_SCHEMA_ID = "schema_group"
 const GRID_PX = 24
 
-const DEFAULT_SCHEMAS: BoardStructSchema[] = [
-  {
-    id: "schema_character_board",
-    name: "캐릭터 대시보드",
-    description: "캐릭터 초상화, SD 토큰, 버프/디버프/아이템 슬롯 묶음",
+export function createDefaultGroupSchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_GROUP_SCHEMA_ID,
+    name: "그룹",
+    description: "어떠한 토큰이든 자유롭게 묶어 함께 이동하는 기본 그룹 스키마",
+    defaultSyncMovement: true,
     fields: [
       {
-        key: "portrait",
-        label: "캐릭터 토큰",
+        key: "tokens",
+        label: "소속 토큰",
         targetType: "token",
         isContainer: false,
-        multiple: false
-      },
-      {
-        key: "avatar",
-        label: "SD 토큰",
-        targetType: "token",
-        isContainer: false,
-        multiple: false,
-        optional: true
-      },
-      {
-        key: "buff_slot",
-        label: "버프 슬롯",
-        targetType: "token",
-        allowedTypes: ["roomItem", "roomMarker"],
-        isContainer: true,
-        containerTargetType: "token",
-        multiple: false,
-        optional: true
-      },
-      {
-        key: "debuff_slot",
-        label: "디버프 슬롯",
-        targetType: "token",
-        allowedTypes: ["roomItem", "roomMarker"],
-        isContainer: true,
-        containerTargetType: "token",
-        multiple: false,
-        optional: true
-      },
-      {
-        key: "item_slot",
-        label: "아이템 슬롯",
-        targetType: "token",
-        allowedTypes: ["roomItem", "roomMarker"],
-        isContainer: true,
-        containerTargetType: "token",
-        multiple: false,
-        optional: true
-      }
-    ]
-  },
-  {
-    id: "schema_battlefield_terrains",
-    name: "전장 지형 세트",
-    description: "전장에 배치된 가변 개수의 지형 패널(컨테이너) 묶음",
-    fields: [
-      {
-        key: "terrains",
-        label: "지형 패널",
-        targetType: "token",
-        allowedTypes: ["roomCharacter", "roomItem", "roomMarker"],
-        isContainer: true,
-        containerTargetType: "struct",
-        containerTargetSchemaId: "",
         multiple: true
       }
     ]
   }
-]
+}
+
+const DEFAULT_SCHEMAS: BoardStructSchema[] = [createDefaultGroupSchema()]
 
 export function normalizePartRefs(val: BoardStructPartValue | undefined): BoardStructPartRef[] {
   if (!val) return []

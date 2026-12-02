@@ -164,6 +164,8 @@ export interface BoardStructSchema {
   id: string
   name: string
   description?: string
+  /** 이 스키마로 새 구조체를 만들 때 전체 연동 이동 기본 활성화 여부 */
+  defaultSyncMovement?: boolean
   fields: StructFieldDef[]
 }
 

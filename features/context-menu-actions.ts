@@ -1,5 +1,9 @@
 import { ccf } from "~core/isolated/ccfolia-api"
-import { openStructRegisterFromSelection, openTagBatchFromSelection } from "~features/struct-manager"
+import {
+  openStructRegisterFromSelection,
+  openTagBatchFromSelection,
+  quickGroupFromSelection
+} from "~features/struct-manager"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 
@@ -300,6 +304,10 @@ async function injectContextMenuItems(paper: HTMLElement) {
     hrStruct.style.border = "none"
     hrStruct.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
     ul.append(hrStruct)
+
+    ul.append(createBtn("그룹으로 묶기", async () => {
+      await quickGroupFromSelection(selectedObjects)
+    }))
 
     ul.append(createBtn("구조체로 등록...", async () => {
       openStructRegisterFromSelection(selectedObjects)

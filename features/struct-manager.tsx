@@ -411,6 +411,149 @@ export function openTagBatchFromSelection(
   openModalHandler?.({ mode: "batch-tags", selectedObjects })
 }
 
+export async function quickGroupFromSelection(
+  selectedObjects: Array<{ selectType: string; id: string }>
+) {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
+
+  const selectedIdSet = new Set(selectedObjects.map((o) => o.id).filter(Boolean))
+  if (selectedIdSet.size === 0) {
+    showToast("❗ 그룹으로 묶을 토큰이 선택되지 않았습니다.")
+    return
+  }
+
+  try {
+    const [storeData, visibleTokens] = await Promise.all([
+      ccf.structs.loadStore(),
+      ccf.structs.getNormalizedTokens(false)
+    ])
+
+    const matchedTokens = visibleTokens.filter((t) => selectedIdSet.has(t.id))
+    if (matchedTokens.length === 0) {
+      showToast("❗ 보드에서 선택한 토큰 정보를 찾지 못했습니다.")
+      return
+    }
+
+    // 기존 '그룹' 스키마 탐색 (구버전 시나리오 노트에는 없을 수 있으므로 자동 보완)
+    let nextSchemas = [...storeData.schemas]
+    let groupSchema =
+      nextSchemas.find((s) => s.id === "schema_group") ||
+      nextSchemas.find((s) => s.name.trim() === "그룹")
+
+    if (!groupSchema) {
+      groupSchema = {
+        id: "schema_group",
+        name: "그룹",
+        description: "토큰들을 묶어서 이동시킬 수 있습니다.",
+        defaultSyncMovement: true,
+        fields: [
+          {
+            key: "tokens",
+            label: "소속 토큰",
+            targetType: "token",
+            isContainer: false,
+            multiple: true
+          }
+        ]
+      }
+      nextSchemas = [groupSchema, ...nextSchemas]
+    }
+
+    // 동일 토큰 집합이 이미 하나의 '그룹' 구조체에 정확히 묶여 있는 경우 중복 생성 방지
+    const ownerHits = matchedTokens
+      .map((tk) => ({
+        token: tk,
+        owner: findTokenOwnerInList(storeData.structs, nextSchemas, tk.id)
+      }))
+      .filter(
+        (x): x is { token: BoardToken; owner: NonNullable<ReturnType<typeof findTokenOwnerInList>> } =>
+          !!x.owner
+      )
+
+    if (ownerHits.length === matchedTokens.length) {
+      const uniqueOwnerIds = new Set(ownerHits.map((x) => x.owner.struct.id))
+      if (uniqueOwnerIds.size === 1) {
+        const existingGroup = ownerHits[0].owner.struct
+        if (existingGroup.schemaId === groupSchema.id) {
+          const existingTokenCount = normalizePartRefs(
+            Object.values(existingGroup.parts || {}).flatMap((v) => normalizePartRefs(v))
+          ).filter((r) => !!r.tokenId).length
+
+          if (existingTokenCount === matchedTokens.length) {
+            if (!existingGroup.syncMovement) {
+              const updatedData: BoardStructStoreData = {
+                ...storeData,
+                schemas: nextSchemas,
+                structs: storeData.structs.map((st) =>
+                  st.id === existingGroup.id
+                    ? { ...st, syncMovement: true, updatedAt: Date.now() }
+                    : st
+                )
+              }
+              await ccf.structs.saveStore(updatedData)
+              showToast(`🔗 '${existingGroup.name}'의 단체 이동을 활성화했습니다.`)
+            } else {
+              showToast(`ℹ️ 이미 '${existingGroup.name}' 그룹으로 묶여 있습니다.`)
+            }
+            return
+          }
+        }
+      }
+    }
+
+    // 1:1 소유권 충돌 시 기존 구조체 해제 확인
+    if (ownerHits.length > 0) {
+      const conflictStructNames = Array.from(
+        new Set(ownerHits.map((x) => `'${x.owner.struct.name}'`))
+      ).join(", ")
+      const ok = confirm(
+        `선택한 토큰 중 ${ownerHits.length}개가 이미 다른 구조체(${conflictStructNames})에 소속되어 있습니다.\n\n기존 구조체에서 연결을 해제하고 새 그룹으로 묶으시겠습니까?`
+      )
+      if (!ok) return
+    }
+
+    const claimedTokenIds = new Set(matchedTokens.map((t) => t.id))
+    const strippedStructs = stripTokenIdsFromStructs(
+      storeData.structs,
+      nextSchemas,
+      claimedTokenIds
+    ).filter((st) => {
+      // 모든 토큰이 이동해 빈 껍데기만 남은 기존 그룹 구조체는 정리
+      if (st.schemaId !== groupSchema!.id) return true
+      return Object.values(st.parts || {}).some((val) => normalizePartRefs(val).length > 0)
+    })
+
+    const hasTokenField = groupSchema.fields.some((f) => (f.targetType || "token") === "token")
+    const parts = hasTokenField
+      ? autoMapTokensToSchema(matchedTokens, groupSchema, strippedStructs, nextSchemas)
+      : { tokens: matchedTokens.map(toPartRef) }
+
+    const sameSchemaCount = strippedStructs.filter((s) => s.schemaId === groupSchema!.id).length
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: groupSchema.id,
+      name: `${groupSchema.name} ${sameSchemaCount + 1}`,
+      parts,
+      syncMovement: groupSchema.defaultSyncMovement !== false,
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      schemas: nextSchemas,
+      structs: [...strippedStructs, newStruct]
+    }
+
+    await ccf.structs.saveStore(nextData)
+    showToast(
+      `🔗 '${newStruct.name}' 그룹으로 묶었습니다. (토큰 ${matchedTokens.length}개 · 단체 이동 작동)`
+    )
+  } catch (err: any) {
+    console.error("[MBH Structs] 그룹으로 묶기 실패:", err)
+    showToast(`❗ 그룹 등록 실패: ${err?.message || "알 수 없는 오류"}`)
+  }
+}
+
 // ══════════════════════════════════════════════════════════════
 // React UI 컴포넌트
 // ══════════════════════════════════════════════════════════════
@@ -601,7 +744,7 @@ function StructManagerApp() {
 
         setRegTokens(matchedTokens)
         setRegName(suggestedName)
-        setRegSyncMovement(false)
+        setRegSyncMovement(!!defaultSchema?.defaultSyncMovement)
         if (defaultSchema) {
           setRegSchemaId(defaultSchema.id)
           setRegParts(
@@ -903,6 +1046,7 @@ function StructManagerApp() {
       schemaId: targetSchema.id,
       name: `${targetSchema.name} ${sameSchemaCount + 1}`,
       parts: {},
+      syncMovement: !!targetSchema.defaultSyncMovement,
       updatedAt: Date.now()
     }
     setStoreData((prev) => ({ ...prev, structs: [...prev.structs, newStruct] }))
@@ -1919,6 +2063,7 @@ function StructManagerApp() {
                       setRegSchemaId(nextId)
                       const sc = storeData.schemas.find((s) => s.id === nextId)
                       if (sc) {
+                        setRegSyncMovement(!!sc.defaultSyncMovement)
                         setRegParts(
                           autoMapTokensToSchema(
                             regTokens,
@@ -3367,9 +3512,45 @@ function StructManagerApp() {
                           description: e.target.value
                         }))
                       }
-                      placeholder="예: 캐릭터 초상화, SD 토큰, 버프/디버프/아이템 슬롯 묶음"
+                      placeholder="예: 어떠한 토큰이든 자유롭게 묶어 함께 이동하는 그룹"
                     />
                   </div>
+
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "8px 11px",
+                      borderRadius: "8px",
+                      cursor: "pointer",
+                      background: selectedSchema.defaultSyncMovement
+                        ? "rgba(52,211,153,.09)"
+                        : "rgba(255,255,255,.03)",
+                      border: selectedSchema.defaultSyncMovement
+                        ? "1px solid rgba(52,211,153,.35)"
+                        : "1px solid rgba(255,255,255,.08)",
+                      fontSize: "12.5px",
+                      color: "#e5e7eb"
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!!selectedSchema.defaultSyncMovement}
+                      onChange={(e) =>
+                        updateSchemaDraft(selectedSchema.id, (sc) => ({
+                          ...sc,
+                          defaultSyncMovement: e.target.checked
+                        }))
+                      }
+                    />
+                    <span>
+                      <b>🔗 이 스키마로 생성 시 단체 이동 기본 활성화</b>{" "}
+                      <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                        (개별 구조체에서 언제든 켜거나 끌 수 있습니다)
+                      </span>
+                    </span>
+                  </label>
 
                   <div
                     style={{
