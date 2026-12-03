@@ -1,9 +1,15 @@
 import type {
   BoardStructStoreData,
+  BoardStructTemplate,
   BoardToken,
   CcfoliaCharacter,
+  ContainerArrangeResult,
+  ContainerLayoutConfig,
+  ContainerPlacementResult,
   HoveredTokenHit,
   ResolvedBoardStruct,
+  SpawnStructFromTemplateOptions,
+  SpawnStructFromTemplateResult,
   TagQueryOptions,
   TokenTagUpdateOp
 } from "../../utils/types"
@@ -36,7 +42,7 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
     setTimeout(() => {
       window.removeEventListener("message", onMsg)
       reject(new Error(`ccfolia RPC timeout on method: ${method}`))
-    }, method === "messages.getExportData" ? 30000 : 5000)
+    }, method === "messages.getExportData" || method === "structs.spawnStructFromTemplate" ? 30000 : 5000)
   })
 }
 
@@ -286,6 +292,45 @@ export const ccf = {
         targetTokenIds?: string[]
       }
     ) => ccfoliaRPC<{ updatedCount: number }>("structs.syncStructTagsToTokens", structId, options),
+    placeInContainer: (
+      structId: string,
+      fieldKey: string,
+      tokenId: string,
+      options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    ) =>
+      ccfoliaRPC<ContainerPlacementResult>(
+        "structs.placeInContainer",
+        structId,
+        fieldKey,
+        tokenId,
+        options
+      ),
+    arrangeContainer: (
+      structId: string,
+      fieldKey: string,
+      options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    ) =>
+      ccfoliaRPC<ContainerArrangeResult>(
+        "structs.arrangeContainer",
+        structId,
+        fieldKey,
+        options
+      ),
+    saveStructAsTemplate: (structId: string, templateName?: string) =>
+      ccfoliaRPC<BoardStructTemplate>(
+        "structs.saveStructAsTemplate",
+        structId,
+        templateName
+      ),
+    spawnStructFromTemplate: (
+      templateId: string,
+      options: SpawnStructFromTemplateOptions
+    ) =>
+      ccfoliaRPC<SpawnStructFromTemplateResult>(
+        "structs.spawnStructFromTemplate",
+        templateId,
+        options
+      ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }
