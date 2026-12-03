@@ -229,11 +229,63 @@ export interface BoardStructInstance {
   updatedAt?: number
 }
 
+export interface StructTemplateTokenSnapshot {
+  type: BoardTokenType
+  /** 기준점(원점) 대비 상대 좌표 (통일 그리드 단위: 1칸 = 24px) */
+  dx: number
+  dy: number
+  width: number
+  height: number
+  z: number
+  angle?: number
+  /** 복원용 메타데이터 (roomItem/roomMarker 속성 또는 캐릭터 스냅샷) */
+  payload: Record<string, any>
+}
+
+export interface StructTemplatePartSpec {
+  fieldKey: string
+  /** "clone"(토큰 복제) | "character_prompt"(소환 시 캐릭터 연결/복제/비움 선택) | "skip" */
+  spawnMode: "clone" | "character_prompt" | "skip"
+  tokens: StructTemplateTokenSnapshot[]
+}
+
+export interface BoardStructTemplate {
+  id: string
+  name: string
+  schemaId: string
+  tags?: string[]
+  syncMovement?: boolean
+  containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
+  parts: StructTemplatePartSpec[]
+  createdAt: number
+}
+
+export interface TemplateCharacterSpawnChoice {
+  mode: "link_existing" | "clone_new" | "leave_empty"
+  existingCharacterId?: string
+  moveExistingToSlot?: boolean
+}
+
+export interface SpawnStructFromTemplateOptions {
+  name?: string
+  originX: number
+  originY: number
+  characterChoices?: Record<string, TemplateCharacterSpawnChoice>
+  applyTags?: boolean
+}
+
+export interface SpawnStructFromTemplateResult {
+  structId: string
+  createdTokenIds: string[]
+  linkedTokenIds: string[]
+}
+
 export interface BoardStructStoreData {
   version: number
   schemas: BoardStructSchema[]
   structs: BoardStructInstance[]
   registeredTags?: string[]
+  templates?: BoardStructTemplate[]
 }
 
 export interface ResolvedContainerStructHit {

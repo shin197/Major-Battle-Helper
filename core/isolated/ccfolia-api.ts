@@ -1,5 +1,6 @@
 import type {
   BoardStructStoreData,
+  BoardStructTemplate,
   BoardToken,
   CcfoliaCharacter,
   ContainerArrangeResult,
@@ -7,6 +8,8 @@ import type {
   ContainerPlacementResult,
   HoveredTokenHit,
   ResolvedBoardStruct,
+  SpawnStructFromTemplateOptions,
+  SpawnStructFromTemplateResult,
   TagQueryOptions,
   TokenTagUpdateOp
 } from "../../utils/types"
@@ -39,7 +42,7 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
     setTimeout(() => {
       window.removeEventListener("message", onMsg)
       reject(new Error(`ccfolia RPC timeout on method: ${method}`))
-    }, method === "messages.getExportData" ? 30000 : 5000)
+    }, method === "messages.getExportData" || method === "structs.spawnStructFromTemplate" ? 30000 : 5000)
   })
 }
 
@@ -311,6 +314,21 @@ export const ccf = {
         "structs.arrangeContainer",
         structId,
         fieldKey,
+        options
+      ),
+    saveStructAsTemplate: (structId: string, templateName?: string) =>
+      ccfoliaRPC<BoardStructTemplate>(
+        "structs.saveStructAsTemplate",
+        structId,
+        templateName
+      ),
+    spawnStructFromTemplate: (
+      templateId: string,
+      options: SpawnStructFromTemplateOptions
+    ) =>
+      ccfoliaRPC<SpawnStructFromTemplateResult>(
+        "structs.spawnStructFromTemplate",
+        templateId,
         options
       ),
     getTokenAtPoint: (clientX: number, clientY: number) =>

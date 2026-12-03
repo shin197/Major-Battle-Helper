@@ -5,7 +5,8 @@ import {
   findAdjacentOverflowSlot,
   findFreeSlotInInnerRect,
   getTokenEffectiveGridRect,
-  mergeContainerLayoutConfig
+  mergeContainerLayoutConfig,
+  roundGridCoord
 } from "~utils/container-layout"
 import { findItemIdFromDom } from "~utils/main/token"
 import {
@@ -27,6 +28,7 @@ import type {
   BoardStructPartValue,
   BoardStructSchema,
   BoardStructStoreData,
+  BoardStructTemplate,
   BoardToken,
   BoardTokenType,
   ContainerArrangeResult,
@@ -37,12 +39,17 @@ import type {
   ResolvedContainerStructHit,
   ResolvedPartItem,
   ResolvedStructPart,
+  SpawnStructFromTemplateOptions,
+  SpawnStructFromTemplateResult,
   StructFieldDef,
+  StructTemplatePartSpec,
+  StructTemplateTokenSnapshot,
   TagQueryOptions,
   TokenTagUpdateOp
 } from "~utils/types"
 
 import { getServices } from "../hijack"
+import { characters } from "./characters"
 import { notes } from "./notes"
 import { tokens } from "./tokens"
 
@@ -81,7 +88,8 @@ function createDefaultStore(): BoardStructStoreData {
     version: 1,
     schemas: JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
     structs: [],
-    registeredTags: []
+    registeredTags: [],
+    templates: []
   }
 }
 
@@ -248,6 +256,71 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function genEntityId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+}
+
+function stripUndefined(obj: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
+function deepClone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val))
+}
+
+function extractTemplateTokenPayload(raw: any, type: BoardTokenType): Record<string, any> {
+  if (type === "roomItem") {
+    return stripUndefined({
+      name: typeof raw.name === "string" ? raw.name : undefined,
+      memo: typeof raw.memo === "string" ? raw.memo : "",
+      imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : undefined,
+      coverImageUrl: typeof raw.coverImageUrl === "string" ? raw.coverImageUrl : undefined,
+      locked: typeof raw.locked === "boolean" ? raw.locked : false,
+      freezed: typeof raw.freezed === "boolean" ? raw.freezed : false,
+      visible: typeof raw.visible === "boolean" ? raw.visible : true,
+      closed: typeof raw.closed === "boolean" ? raw.closed : false,
+      active: typeof raw.active === "boolean" ? raw.active : true
+    })
+  }
+  if (type === "roomMarker") {
+    return stripUndefined({
+      text: typeof raw.text === "string" ? raw.text : "",
+      message: typeof raw.message === "string" ? raw.message : undefined,
+      imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : undefined,
+      locked: typeof raw.locked === "boolean" ? raw.locked : false,
+      freezed: typeof raw.freezed === "boolean" ? raw.freezed : false,
+      color: typeof raw.color === "string" ? raw.color : undefined
+    })
+  }
+  if (type === "roomCharacter") {
+    return stripUndefined({
+      name: typeof raw.name === "string" ? raw.name : "",
+      memo: typeof raw.memo === "string" ? raw.memo : "",
+      color: typeof raw.color === "string" ? raw.color : "#888888",
+      iconUrl: typeof raw.iconUrl === "string" ? raw.iconUrl : undefined,
+      size: typeof raw.size === "number" && raw.size > 0 ? raw.size : 4,
+      status: Array.isArray(raw.status) ? deepClone(raw.status) : [],
+      params: Array.isArray(raw.params) ? deepClone(raw.params) : [],
+      faces: Array.isArray(raw.faces) ? deepClone(raw.faces) : [],
+      commands: typeof raw.commands === "string" ? raw.commands : "",
+      initiative: typeof raw.initiative === "number" ? raw.initiative : 0,
+      secret: typeof raw.secret === "boolean" ? raw.secret : false,
+      invisible: typeof raw.invisible === "boolean" ? raw.invisible : false,
+      hideStatus: typeof raw.hideStatus === "boolean" ? raw.hideStatus : false,
+      active: typeof raw.active === "boolean" ? raw.active : true,
+      externalUrl: typeof raw.externalUrl === "string" ? raw.externalUrl : undefined
+    })
+  }
+  return stripUndefined({
+    name: typeof raw.name === "string" ? raw.name : undefined,
+    imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : undefined
+  })
+}
+
 export const structs = {
   /**
    * 현재 보드 위의 토큰을 정규화된 BoardToken[] 배열로 반환합니다.
@@ -287,7 +360,8 @@ export const structs = {
             ? parsed.schemas
             : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
         structs: Array.isArray(parsed.structs) ? parsed.structs : [],
-        registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : []
+        registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : [],
+        templates: Array.isArray(parsed.templates) ? parsed.templates : []
       }
     } catch (e) {
       console.warn("[MBH Structs] 시나리오 텍스트 파싱 실패, 기본값 사용:", e)
@@ -307,7 +381,8 @@ export const structs = {
         version: data.version || 1,
         schemas: data.schemas || [],
         structs: data.structs || [],
-        registeredTags: Array.isArray(data.registeredTags) ? data.registeredTags : []
+        registeredTags: Array.isArray(data.registeredTags) ? data.registeredTags : [],
+        templates: Array.isArray(data.templates) ? data.templates : []
       },
       null,
       2
@@ -986,6 +1061,385 @@ export const structs = {
       overflowCount: result.overflowCount,
       quantizedAngle: result.geom.quantizedAngle,
       ...(result.geom.nonOrthogonalWarning ? { nonOrthogonalWarning: true } : {})
+    }
+  },
+
+  /**
+   * 기존 구조체의 현재 보드 토큰 구성을 원점(minX, minY) 대비 상대 좌표 스냅샷으로 저장해 템플릿을 생성합니다.
+   */
+  saveStructAsTemplate: async (
+    structId: string,
+    templateName?: string
+  ): Promise<BoardStructTemplate> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === structId)
+    if (!st) {
+      throw new Error(`구조체 '${structId}'를 찾을 수 없습니다.`)
+    }
+
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
+    const fieldKeys: string[] = schema
+      ? schema.fields
+          .filter((f) => (f.targetType || "token") === "token")
+          .map((f) => f.key)
+      : Object.keys(st.parts || {})
+
+    interface RawEntry {
+      fieldKey: string
+      type: BoardTokenType
+      gx: number
+      gy: number
+      width: number
+      height: number
+      z: number
+      angle?: number
+      payload: Record<string, any>
+    }
+
+    const entriesByField = new Map<string, RawEntry[]>()
+    const allEntries: RawEntry[] = []
+
+    for (const fieldKey of fieldKeys) {
+      const refs = normalizePartRefs(st.parts?.[fieldKey])
+      const list: RawEntry[] = []
+      for (const ref of refs) {
+        if (!ref.tokenId) continue
+        const raw = tokens.getById(ref.tokenId)
+        if (!raw) continue
+
+        const type = (raw._type || ref.tokenType || "roomItem") as BoardTokenType
+        const charSize = typeof raw.size === "number" && raw.size > 0 ? raw.size : 4
+        const width =
+          typeof raw.width === "number" && raw.width > 0
+            ? raw.width
+            : type === "roomCharacter"
+              ? charSize
+              : 2
+        const height =
+          typeof raw.height === "number" && raw.height > 0
+            ? raw.height
+            : type === "roomCharacter"
+              ? charSize
+              : 2
+        const rawX = typeof raw.x === "number" ? raw.x : 0
+        const rawY = typeof raw.y === "number" ? raw.y : 0
+        const gx = type === "roomCharacter" ? rawX / GRID_PX : rawX
+        const gy = type === "roomCharacter" ? rawY / GRID_PX : rawY
+        const z =
+          typeof raw.z === "number" ? raw.z : typeof raw.zIndex === "number" ? raw.zIndex : 0
+        const angle = typeof raw.angle === "number" ? raw.angle : undefined
+
+        const entry: RawEntry = {
+          fieldKey,
+          type,
+          gx,
+          gy,
+          width,
+          height,
+          z,
+          angle,
+          payload: extractTemplateTokenPayload(raw, type)
+        }
+        list.push(entry)
+        allEntries.push(entry)
+      }
+      entriesByField.set(fieldKey, list)
+    }
+
+    const minX = allEntries.length > 0 ? Math.min(...allEntries.map((e) => e.gx)) : 0
+    const minY = allEntries.length > 0 ? Math.min(...allEntries.map((e) => e.gy)) : 0
+
+    const parts: StructTemplatePartSpec[] = fieldKeys.map((fieldKey) => {
+      const list = entriesByField.get(fieldKey) || []
+      const hasChar = list.some((e) => e.type === "roomCharacter")
+      const hasCloneable = list.some((e) => e.type === "roomItem" || e.type === "roomMarker")
+      const spawnMode: StructTemplatePartSpec["spawnMode"] = hasChar
+        ? "character_prompt"
+        : hasCloneable
+          ? "clone"
+          : "skip"
+
+      const snapshots: StructTemplateTokenSnapshot[] = list.map((e) =>
+        stripUndefined({
+          type: e.type,
+          dx: roundGridCoord(e.gx - minX),
+          dy: roundGridCoord(e.gy - minY),
+          width: e.width,
+          height: e.height,
+          z: e.z,
+          angle: e.angle,
+          payload: e.payload
+        }) as StructTemplateTokenSnapshot
+      )
+
+      return {
+        fieldKey,
+        spawnMode,
+        tokens: snapshots
+      }
+    })
+
+    const template: BoardStructTemplate = stripUndefined({
+      id: genEntityId("tpl"),
+      name: (templateName || "").trim() || st.name,
+      schemaId: st.schemaId,
+      tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
+      syncMovement: st.syncMovement,
+      containerLayoutOverrides:
+        st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
+          ? deepClone(st.containerLayoutOverrides)
+          : undefined,
+      parts,
+      createdAt: Date.now()
+    }) as BoardStructTemplate
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      templates: [...(storeData.templates || []), template]
+    }
+    await structs.saveStore(nextStore)
+
+    return template
+  },
+
+  /**
+   * 저장된 구조체 템플릿을 지정한 원점(originX, originY, 그리드 단위) 기준으로 보드에 묶음 소환하고
+   * 새 BoardStructInstance를 #MBH_STRUCTS에 자동 등록 및 태그 동기화합니다.
+   */
+  spawnStructFromTemplate: async (
+    templateId: string,
+    options: SpawnStructFromTemplateOptions
+  ): Promise<SpawnStructFromTemplateResult> => {
+    const storeData = structs.loadStore()
+    const tpl = (storeData.templates || []).find((t) => t.id === templateId)
+    if (!tpl) {
+      throw new Error(`템플릿 '${templateId}'를 찾을 수 없습니다.`)
+    }
+
+    const schema = storeData.schemas.find((sc) => sc.id === tpl.schemaId) || null
+    const originX = typeof options?.originX === "number" && Number.isFinite(options.originX) ? options.originX : 0
+    const originY = typeof options?.originY === "number" && Number.isFinite(options.originY) ? options.originY : 0
+
+    const newParts: Record<string, BoardStructPartValue> = {}
+    const createdTokenIds: string[] = []
+    const linkedTokenIds: string[] = []
+    const postPatchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+    for (const partSpec of tpl.parts) {
+      const field = schema?.fields.find((f) => f.key === partSpec.fieldKey)
+      const isMultiple = !!field?.multiple || partSpec.tokens.length > 1
+
+      if (partSpec.spawnMode === "skip" || partSpec.tokens.length === 0) {
+        newParts[partSpec.fieldKey] = isMultiple ? [] : null
+        continue
+      }
+
+      const partRefs: BoardStructPartRef[] = []
+
+      for (const snap of partSpec.tokens) {
+        const gx = roundGridCoord(originX + (typeof snap.dx === "number" ? snap.dx : 0))
+        const gy = roundGridCoord(originY + (typeof snap.dy === "number" ? snap.dy : 0))
+        const payload = snap.payload || {}
+
+        if (snap.type === "roomCharacter") {
+          const choice = options?.characterChoices?.[partSpec.fieldKey] || {
+            mode: partSpec.spawnMode === "clone" ? "clone_new" : "leave_empty"
+          }
+
+          if (choice.mode === "leave_empty") {
+            continue
+          }
+
+          if (choice.mode === "link_existing") {
+            const existingId = choice.existingCharacterId
+            if (!existingId) continue
+            const existingChar = characters.getById(existingId) || tokens.getById(existingId)
+            if (!existingChar) continue
+
+            linkedTokenIds.push(existingId)
+            if (choice.moveExistingToSlot) {
+              postPatchUpdates.push({
+                id: existingId,
+                _type: "roomCharacter",
+                data: {
+                  x: Math.round(gx * GRID_PX),
+                  y: Math.round(gy * GRID_PX)
+                }
+              })
+            }
+
+            partRefs.push({
+              tokenId: existingId,
+              tokenType: "roomCharacter",
+              lastLabel: String(existingChar.name || payload.name || "").trim(),
+              lastImageUrl: existingChar.iconUrl || payload.iconUrl
+            })
+            continue
+          }
+
+          if (choice.mode === "clone_new") {
+            const charCreateData = stripUndefined({
+              name: typeof payload.name === "string" ? payload.name : "",
+              memo: typeof payload.memo === "string" ? payload.memo : "",
+              color: typeof payload.color === "string" ? payload.color : "#888888",
+              iconUrl: typeof payload.iconUrl === "string" ? payload.iconUrl : undefined,
+              size: typeof payload.size === "number" && payload.size > 0 ? payload.size : snap.width || 4,
+              status: Array.isArray(payload.status) ? deepClone(payload.status) : [],
+              params: Array.isArray(payload.params) ? deepClone(payload.params) : [],
+              faces: Array.isArray(payload.faces) ? deepClone(payload.faces) : [],
+              commands: typeof payload.commands === "string" ? payload.commands : "",
+              initiative: typeof payload.initiative === "number" ? payload.initiative : 0,
+              secret: typeof payload.secret === "boolean" ? payload.secret : false,
+              invisible: typeof payload.invisible === "boolean" ? payload.invisible : false,
+              hideStatus: typeof payload.hideStatus === "boolean" ? payload.hideStatus : false,
+              active: typeof payload.active === "boolean" ? payload.active : true,
+              externalUrl: typeof payload.externalUrl === "string" ? payload.externalUrl : undefined,
+              x: Math.round(gx * GRID_PX),
+              y: Math.round(gy * GRID_PX),
+              angle: typeof snap.angle === "number" ? snap.angle : 0
+            })
+
+            const newCharId = await characters.create(charCreateData)
+            if (newCharId) {
+              createdTokenIds.push(newCharId)
+              postPatchUpdates.push({
+                id: newCharId,
+                _type: "roomCharacter",
+                data: stripUndefined({
+                  x: Math.round(gx * GRID_PX),
+                  y: Math.round(gy * GRID_PX),
+                  size: charCreateData.size,
+                  angle: charCreateData.angle,
+                  status: charCreateData.status,
+                  params: charCreateData.params
+                })
+              })
+              partRefs.push({
+                tokenId: newCharId,
+                tokenType: "roomCharacter",
+                lastLabel: charCreateData.name || "",
+                lastImageUrl: charCreateData.iconUrl
+              })
+            }
+            continue
+          }
+        } else if (snap.type === "roomItem") {
+          const itemPayload = stripUndefined({
+            x: gx,
+            y: gy,
+            width: snap.width || 2,
+            height: snap.height || 2,
+            z: typeof snap.z === "number" ? snap.z : 0,
+            angle: typeof snap.angle === "number" ? snap.angle : 0,
+            name: typeof payload.name === "string" ? payload.name : undefined,
+            memo: typeof payload.memo === "string" ? payload.memo : "",
+            imageUrl: typeof payload.imageUrl === "string" ? payload.imageUrl : undefined,
+            coverImageUrl: typeof payload.coverImageUrl === "string" ? payload.coverImageUrl : undefined,
+            locked: typeof payload.locked === "boolean" ? payload.locked : false,
+            freezed: typeof payload.freezed === "boolean" ? payload.freezed : false,
+            visible: typeof payload.visible === "boolean" ? payload.visible : true,
+            closed: typeof payload.closed === "boolean" ? payload.closed : false,
+            active: typeof payload.active === "boolean" ? payload.active : true
+          })
+
+          const newItemId = await tokens.create("roomItem", itemPayload)
+          if (newItemId) {
+            createdTokenIds.push(newItemId)
+            postPatchUpdates.push({
+              id: newItemId,
+              _type: "roomItem",
+              data: itemPayload
+            })
+            const rawLabel = String(payload.memo || payload.name || "").trim()
+            partRefs.push({
+              tokenId: newItemId,
+              tokenType: "roomItem",
+              lastLabel: stripTagsFromText(rawLabel) || rawLabel,
+              lastImageUrl: payload.imageUrl || payload.coverImageUrl
+            })
+          }
+        } else if (snap.type === "roomMarker") {
+          const markerPayload = stripUndefined({
+            x: gx,
+            y: gy,
+            width: snap.width || 2,
+            height: snap.height || 2,
+            z: typeof snap.z === "number" ? snap.z : 0,
+            angle: typeof snap.angle === "number" ? snap.angle : 0,
+            text: typeof payload.text === "string" ? payload.text : "",
+            message: typeof payload.message === "string" ? payload.message : undefined,
+            imageUrl: typeof payload.imageUrl === "string" ? payload.imageUrl : undefined,
+            locked: typeof payload.locked === "boolean" ? payload.locked : false,
+            freezed: typeof payload.freezed === "boolean" ? payload.freezed : false,
+            color: typeof payload.color === "string" ? payload.color : undefined
+          })
+
+          const newMarkerId = await tokens.create("roomMarker", markerPayload)
+          if (newMarkerId) {
+            createdTokenIds.push(newMarkerId)
+            postPatchUpdates.push({
+              id: newMarkerId,
+              _type: "roomMarker",
+              data: markerPayload
+            })
+            const rawLabel = String(payload.text || "").trim()
+            partRefs.push({
+              tokenId: newMarkerId,
+              tokenType: "roomMarker",
+              lastLabel: stripTagsFromText(rawLabel) || rawLabel,
+              lastImageUrl: payload.imageUrl
+            })
+          }
+        }
+      }
+
+      newParts[partSpec.fieldKey] = isMultiple ? partRefs : partRefs[0] || null
+    }
+
+    if (postPatchUpdates.length > 0) {
+      await tokens.patchBulk(postPatchUpdates)
+    }
+
+    const sameSchemaCount = storeData.structs.filter((s) => s.schemaId === tpl.schemaId).length
+    const newStruct: BoardStructInstance = stripUndefined({
+      id: genEntityId("struct"),
+      schemaId: tpl.schemaId,
+      name: (options?.name || "").trim() || `${tpl.name} ${sameSchemaCount + 1}`,
+      parts: newParts,
+      tags: Array.isArray(tpl.tags) && tpl.tags.length > 0 ? [...tpl.tags] : undefined,
+      syncMovement: tpl.syncMovement,
+      containerLayoutOverrides:
+        tpl.containerLayoutOverrides && Object.keys(tpl.containerLayoutOverrides).length > 0
+          ? deepClone(tpl.containerLayoutOverrides)
+          : undefined,
+      updatedAt: Date.now()
+    }) as BoardStructInstance
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      structs: [...storeData.structs, newStruct]
+    }
+    await structs.saveStore(nextStore)
+
+    // 템플릿에 태그가 있고 applyTags !== false인 경우 즉시 구조체->소속 파츠 단방향 태그 동기화 적용
+    const allTargetIds = Array.from(new Set([...createdTokenIds, ...linkedTokenIds]))
+    if (tpl.tags && tpl.tags.length > 0 && options?.applyTags !== false && allTargetIds.length > 0) {
+      // 새로 생성된 토큰이 Redux 스냅샷에 반영될 때까지 짧게 대기
+      for (let attempt = 0; attempt < 15; attempt++) {
+        const allReady = allTargetIds.every((id) => !!tokens.getById(id))
+        if (allReady) break
+        await sleep(40)
+      }
+      await structs.syncStructTagsToTokens(newStruct.id, {
+        tagsToAdd: tpl.tags,
+        targetTokenIds: allTargetIds
+      })
+    }
+
+    return {
+      structId: newStruct.id,
+      createdTokenIds,
+      linkedTokenIds
     }
   },
 
