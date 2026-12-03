@@ -144,6 +144,41 @@ export interface TokenTagUpdateOp {
   rename?: { oldTag: string; newTag: string }
 }
 
+export interface ContainerLayoutConfig {
+  /** 최대 수용 개수 (0 또는 미지정 시 물리 면적이 허용하는 만큼 무제한) */
+  maxItems?: number
+  /** 컨테이너 로컬 기준 상/좌/우/하 여백 (그리드 단위, 소수점 허용 예: 0.5, 1) */
+  offsetTop?: number
+  offsetLeft?: number
+  offsetRight?: number
+  offsetBottom?: number
+  /** 배치되는 자식 토큰 간의 가로/세로 간격 (그리드 단위, 기본 0) */
+  gapX?: number
+  gapY?: number
+  /** 기본 채움 진행 순서 (로컬 회전 0° 기준) */
+  flow?: "row" | "col"
+  /** 공간/최대 개수 초과 시 동작: "reject"(배치 거부) | "adjacent"(컨테이너 인접 바깥 이어배치) */
+  overflowPolicy?: "reject" | "adjacent"
+}
+
+export interface ContainerPlacementResult {
+  placed: boolean
+  /** 토큰에 적용된(또는 현재) 좌표 (roomCharacter는 px, 그 외는 그리드 단위) */
+  x: number
+  y: number
+  overflowed: boolean
+  reason?: string
+  quantizedAngle: 0 | 90 | 180 | 270
+  nonOrthogonalWarning?: boolean
+}
+
+export interface ContainerArrangeResult {
+  arrangedCount: number
+  overflowCount: number
+  quantizedAngle: 0 | 90 | 180 | 270
+  nonOrthogonalWarning?: boolean
+}
+
 export interface StructFieldDef {
   key: string
   label: string
@@ -156,6 +191,8 @@ export interface StructFieldDef {
   containerTargetType?: "token" | "struct"
   /** containerTargetType === "struct" 일 때 필터링할 구조체 스키마 ID (빈 문자열/미지정 시 전체 스키마) */
   containerTargetSchemaId?: string
+  /** 컨테이너 내부 정밀 배치/재정렬 규칙 */
+  containerLayout?: ContainerLayoutConfig
   multiple?: boolean
   optional?: boolean
 }
@@ -187,6 +224,8 @@ export interface BoardStructInstance {
   tags?: string[]
   /** true이면 소속 토큰 중 하나가 이동할 때 나머지 소속 토큰도 동일한 변위로 함께 이동 */
   syncMovement?: boolean
+  /** 인스턴스별 컨테이너 레이아웃 오버라이드 (fieldKey -> ContainerLayoutConfig) */
+  containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
   updatedAt?: number
 }
 

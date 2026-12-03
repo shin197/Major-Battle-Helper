@@ -1,3 +1,12 @@
+import {
+  computeContainerArrangement,
+  computeContainerGeometry,
+  effectiveGridTopLeftToTokenCoords,
+  findAdjacentOverflowSlot,
+  findFreeSlotInInnerRect,
+  getTokenEffectiveGridRect,
+  mergeContainerLayoutConfig
+} from "~utils/container-layout"
 import { findItemIdFromDom } from "~utils/main/token"
 import {
   addTagsToText,
@@ -20,6 +29,9 @@ import type {
   BoardStructStoreData,
   BoardToken,
   BoardTokenType,
+  ContainerArrangeResult,
+  ContainerLayoutConfig,
+  ContainerPlacementResult,
   HoveredTokenHit,
   ResolvedBoardStruct,
   ResolvedContainerStructHit,
@@ -204,9 +216,9 @@ function isChildInsideContainer(
     return cx >= cRect.left && cx <= cRect.right && cy >= cRect.top && cy <= cRect.bottom
   }
 
-  // 2) Fallback: 통일된 그리드 좌표계 기준 판정
-  const cBounds = getTokenGridBounds(container)
-  const b = getTokenGridBounds(cand)
+  // 2) Fallback: 통일된 그리드 좌표계 기준 판정 (90° 회전 중심 피벗 반영)
+  const cBounds = getTokenEffectiveGridRect(container)
+  const b = getTokenEffectiveGridRect(cand)
   if (b.width > cBounds.width * 1.08 || b.height > cBounds.height * 1.08) {
     return false
   }
@@ -787,6 +799,194 @@ export const structs = {
     }))
 
     return structs.updateTokensTags(ops)
+  },
+
+  /**
+   * 지정된 컨테이너 슬롯 내부(90° 회전·여백·간격·최대 개수 반영)의 빈 칸에 토큰을 자동 배치합니다.
+   */
+  placeInContainer: async (
+    structId: string,
+    fieldKey: string,
+    tokenId: string,
+    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+  ): Promise<ContainerPlacementResult> => {
+    const resolved = structs.resolveStruct(structId)
+    if (!resolved) {
+      return {
+        placed: false,
+        x: 0,
+        y: 0,
+        overflowed: false,
+        reason: "대상 구조체를 찾을 수 없습니다.",
+        quantizedAngle: 0
+      }
+    }
+
+    const part = resolved.parts[fieldKey]
+    if (!part || !part.field.isContainer) {
+      return {
+        placed: false,
+        x: 0,
+        y: 0,
+        overflowed: false,
+        reason: `'${fieldKey}' 필드는 컨테이너 슬롯이 아닙니다.`,
+        quantizedAngle: 0
+      }
+    }
+
+    const idx = typeof options?.itemIndex === "number" ? options.itemIndex : 0
+    const activeItems = part.items.filter((it) => it.status === "active" && it.token)
+    const targetItem =
+      part.items[idx]?.status === "active" && part.items[idx]?.token
+        ? part.items[idx]
+        : activeItems[0]
+
+    if (!targetItem?.token) {
+      return {
+        placed: false,
+        x: 0,
+        y: 0,
+        overflowed: false,
+        reason: "활성화된 컨테이너 토큰이 없습니다.",
+        quantizedAngle: 0
+      }
+    }
+
+    const rawTarget = tokens.getById(tokenId)
+    if (!rawTarget) {
+      return {
+        placed: false,
+        x: 0,
+        y: 0,
+        overflowed: false,
+        reason: "배치할 토큰을 찾을 수 없습니다.",
+        quantizedAngle: 0
+      }
+    }
+
+    const targetToken = normalizeToken(rawTarget)
+    const cfg = mergeContainerLayoutConfig(
+      part.field.containerLayout,
+      resolved.struct.containerLayoutOverrides?.[fieldKey],
+      options?.layoutOverride
+    )
+
+    const geom = computeContainerGeometry(targetItem.token, cfg)
+    const targetEff = getTokenEffectiveGridRect(targetToken)
+    const otherChildren = targetItem.children.filter((c) => c.id !== targetToken.id)
+    const exceededMaxItems = cfg.maxItems > 0 && otherChildren.length >= cfg.maxItems
+
+    if (!exceededMaxItems) {
+      const occupiedInside = otherChildren.map((ch) => getTokenEffectiveGridRect(ch))
+      const slot = findFreeSlotInInnerRect(geom, targetEff.width, targetEff.height, occupiedInside)
+      if (slot) {
+        const coords = effectiveGridTopLeftToTokenCoords(targetToken, slot.left, slot.top)
+        await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+        return {
+          placed: true,
+          x: coords.x,
+          y: coords.y,
+          overflowed: false,
+          quantizedAngle: geom.quantizedAngle,
+          ...(geom.nonOrthogonalWarning ? { nonOrthogonalWarning: true } : {})
+        }
+      }
+    }
+
+    const reason = exceededMaxItems
+      ? `컨테이너 최대 수용 개수(${cfg.maxItems}개)를 초과했습니다.`
+      : "컨테이너 내부에 빈 슬롯 공간이 부족합니다."
+
+    if (cfg.overflowPolicy === "adjacent") {
+      const visibleOthers = structs
+        .getNormalizedTokens(false)
+        .filter((t) => t.id !== targetToken.id && t.id !== targetItem.token!.id)
+        .map((t) => getTokenEffectiveGridRect(t))
+      const adjSlot = findAdjacentOverflowSlot(
+        geom,
+        targetEff.width,
+        targetEff.height,
+        visibleOthers
+      )
+      const coords = effectiveGridTopLeftToTokenCoords(targetToken, adjSlot.left, adjSlot.top)
+      await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+      return {
+        placed: true,
+        x: coords.x,
+        y: coords.y,
+        overflowed: true,
+        reason,
+        quantizedAngle: geom.quantizedAngle,
+        ...(geom.nonOrthogonalWarning ? { nonOrthogonalWarning: true } : {})
+      }
+    }
+
+    return {
+      placed: false,
+      x: targetToken.x,
+      y: targetToken.y,
+      overflowed: true,
+      reason,
+      quantizedAngle: geom.quantizedAngle,
+      ...(geom.nonOrthogonalWarning ? { nonOrthogonalWarning: true } : {})
+    }
+  },
+
+  /**
+   * 컨테이너 내부의 모든 자식 토큰을 여백·간격·진행 방향·90° 회전에 맞춰 일괄 재정렬합니다.
+   */
+  arrangeContainer: async (
+    structId: string,
+    fieldKey: string,
+    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+  ): Promise<ContainerArrangeResult> => {
+    const resolved = structs.resolveStruct(structId)
+    if (!resolved) {
+      return { arrangedCount: 0, overflowCount: 0, quantizedAngle: 0 }
+    }
+
+    const part = resolved.parts[fieldKey]
+    if (!part || !part.field.isContainer) {
+      return { arrangedCount: 0, overflowCount: 0, quantizedAngle: 0 }
+    }
+
+    const idx = typeof options?.itemIndex === "number" ? options.itemIndex : 0
+    const activeItems = part.items.filter((it) => it.status === "active" && it.token)
+    const targetItem =
+      part.items[idx]?.status === "active" && part.items[idx]?.token
+        ? part.items[idx]
+        : activeItems[0]
+
+    if (!targetItem?.token) {
+      return { arrangedCount: 0, overflowCount: 0, quantizedAngle: 0 }
+    }
+
+    const cfg = mergeContainerLayoutConfig(
+      part.field.containerLayout,
+      resolved.struct.containerLayoutOverrides?.[fieldKey],
+      options?.layoutOverride
+    )
+
+    const result = computeContainerArrangement(targetItem.token, targetItem.children, cfg)
+
+    const updates = result.placements
+      .filter((p) => p.token.x !== p.x || p.token.y !== p.y)
+      .map((p) => ({
+        id: p.token.id,
+        _type: p.token.type,
+        data: { x: p.x, y: p.y }
+      }))
+
+    if (updates.length > 0) {
+      await tokens.patchBulk(updates)
+    }
+
+    return {
+      arrangedCount: result.arrangedCount,
+      overflowCount: result.overflowCount,
+      quantizedAngle: result.geom.quantizedAngle,
+      ...(result.geom.nonOrthogonalWarning ? { nonOrthogonalWarning: true } : {})
+    }
   },
 
   /**

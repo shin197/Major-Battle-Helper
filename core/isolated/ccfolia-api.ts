@@ -2,6 +2,9 @@ import type {
   BoardStructStoreData,
   BoardToken,
   CcfoliaCharacter,
+  ContainerArrangeResult,
+  ContainerLayoutConfig,
+  ContainerPlacementResult,
   HoveredTokenHit,
   ResolvedBoardStruct,
   TagQueryOptions,
@@ -286,6 +289,30 @@ export const ccf = {
         targetTokenIds?: string[]
       }
     ) => ccfoliaRPC<{ updatedCount: number }>("structs.syncStructTagsToTokens", structId, options),
+    placeInContainer: (
+      structId: string,
+      fieldKey: string,
+      tokenId: string,
+      options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    ) =>
+      ccfoliaRPC<ContainerPlacementResult>(
+        "structs.placeInContainer",
+        structId,
+        fieldKey,
+        tokenId,
+        options
+      ),
+    arrangeContainer: (
+      structId: string,
+      fieldKey: string,
+      options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    ) =>
+      ccfoliaRPC<ContainerArrangeResult>(
+        "structs.arrangeContainer",
+        structId,
+        fieldKey,
+        options
+      ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }
