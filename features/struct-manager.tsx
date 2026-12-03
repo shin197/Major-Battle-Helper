@@ -65,6 +65,12 @@ const ALL_TOKEN_TYPES: BoardTokenType[] = [
 // 퍼즐 모양 SVG (MUI 24x24 아이콘 규격)
 const PUZZLE_SVG = `<svg class="MuiSvgIcon-root MuiSvgIcon-fontSizeMedium" focusable="false" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>`
 
+const GROUP_SCHEMA_ID = "schema_group"
+
+function isLockedSchema(schemaId?: string | null): boolean {
+  return schemaId === GROUP_SCHEMA_ID
+}
+
 function genId(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 }
@@ -359,6 +365,7 @@ const MODAL_CSS = `
 .mb-st-btn-pick:hover{background:rgba(14,165,233,.28)}
 .mb-st-input,.mb-st-select{background:#11141a;border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:7px 10px;color:#f3f4f6;font-size:13px;outline:none;box-sizing:border-box}
 .mb-st-input:focus,.mb-st-select:focus{border-color:#60a5fa}
+.mb-st-input:disabled,.mb-st-select:disabled{opacity:.62;cursor:not-allowed}
 .mb-st-card{background:#20242e;border:1px solid rgba(255,255,255,.08);border-radius:9px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
 .mb-st-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(255,255,255,.08);color:#d1d5db}
 .mb-st-badge-warn{background:rgba(245,158,11,.18);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}
@@ -1082,6 +1089,7 @@ function StructManagerApp() {
     updater: (sc: BoardStructSchema) => BoardStructSchema,
     reResolve = false
   ) => {
+    if (isLockedSchema(schemaId)) return
     setStoreData((prev) => {
       let updatedSchema: BoardStructSchema | null = null
       const nextSchemas = prev.schemas.map((sc) => {
@@ -1124,8 +1132,8 @@ function StructManagerApp() {
   }
 
   const handleDeleteSchema = async (schemaId: string) => {
-    if (storeData.schemas.length <= 1) {
-      showToast("❗ 최소 1개 이상의 스키마가 필요합니다.")
+    if (isLockedSchema(schemaId)) {
+      showToast("❗ 기본 '그룹' 스키마는 삭제할 수 없습니다.")
       return
     }
     const targetSchema = storeData.schemas.find((s) => s.id === schemaId)
@@ -3430,13 +3438,30 @@ function StructManagerApp() {
               </button>
               {storeData.schemas.map((sc) => {
                 const usedCount = storeData.structs.filter((s) => s.schemaId === sc.id).length
+                const locked = isLockedSchema(sc.id)
                 return (
                   <button
                     key={sc.id}
                     className={`mb-st-list-item ${sc.id === selectedSchemaId ? "active" : ""}`}
                     onClick={() => setSelectedSchemaId(sc.id)}
                   >
-                    <div style={{ fontWeight: 700, fontSize: "13.5px" }}>{sc.name}</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <span style={{ fontWeight: 700, fontSize: "13.5px" }}>{sc.name}</span>
+                      {locked && (
+                        <span
+                          className="mb-st-badge"
+                          style={{
+                            fontSize: "10px",
+                            padding: "1px 6px",
+                            color: "#cbd5e1",
+                            background: "rgba(148,163,184,.16)",
+                            border: "1px solid rgba(148,163,184,.3)"
+                          }}
+                        >
+                          🔒 고정
+                        </span>
+                      )}
+                    </div>
                     <div style={{ fontSize: "11px", color: "#94a3b8" }}>
                       필드 {sc.fields.length}개 · 사용 구조체 {usedCount}개
                     </div>
@@ -3450,12 +3475,30 @@ function StructManagerApp() {
                 <div style={{ color: "#64748b", fontSize: "13px", margin: "auto" }}>
                   왼쪽에서 스키마를 선택해주세요.
                 </div>
-              ) : (
+              ) : (() => {
+                const schemaLocked = isLockedSchema(selectedSchema.id)
+                return (
                 <>
+                  {schemaLocked && (
+                    <div
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: "8px",
+                        background: "rgba(148,163,184,.1)",
+                        border: "1px solid rgba(148,163,184,.28)",
+                        fontSize: "12px",
+                        color: "#cbd5e1",
+                        lineHeight: 1.45
+                      }}
+                    >
+                      🔒 <b>&apos;그룹&apos;</b>은 우클릭 <b>그룹으로 묶기</b>에 사용되는 고정 기본 스키마입니다. 내부 구성이나 옵션을 수정하거나 삭제할 수 없습니다.
+                    </div>
+                  )}
+
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr auto",
+                      gridTemplateColumns: schemaLocked ? "1fr" : "1fr auto",
                       gap: "10px",
                       alignItems: "end"
                     }}
@@ -3474,6 +3517,7 @@ function StructManagerApp() {
                       <input
                         className="mb-st-input"
                         style={{ width: "100%" }}
+                        disabled={schemaLocked}
                         value={selectedSchema.name}
                         onChange={(e) =>
                           updateSchemaDraft(selectedSchema.id, (sc) => ({
@@ -3483,12 +3527,14 @@ function StructManagerApp() {
                         }
                       />
                     </div>
-                    <button
-                      className="mb-st-btn mb-st-btn-danger"
-                      onClick={() => handleDeleteSchema(selectedSchema.id)}
-                    >
-                      스키마 삭제
-                    </button>
+                    {!schemaLocked && (
+                      <button
+                        className="mb-st-btn mb-st-btn-danger"
+                        onClick={() => handleDeleteSchema(selectedSchema.id)}
+                      >
+                        스키마 삭제
+                      </button>
+                    )}
                   </div>
 
                   <div>
@@ -3505,6 +3551,7 @@ function StructManagerApp() {
                     <input
                       className="mb-st-input"
                       style={{ width: "100%" }}
+                      disabled={schemaLocked}
                       value={selectedSchema.description || ""}
                       onChange={(e) =>
                         updateSchemaDraft(selectedSchema.id, (sc) => ({
@@ -3523,7 +3570,8 @@ function StructManagerApp() {
                       gap: "8px",
                       padding: "8px 11px",
                       borderRadius: "8px",
-                      cursor: "pointer",
+                      cursor: schemaLocked ? "not-allowed" : "pointer",
+                      opacity: schemaLocked ? 0.72 : 1,
                       background: selectedSchema.defaultSyncMovement
                         ? "rgba(52,211,153,.09)"
                         : "rgba(255,255,255,.03)",
@@ -3536,6 +3584,7 @@ function StructManagerApp() {
                   >
                     <input
                       type="checkbox"
+                      disabled={schemaLocked}
                       checked={!!selectedSchema.defaultSyncMovement}
                       onChange={(e) =>
                         updateSchemaDraft(selectedSchema.id, (sc) => ({
@@ -3561,33 +3610,38 @@ function StructManagerApp() {
                     }}
                   >
                     <span style={{ fontSize: "13px", fontWeight: 700, color: "#cbd5e1" }}>
-                      구성 필드 (파츠) 정의 — 편집 시 해당 스키마의 모든 구조체에 자동 반영됩니다
+                      {schemaLocked
+                        ? "구성 필드 (파츠) — 기본 그룹 스키마는 읽기 전용입니다"
+                        : "구성 필드 (파츠) 정의 — 편집 시 해당 스키마의 모든 구조체에 자동 반영됩니다"}
                     </span>
-                    <button
-                      className="mb-st-btn"
-                      onClick={() =>
-                        updateSchemaDraft(selectedSchema.id, (sc) => ({
-                          ...sc,
-                          fields: [
-                            ...sc.fields,
-                            {
-                              key: genId("field"),
-                              label: `파츠 ${sc.fields.length + 1}`,
-                              targetType: "token",
-                              isContainer: false,
-                              multiple: false
-                            }
-                          ]
-                        }))
-                      }
-                    >
-                      + 필드 추가
-                    </button>
+                    {!schemaLocked && (
+                      <button
+                        className="mb-st-btn"
+                        onClick={() =>
+                          updateSchemaDraft(selectedSchema.id, (sc) => ({
+                            ...sc,
+                            fields: [
+                              ...sc.fields,
+                              {
+                                key: genId("field"),
+                                label: `파츠 ${sc.fields.length + 1}`,
+                                targetType: "token",
+                                isContainer: false,
+                                multiple: false
+                              }
+                            ]
+                          }))
+                        }
+                      >
+                        + 필드 추가
+                      </button>
+                    )}
                   </div>
 
                   {selectedSchema.fields.map((field, idx) => {
                     const targetType = field.targetType || "token"
                     const patchField = (patch: Partial<StructFieldDef>, reResolve = false) => {
+                      if (schemaLocked) return
                       updateSchemaDraft(
                         selectedSchema.id,
                         (sc) => ({
@@ -3603,7 +3657,7 @@ function StructManagerApp() {
                         <div
                           style={{
                             display: "grid",
-                            gridTemplateColumns: "1.3fr 1fr auto",
+                            gridTemplateColumns: schemaLocked ? "1.3fr 1fr" : "1.3fr 1fr auto",
                             gap: "8px",
                             alignItems: "end"
                           }}
@@ -3622,6 +3676,7 @@ function StructManagerApp() {
                             <input
                               className="mb-st-input"
                               style={{ width: "100%" }}
+                              disabled={schemaLocked}
                               value={field.label}
                               onChange={(e) => patchField({ label: e.target.value })}
                               placeholder="예: 버프 슬롯, 지형 패널, 소속 진영"
@@ -3642,6 +3697,7 @@ function StructManagerApp() {
                             <select
                               className="mb-st-select"
                               style={{ width: "100%" }}
+                              disabled={schemaLocked}
                               value={targetType}
                               onChange={(e) => {
                                 const nextType = e.target.value as "token" | "struct"
@@ -3659,21 +3715,23 @@ function StructManagerApp() {
                             </select>
                           </div>
 
-                          <button
-                            className="mb-st-btn mb-st-btn-danger"
-                            onClick={() =>
-                              updateSchemaDraft(
-                                selectedSchema.id,
-                                (sc) => ({
-                                  ...sc,
-                                  fields: sc.fields.filter((_, i) => i !== idx)
-                                }),
-                                true
-                              )
-                            }
-                          >
-                            삭제
-                          </button>
+                          {!schemaLocked && (
+                            <button
+                              className="mb-st-btn mb-st-btn-danger"
+                              onClick={() =>
+                                updateSchemaDraft(
+                                  selectedSchema.id,
+                                  (sc) => ({
+                                    ...sc,
+                                    fields: sc.fields.filter((_, i) => i !== idx)
+                                  }),
+                                  true
+                                )
+                              }
+                            >
+                              삭제
+                            </button>
+                          )}
                         </div>
 
                         <div
@@ -3683,7 +3741,8 @@ function StructManagerApp() {
                             alignItems: "center",
                             gap: "14px",
                             fontSize: "12px",
-                            marginTop: "2px"
+                            marginTop: "2px",
+                            opacity: schemaLocked ? 0.72 : 1
                           }}
                         >
                           <label
@@ -3691,12 +3750,13 @@ function StructManagerApp() {
                               display: "flex",
                               alignItems: "center",
                               gap: "5px",
-                              cursor: "pointer",
+                              cursor: schemaLocked ? "not-allowed" : "pointer",
                               color: "#cbd5e1"
                             }}
                           >
                             <input
                               type="checkbox"
+                              disabled={schemaLocked}
                               checked={!!field.multiple}
                               onChange={(e) => patchField({ multiple: e.target.checked }, true)}
                             />
@@ -3709,12 +3769,13 @@ function StructManagerApp() {
                                 display: "flex",
                                 alignItems: "center",
                                 gap: "5px",
-                                cursor: "pointer",
+                                cursor: schemaLocked ? "not-allowed" : "pointer",
                                 color: "#cbd5e1"
                               }}
                             >
                               <input
                                 type="checkbox"
+                                disabled={schemaLocked}
                                 checked={!!field.isContainer}
                                 onChange={(e) =>
                                   patchField(
@@ -3745,6 +3806,7 @@ function StructManagerApp() {
                               <select
                                 className="mb-st-select"
                                 style={{ fontSize: "12px", padding: "4px 8px" }}
+                                disabled={schemaLocked}
                                 value={field.targetSchemaId || ""}
                                 onChange={(e) =>
                                   patchField({ targetSchemaId: e.target.value || undefined }, true)
@@ -3789,6 +3851,7 @@ function StructManagerApp() {
                               <select
                                 className="mb-st-select"
                                 style={{ fontSize: "12px", padding: "4px 8px" }}
+                                disabled={schemaLocked}
                                 value={field.containerTargetType || "token"}
                                 onChange={(e) =>
                                   patchField(
@@ -3811,6 +3874,7 @@ function StructManagerApp() {
                                   <select
                                     className="mb-st-select"
                                     style={{ fontSize: "12px", padding: "4px 8px" }}
+                                    disabled={schemaLocked}
                                     value={field.containerTargetSchemaId || ""}
                                     onChange={(e) =>
                                       patchField(
@@ -3856,12 +3920,13 @@ function StructManagerApp() {
                                       alignItems: "center",
                                       gap: "4px",
                                       fontSize: "11.5px",
-                                      cursor: "pointer",
+                                      cursor: schemaLocked ? "not-allowed" : "pointer",
                                       color: checked ? TOKEN_TYPE_COLORS[tp] : "#64748b"
                                     }}
                                   >
                                     <input
                                       type="checkbox"
+                                      disabled={schemaLocked}
                                       checked={checked}
                                       onChange={(e) => {
                                         const base =
@@ -3893,7 +3958,8 @@ function StructManagerApp() {
                     )
                   })}
                 </>
-              )}
+                )
+              })()}
             </div>
           </div>
         ) : viewMode === "batch-tags" ? (
