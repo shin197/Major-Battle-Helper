@@ -320,6 +320,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
       if (owners.length > 0) {
         const primary = owners[0]
         const meta = EXTENSION_OBJECT_META_MAP[primary.kind] || EXTENSION_OBJECT_META_MAP.custom
+        const typeLabel = meta.shortLabel
 
         if (primary.isContainer) {
           items.push(
@@ -327,7 +328,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
               try {
                 const res = await ccf.structs.arrangeContainer(primary.structId, primary.fieldKey)
                 if (res.arrangedCount === 0 && res.overflowCount === 0) {
-                  showToast("\u{2139}\u{FE0F} 컨테이너 내부에 정렬할 토큰이 없습니다.")
+                  showToast("\u{2139}\u{FE0F} 트레이 내부에 정렬할 토큰이 없습니다.")
                 } else {
                   const overflowText = res.overflowCount > 0 ? ` · 초과 ${res.overflowCount}개` : ""
                   showToast(
@@ -343,32 +344,32 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
         if (primary.kind === "floating_text") {
           items.push(
-            createBtn("\u{1F4AC} 플로팅 텍스트 문구 수정...", async () => {
+            createBtn("\u{1F4AC} 라벨 문구 수정...", async () => {
               try {
                 const raw = await ccf.tokens.getById(tokenId)
                 const curText = typeof raw?.ownerName === "string" ? raw.ownerName : ""
                 const nextInput = prompt(
-                  `[${primary.name}] 표시할 한 줄 문구를 입력하세요.\n(비워두고 확인을 누르면 텍스트가 제거됩니다.)`,
+                  `[라벨] 표시할 한 줄 문구를 입력하세요.\n(비워두고 확인을 누르면 라벨이 제거됩니다.)`,
                   curText
                 )
                 if (nextInput === null) return
                 const res = await ccf.structs.setFloatingText(primary.structId, nextInput)
                 if (!res.ok) {
-                  showToast(`\u{2757} ${res.reason || "플로팅 텍스트 변경 실패"}`)
+                  showToast(`\u{2757} ${res.reason || "라벨 변경 실패"}`)
                 } else if (res.ownerName) {
                   showToast(`\u{1F4AC} '${res.ownerName}'`)
                 } else {
-                  showToast("플로팅 텍스트를 비웠습니다.")
+                  showToast("라벨 문구를 비웠습니다.")
                 }
               } catch (err: any) {
-                showToast(`\u{2757} 플로팅 텍스트 변경 실패: ${err?.message || "오류"}`)
+                showToast(`\u{2757} 라벨 변경 실패: ${err?.message || "오류"}`)
               }
             })
           )
         }
 
         items.push(
-          createBtn(`${meta.icon} '${primary.name}' 편집...`, async () => {
+          createBtn(`${meta.icon} ${typeLabel} 편집...`, async () => {
             openExtensionObjectEditor(primary.structId)
           })
         )
@@ -386,7 +387,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
               createBtn("타겟에서 떼어내기", async () => {
                 try {
                   await ccf.structs.attachOverlayToTarget(primary.structId, null)
-                  showToast(`'${primary.name}' 스티커를 타겟에서 떼어냈습니다.`)
+                  showToast("타겟에서 스티커를 떼어냈습니다.")
                 } catch (err: any) {
                   showToast(`\u{2757} 부착 해제 실패: ${err?.message || "오류"}`)
                 }
@@ -396,36 +397,36 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
 
         items.push(
-          createBtn(`\u{1F513} '${primary.name}' 연결 해제`, async () => {
+          createBtn(`\u{1F513} ${typeLabel} 연결 해제`, async () => {
             if (
               !confirm(
-                `'${primary.name}' 오브젝트 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
+                `${typeLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
               )
             ) {
               return
             }
             try {
               await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
-              showToast(`\u{1F513} '${primary.name}' 연결을 해제했습니다.`)
+              showToast(`\u{1F513} ${typeLabel} 연결을 해제했습니다.`)
             } catch (err: any) {
               showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
             }
           })
         )
       } else if (selectType === "item") {
-        // 스크린 패널: 컨테이너, 플로팅 텍스트, 스티커 (+ 커스텀 스키마 존재 시)
+        // 스크린 패널: 트레이, 라벨, 스티커 (+ 커스텀 스키마 존재 시)
         const subEntries: Array<
           | { kind: "item"; label: string; onClick: () => Promise<void> }
           | { kind: "divider" }
         > = [
             {
               kind: "item",
-              label: "\u{1F4E5} 컨테이너",
+              label: "\u{1F4E5} 트레이",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "container")
             },
             {
               kind: "item",
-              label: "\u{1F4AC} 플로팅 텍스트",
+              label: "\u{1F4AC} 라벨",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "floating_text")
             },
             {
@@ -446,14 +447,14 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
         items.push(createSubmenuBtn("확장 오브젝트로...", subEntries))
       } else if (selectType === "marker") {
-        // 마커 패널: 컨테이너, 스티커 (+ 커스텀 스키마 존재 시)
+        // 마커 패널: 트레이, 스티커 (+ 커스텀 스키마 존재 시)
         const subEntries: Array<
           | { kind: "item"; label: string; onClick: () => Promise<void> }
           | { kind: "divider" }
         > = [
             {
               kind: "item",
-              label: "\u{1F4E5} 컨테이너",
+              label: "\u{1F4E5} 트레이",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "container")
             },
             {

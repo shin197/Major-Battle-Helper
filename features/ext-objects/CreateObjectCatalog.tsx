@@ -132,7 +132,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const containerCount = existingStructs.filter(
     (s) => s.schemaId === BUILTIN_CONTAINER_SCHEMA_ID || s.kind === "container"
   ).length
-  const [containerName, setContainerName] = useState(`스냅 트레이 ${containerCount + 1}`)
+  const [containerName, setContainerName] = useState(`트레이 ${containerCount + 1}`)
   const [containerSourceMode, setContainerSourceMode] = useState<"existing" | "spawn_new">(
     preselectedTokens.some((t) => t.type === "roomItem" || t.type === "roomMarker")
       ? "existing"
@@ -178,7 +178,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const floatingTextCount = existingStructs.filter(
     (s) => s.schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID || s.kind === "floating_text"
   ).length
-  const [ftName, setFtName] = useState(`플로팅 텍스트 ${floatingTextCount + 1}`)
+  const [ftName, setFtName] = useState(`라벨 ${floatingTextCount + 1}`)
   const [ftSourceMode, setFtSourceMode] = useState<"existing" | "spawn_new">(
     preselectedTokens.some((t) => t.type === "roomItem") ? "existing" : "spawn_new"
   )
@@ -218,7 +218,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
         setFtInitialText(firstRoomItem.ownerName)
       }
       if (firstRoomItem.label) {
-        setFtName(`${firstRoomItem.label} 텍스트`)
+        setFtName(`${firstRoomItem.label} 라벨`)
       }
     }
   }, [defaultKind, preselectedTokens])
@@ -477,7 +477,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
         </div>
       )}
 
-      {/* 컨테이너 생성 폼 */}
+      {/* 트레이 생성 폼 */}
       {selectedKind === "container" && (
         <div className="mb-st-card" style={{ gap: "10px", borderColor: "rgba(52,211,153,.38)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr", gap: "10px" }}>
@@ -660,7 +660,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
               disabled={isSaving || (containerSourceMode === "existing" && !containerToken)}
               onClick={() =>
                 void onCreateContainer({
-                  name: containerName.trim() || `스냅 트레이 ${containerCount + 1}`,
+                  name: containerName.trim() || `트레이 ${containerCount + 1}`,
                   panelToken: containerSourceMode === "existing" ? containerToken || undefined : undefined,
                   spawnNewPanel:
                     containerSourceMode === "spawn_new"
@@ -677,7 +677,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 })
               }
             >
-              {containerSourceMode === "spawn_new" ? "이미지 선택 후 트레이 생성..." : "스냅 트레이 생성"}
+              {containerSourceMode === "spawn_new" ? "이미지 선택 후 트레이 생성..." : "트레이 생성"}
             </button>
           </div>
         </div>
@@ -912,7 +912,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
         </div>
       )}
 
-      {/* 플로팅 텍스트 생성 폼 */}
+      {/* 라벨 생성 폼 */}
       {selectedKind === "floating_text" && (
         <div className="mb-st-card" style={{ gap: "10px", borderColor: "rgba(253,224,71,.38)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: "10px" }}>
@@ -930,7 +930,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
             </div>
             <div>
               <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
-                초기 플로팅 텍스트 (한 줄)
+                초기 라벨 문구 (한 줄)
               </label>
               <input
                 className="mb-st-input"
@@ -1039,7 +1039,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                     }
                   }}
                 >
-                  <option value="">-- 플로팅 텍스트를 띄울 스크린 토큰 선택 --</option>
+                  <option value="">-- 라벨을 띄울 스크린 토큰 선택 --</option>
                   {allTokensWithHidden
                     .filter((t) => t.type === "roomItem")
                     .map((tk) => (
@@ -1052,9 +1052,9 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   type="button"
                   className="mb-st-btn mb-st-btn-pick"
                   onClick={() =>
-                    onRequestBoardPick("플로팅 텍스트로 사용할 스크린 토큰 클릭", (picked) => {
+                    onRequestBoardPick("라벨로 사용할 스크린 토큰 클릭", (picked) => {
                       if (picked.type !== "roomItem") {
-                        showToast("\u{2757} 플로팅 텍스트는 스크린 토큰만 지정할 수 있습니다.")
+                        showToast("\u{2757} 라벨은 스크린 토큰만 지정할 수 있습니다.")
                         return
                       }
                       setFtToken(picked)
@@ -1094,7 +1094,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
               disabled={isSaving || (ftSourceMode === "existing" && !ftToken)}
               onClick={() =>
                 void onCreateFloatingText({
-                  name: ftName.trim() || `플로팅 텍스트 ${floatingTextCount + 1}`,
+                  name: ftName.trim() || `라벨 ${floatingTextCount + 1}`,
                   panelToken: ftSourceMode === "existing" ? ftToken || undefined : undefined,
                   spawnNewPanel:
                     ftSourceMode === "spawn_new"
@@ -1110,7 +1110,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 })
               }
             >
-              {ftSourceMode === "spawn_new" ? "이미지 선택 후 플로팅 텍스트 생성..." : "플로팅 텍스트 생성"}
+              {ftSourceMode === "spawn_new" ? "이미지 선택 후 라벨 생성..." : "라벨 생성"}
             </button>
           </div>
         </div>

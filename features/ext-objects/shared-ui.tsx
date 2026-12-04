@@ -211,7 +211,7 @@ export function ContainerLayoutEditor({
                 : "거부 (배치 안 함 / 제자리 복귀)"}
             </option>
             <option value="reject">거부 (배치 안 함 / 제자리 복귀)</option>
-            <option value="adjacent">컨테이너 바깥 인접 배치</option>
+            <option value="adjacent">트레이 바깥 인접 배치</option>
           </select>
         </div>
       </div>

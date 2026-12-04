@@ -56,7 +56,7 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
   },
   {
     kind: "container",
-    label: "컨테이너",
+    label: "트레이",
     shortLabel: "트레이",
     icon: "\u{1F4E5}",
     color: "#34d399",
@@ -103,18 +103,18 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
   },
   {
     kind: "floating_text",
-    label: "플로팅 텍스트",
-    shortLabel: "텍스트",
+    label: "라벨",
+    shortLabel: "라벨",
     icon: "\u{1F4AC}",
     color: "#fde047",
-    description: "스크린 토큰 중앙에 모두에게 보이는 한 줄 오버레이 문구를 띄웁니다.",
+    description: "스크린 토큰 중앙에 모두에게 보이는 한 줄 문구를 띄웁니다.",
     implemented: true,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem"]
   },
   {
     kind: "overlay",
-    label: "스티커 (오버레이)",
+    label: "스티커",
     shortLabel: "스티커",
     icon: "\u{2728}",
     color: "#c084fc",

@@ -110,7 +110,7 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
       setTextInput(nextOwnerName || "")
       onUpdateDraft((s) => ({ ...s }), true)
       showToast(
-        nextOwnerName ? `\u{1F4AC} '${nextOwnerName}' 적용 완료` : "플로팅 텍스트를 비웠습니다."
+        nextOwnerName ? `\u{1F4AC} '${nextOwnerName}' 적용 완료` : "라벨 문구를 비웠습니다."
       )
     } catch (err: any) {
       showToast(`\u{2757} 텍스트 변경 실패: ${err?.message || "오류"}`)
@@ -334,7 +334,7 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
 
       {/* 연결 해제 */}
       <DeleteObjectFooterCard
-        objectLabel="플로팅 텍스트"
+        objectLabel="라벨"
         isSaving={isSaving}
         onUnlinkOnly={() => onDeleteObject("unlink_only")}
       />

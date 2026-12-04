@@ -414,7 +414,7 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
 
       {/* 연결 해제 */}
       <DeleteObjectFooterCard
-        objectLabel="컨테이너"
+        objectLabel="트레이"
         isSaving={isSaving}
         onUnlinkOnly={() => onDeleteObject("unlink_only")}
       />

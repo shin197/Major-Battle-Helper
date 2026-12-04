@@ -640,7 +640,7 @@ export async function quickCreateObjectFromSingleToken(
     }
 
     if (kind === "floating_text" && tk.type !== "roomItem") {
-      showToast("\u{2757} 플로팅 텍스트는 스크린 패널에만 적용할 수 있습니다.")
+      showToast("\u{2757} 라벨은 스크린 패널에만 적용할 수 있습니다.")
       return
     }
     if (
@@ -682,7 +682,7 @@ export async function quickCreateObjectFromSingleToken(
         id: genId("struct"),
         schemaId: BUILTIN_CONTAINER_SCHEMA_ID,
         kind: "container",
-        name: tk.label ? `${tk.label} 트레이` : `스냅 트레이 ${countOfKind + 1}`,
+        name: tk.label ? `${tk.label} 트레이` : `트레이 ${countOfKind + 1}`,
         parts: { panel: toPartRef(tk) },
         syncMovement: true,
         autoDeleteWhenEmpty: true,
@@ -694,7 +694,7 @@ export async function quickCreateObjectFromSingleToken(
         id: genId("struct"),
         schemaId: BUILTIN_FLOATING_TEXT_SCHEMA_ID,
         kind: "floating_text",
-        name: tk.label ? `${tk.label} 텍스트` : `플로팅 텍스트 ${countOfKind + 1}`,
+        name: tk.label ? `${tk.label} 라벨` : `라벨 ${countOfKind + 1}`,
         parts: { panel: toPartRef(tk) },
         syncMovement: false,
         autoDeleteWhenEmpty: true,
@@ -1932,13 +1932,13 @@ function StructManagerApp() {
 
     if (params.panelToken) {
       if (params.panelToken.type !== "roomItem" && params.panelToken.type !== "roomMarker") {
-        showToast("\u{2757} 스냅 트레이는 스크린 패널 또는 마커 패널만 사용할 수 있습니다.")
+        showToast("\u{2757} 트레이는 스크린 패널 또는 마커 패널만 사용할 수 있습니다.")
         return
       }
       const conflict = tokenOwnerMap.get(params.panelToken.id)
       if (conflict) {
         const ok = confirm(
-          `'${tokenDisplayName(params.panelToken)}' 패널은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 이 컨테이너의 기준 패널로 사용하시겠습니까?`
+          `'${tokenDisplayName(params.panelToken)}' 패널은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 이 트레이의 기준 패널로 사용하시겠습니까?`
         )
         if (!ok) return
       }
@@ -2010,7 +2010,7 @@ function StructManagerApp() {
 
     if (!targetRef) {
       setIsSaving(false)
-      showToast("\u{2757} 컨테이너 기준 패널을 지정해주세요.")
+      showToast("\u{2757} 트레이 기준 패널을 지정해주세요.")
       return
     }
 
@@ -2046,7 +2046,7 @@ function StructManagerApp() {
     setIsCreatingExtObject(false)
     setCreatorPreselectedTokens([])
     setSelectedStructId(newStruct.id)
-    await persistStore(nextData, `\u{1F4E5} '${newStruct.name}' 스냅 트레이가 생성되었습니다.`)
+    await persistStore(nextData, `\u{1F4E5} '${newStruct.name}' 트레이가 생성되었습니다.`)
   }
 
   const handleQuickCreateOverlay = async (params: {
@@ -2202,13 +2202,13 @@ function StructManagerApp() {
 
     if (params.panelToken) {
       if (params.panelToken.type !== "roomItem") {
-        showToast("\u{2757} 플로팅 텍스트는 스크린 토큰만 기반으로 할 수 있습니다.")
+        showToast("\u{2757} 라벨은 스크린 토큰만 기반으로 할 수 있습니다.")
         return
       }
       const conflict = tokenOwnerMap.get(params.panelToken.id)
       if (conflict) {
         const ok = confirm(
-          `'${tokenDisplayName(params.panelToken)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 플로팅 텍스트로 사용하시겠습니까?`
+          `'${tokenDisplayName(params.panelToken)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 라벨로 사용하시겠습니까?`
         )
         if (!ok) return
       }
@@ -2316,7 +2316,7 @@ function StructManagerApp() {
     setSelectedStructId(newStruct.id)
     await persistStore(
       nextData,
-      `\u{1F4AC} '${newStruct.name}' 플로팅 텍스트가 생성되었습니다.`
+      `\u{1F4AC} '${newStruct.name}' 라벨이 생성되었습니다.`
     )
   }
 
@@ -3815,7 +3815,7 @@ function StructManagerApp() {
                     },
                     {
                       key: "floating_text",
-                      label: `\u{1F4AC} 텍스트 (${storeData.structs.filter((s) => {
+                      label: `\u{1F4AC} 라벨 (${storeData.structs.filter((s) => {
                         const sc = storeData.schemas.find((x) => x.id === s.schemaId)
                         return resolveStructKind(s, sc) === "floating_text"
                       }).length

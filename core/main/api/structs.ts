@@ -97,8 +97,8 @@ export function createDefaultGroupSchema(): BoardStructSchema {
 export function createDefaultContainerSchema(): BoardStructSchema {
   return {
     id: DEFAULT_CONTAINER_SCHEMA_ID,
-    name: "컨테이너",
-    description: "기준 패널 위에 토큰을 놓으면 격자 규칙에 따라 자동 정렬하는 스냅 트레이 내장 스키마",
+    name: "트레이",
+    description: "기준 패널 위에 토큰을 놓으면 격자 규칙에 따라 자동 정렬하는 트레이 내장 스키마",
     builtinKind: "container",
     defaultSyncMovement: false,
     autoDeleteWhenEmpty: true,
@@ -151,9 +151,9 @@ export function createDefaultOverlaySchema(): BoardStructSchema {
 export function createDefaultFloatingTextSchema(): BoardStructSchema {
   return {
     id: DEFAULT_FLOATING_TEXT_SCHEMA_ID,
-    name: "플로팅 텍스트",
+    name: "라벨",
     description:
-      "스크린 토큰의 ownerName 오버레이로 모두에게 중앙 텍스트를 표시하고 선택적으로 클릭 액션 메시지 편집을 허용하는 내장 스키마",
+      "스크린 토큰의 ownerName으로 모두에게 중앙 문구를 표시하는 내장 스키마",
     builtinKind: "floating_text",
     defaultSyncMovement: false,
     autoDeleteWhenEmpty: true,
@@ -2095,11 +2095,11 @@ export const structs = {
     const storeData = structs.loadStore()
     const st = storeData.structs.find((s) => s.id === structId)
     if (!st) {
-      return { ok: false, ownerName: null, reason: "플로팅 텍스트 오브젝트를 찾을 수 없습니다." }
+      return { ok: false, ownerName: null, reason: "라벨 오브젝트를 찾을 수 없습니다." }
     }
     const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
     if (resolveStructKind(st, schema) !== "floating_text") {
-      return { ok: false, ownerName: null, reason: "플로팅 텍스트 오브젝트가 아닙니다." }
+      return { ok: false, ownerName: null, reason: "라벨 오브젝트가 아닙니다." }
     }
 
     const panelRef = normalizePartRefs(st.parts?.panel)[0]
