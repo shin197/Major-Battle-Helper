@@ -12,6 +12,7 @@ import type { BoardStructSchema, BoardTokenType } from "~utils/types"
 
 import {
   collectEmptyAutoDeleteStructIds,
+  collectSceneMarkerIds,
   normalizePartRefs,
   purgeDeletedStructsAndRefs,
   structs
@@ -342,6 +343,7 @@ function startStructMovementWatcher(store: any) {
   let lastRoomDecksRef: any = null
   let lastRoomDicesRef: any = null
   let lastRoomMarkersRef: any = null
+  let lastRoomScenesRef: any = null
 
   const pendingExpectations = new Map<string, PendingMoveExpectation[]>()
   const dropSuppressedUntil = new Map<string, number>()
@@ -777,14 +779,15 @@ function startStructMovementWatcher(store: any) {
     try {
       const latestSnaps = extractAllTokenSnapshots(state, roomId)
       const aliveIds = new Set<string>(latestSnaps.keys())
+      const sceneMarkerIds = collectSceneMarkerIds(state)
       const storeData = structs.loadStore()
-      const emptyIds = collectEmptyAutoDeleteStructIds(storeData, aliveIds)
+      const emptyIds = collectEmptyAutoDeleteStructIds(storeData, aliveIds, sceneMarkerIds)
       const { nextStore, deletedIds, tagCleanupOps } = purgeDeletedStructsAndRefs(
         storeData,
         emptyIds
       )
 
-      // 타겟 토큰이 삭제된 스티커(overlay)의 타겟 참조 자동 해제
+      // 타겟 토큰이 완전히 삭제된(현재 보드와 모든 장면 어디에도 없는) 스티커(overlay)의 타겟 참조 자동 해제
       let detachedOverlay = false
       const schemaById = new Map<string, BoardStructSchema>()
       for (const sc of nextStore.schemas || []) schemaById.set(sc.id, sc)
@@ -792,7 +795,12 @@ function startStructMovementWatcher(store: any) {
         const sc = schemaById.get(st.schemaId) || null
         if (resolveStructKind(st, sc) !== "overlay") return st
         const targetRef = normalizePartRefs(st.parts?.target)[0]
-        if (targetRef?.tokenId && !aliveIds.has(targetRef.tokenId)) {
+        const targetStillExists =
+          !!targetRef?.tokenId &&
+          (aliveIds.has(targetRef.tokenId) ||
+            ((targetRef.tokenType === "roomMarker" || !targetRef.tokenType) &&
+              sceneMarkerIds.has(targetRef.tokenId)))
+        if (targetRef?.tokenId && !targetStillExists) {
           detachedOverlay = true
           return {
             ...st,
@@ -848,7 +856,7 @@ function startStructMovementWatcher(store: any) {
     const roomDecksRef = state?.entities?.roomDecks?.entities || null
     const roomDicesRef = state?.entities?.roomDices?.entities || null
     const roomMarkersRef = state?.entities?.rooms?.entities?.[roomId]?.markers || null
-    const roomNotesRef = state?.entities?.roomNotes?.entities || null
+    const roomScenesRef = state?.entities?.roomScenes?.entities || null
 
     if (roomId !== lastRoomId) {
       lastRoomId = roomId
@@ -894,9 +902,11 @@ function startStructMovementWatcher(store: any) {
       lastRoomDecksRef = roomDecksRef
       lastRoomDicesRef = roomDicesRef
       lastRoomMarkersRef = roomMarkersRef
+      lastRoomScenesRef = roomScenesRef
       return
     }
 
+    const scenesChanged = seeded && roomScenesRef !== lastRoomScenesRef
     const tokensUnchanged =
       seeded &&
       roomItemsRef === lastRoomItemsRef &&
@@ -905,7 +915,7 @@ function startStructMovementWatcher(store: any) {
       roomDicesRef === lastRoomDicesRef &&
       roomMarkersRef === lastRoomMarkersRef
 
-    if (tokensUnchanged && !notesChanged) {
+    if (tokensUnchanged && !notesChanged && !scenesChanged) {
       return
     }
 
@@ -914,6 +924,7 @@ function startStructMovementWatcher(store: any) {
     lastRoomDecksRef = roomDecksRef
     lastRoomDicesRef = roomDicesRef
     lastRoomMarkersRef = roomMarkersRef
+    lastRoomScenesRef = roomScenesRef
 
     const flushEditableFloatingTexts = (snaps: Map<string, RawTokenSnapshot>, nowTs: number) => {
       if (cachedFloatingTextEditableIds.size === 0) return
@@ -1015,13 +1026,15 @@ function startStructMovementWatcher(store: any) {
     const now = Date.now()
     flushEditableFloatingTexts(currentSnaps, now)
 
-    // 1) 토큰 소멸 감지 -> 빈 autoDeleteWhenEmpty 오브젝트 정리 예약
+    // 1) 토큰 소멸 또는 장면(roomScenes) 변경 감지 -> 빈 오브젝트 자동 정리 예약
     if (cachedHasAutoDelete) {
-      let anyDeleted = false
-      for (const prevId of snapshotMap.keys()) {
-        if (!currentSnaps.has(prevId)) {
-          anyDeleted = true
-          break
+      let anyDeleted = scenesChanged
+      if (!anyDeleted) {
+        for (const prevId of snapshotMap.keys()) {
+          if (!currentSnaps.has(prevId)) {
+            anyDeleted = true
+            break
+          }
         }
       }
       if (anyDeleted) {

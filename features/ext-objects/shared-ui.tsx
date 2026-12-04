@@ -41,6 +41,12 @@ export function tokenDisplayName(t: BoardToken): string {
   return `${TOKEN_TYPE_LABELS[t.type] || t.type} (${t.id.slice(0, 6)})`
 }
 
+export function shortTokenOptionLabel(t: BoardToken): string {
+  const raw = tokenDisplayName(t)
+  const clipped = raw.length > 34 ? `${raw.slice(0, 34)}...` : raw
+  return `[${TOKEN_TYPE_LABELS[t.type]}] ${clipped} (${Math.round(t.x)}, ${Math.round(t.y)})`
+}
+
 export function hasAnyLayoutConfig(cfg?: ContainerLayoutConfig): boolean {
   if (!cfg) return false
   return Object.values(cfg).some((v) => v !== undefined)
@@ -299,7 +305,7 @@ export function ContainerLayoutEditor({
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
         <span style={{ fontSize: "10.5px", color: "#64748b" }}>
-          💡 단위: 그리드 칸 (소수점 가능, 예: 헤더 비우기 상단 여백 <code>1</code> · 90° 단위 회전 자동 보정)
+          단위: 그리드 칸 (소수점 가능)
         </span>
         {onReset && hasAnyLayoutConfig(value) && !disabled && (
           <button
@@ -340,20 +346,9 @@ export function StructTagsCard({
 
   return (
     <div className="mb-st-card" style={{ padding: "10px 12px" }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "8px",
-          flexWrap: "wrap"
-        }}
-      >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
         <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#93c5fd" }}>
-          🏷️ 오브젝트 태그 (소속 토큰 자동 동기화)
-        </span>
-        <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-          추가·제거 시 소속 토큰(<code>memo</code> / <code>text</code> / <code>@tags</code>)에 자동 반영
+          {"\u{1F3F7}\u{FE0F}"} 태그
         </span>
       </div>
 
@@ -428,69 +423,34 @@ export function StructTagsCard({
 
 export interface DeleteObjectFooterCardProps {
   objectLabel: string
-  tokenCount: number
+  tokenCount?: number
   isSaving: boolean
   onUnlinkOnly: () => Promise<void>
-  onDeleteWithTokens: () => Promise<void>
+  onDeleteWithTokens?: () => Promise<void>
 }
 
 export function DeleteObjectFooterCard({
   objectLabel,
-  tokenCount,
   isSaving,
-  onUnlinkOnly,
-  onDeleteWithTokens
+  onUnlinkOnly
 }: DeleteObjectFooterCardProps) {
   return (
     <div
-      className="mb-st-card"
       style={{
-        marginTop: "4px",
-        padding: "10px 12px",
-        background: "rgba(239,68,68,.05)",
-        borderColor: "rgba(239,68,68,.22)"
+        display: "flex",
+        justifyContent: "flex-end",
+        marginTop: "2px"
       }}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "10px",
-          flexWrap: "wrap"
-        }}
+      <button
+        type="button"
+        className="mb-st-btn"
+        style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
+        disabled={isSaving}
+        onClick={() => void onUnlinkOnly()}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-          <span style={{ fontSize: "12px", fontWeight: 700, color: "#fecaca" }}>
-            정리 및 삭제
-          </span>
-          <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-            보드 위의 토큰은 그대로 남기고 {objectLabel} 설정만 해제하거나, 토큰까지 한꺼번에 지울 수 있습니다.
-          </span>
-        </div>
-
-        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="mb-st-btn"
-            style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
-            disabled={isSaving}
-            onClick={() => void onUnlinkOnly()}
-          >
-            🔓 {objectLabel} 연결만 해제 (토큰 유지)
-          </button>
-          {tokenCount > 0 && (
-            <button
-              type="button"
-              className="mb-st-btn mb-st-btn-danger"
-              disabled={isSaving}
-              onClick={() => void onDeleteWithTokens()}
-            >
-              🗑️ 소속 토큰({tokenCount}개)까지 삭제
-            </button>
-          )}
-        </div>
-      </div>
+        {"\u{1F513}"} {objectLabel} 연결 해제
+      </button>
     </div>
   )
 }

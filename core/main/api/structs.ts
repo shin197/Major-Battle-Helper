@@ -14,6 +14,7 @@ import {
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
+  isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
   resolveFloatingTextExtConfig,
   resolveOverlayExtConfig,
@@ -96,7 +97,7 @@ export function createDefaultGroupSchema(): BoardStructSchema {
 export function createDefaultContainerSchema(): BoardStructSchema {
   return {
     id: DEFAULT_CONTAINER_SCHEMA_ID,
-    name: "컨테이너 (스냅 트레이)",
+    name: "컨테이너",
     description: "기준 패널 위에 토큰을 놓으면 격자 규칙에 따라 자동 정렬하는 스냅 트레이 내장 스키마",
     builtinKind: "container",
     defaultSyncMovement: false,
@@ -273,10 +274,11 @@ export function purgeDeletedStructsAndRefs(
           (sum, v) => sum + normalizePartRefs(v).length,
           0
         )
+        const kind = resolveStructKind(st, schema)
+        const minAliveRequired = kind === "group" ? 2 : 1
         if (
-          remainingCount === 0 &&
+          remainingCount < minAliveRequired &&
           hadRefsBefore.has(st.id) &&
-          !st.persistent &&
           resolveEffectiveAutoDelete(st, schema) &&
           !visitedDeleted.has(st.id)
         ) {
@@ -341,14 +343,52 @@ export function purgeDeletedStructsAndRefs(
 }
 
 /**
- * 현재 방 Redux 엔티티 사전(rawTokenIds: 숨김 토큰도 포함된 실제 생존 문서 ID 집합)을 기준으로
- * 모든 소속 요소를 잃은 autoDeleteWhenEmpty 대상 구조체 ID 목록을 산출합니다.
- * - persistent === true 인 순수 roomMarker 오브젝트는 장면 전환 보호를 위해 삭제 대상에서 제외합니다.
+ * entities.roomScenes 내 모든 장면의 markers 객체 키(markerId)를 전수조사하여 반환합니다.
+ * - 마커는 _id를 따르지 않고 markers 딕셔너리의 키 자체가 마커 ID입니다.
+ * - 어느 장면이든 해당 마커 키가 존재하면 장면 전환으로 복구 가능하므로 영속(persistent) 상태로 간주합니다.
+ */
+export function collectSceneMarkerIds(reduxState?: any): Set<string> {
+  const result = new Set<string>()
+  try {
+    const state = reduxState ?? getServices().store?.getState()
+    const scenesDict = state?.entities?.roomScenes?.entities
+    if (!scenesDict || typeof scenesDict !== "object") return result
+    for (const scene of Object.values<any>(scenesDict)) {
+      const markers = scene?.markers
+      if (!markers || typeof markers !== "object") continue
+      for (const [markerKey, markerVal] of Object.entries(markers)) {
+        if (markerKey && markerVal) {
+          result.add(markerKey)
+        }
+      }
+    }
+  } catch {
+    // ignore scene read errors
+  }
+  return result
+}
+
+/**
+ * 현재 방 Redux 엔티티(existingRawTokenIds)와 모든 장면의 마커(sceneMarkerIds)를 기준으로
+ * 정리 대상 구조체 ID 목록을 산출합니다.
+ * - 마커 토큰이 현재 보드에 없더라도 어느 장면(roomScenes)에든 등록되어 있으면 생존한 것으로 간주합니다.
+ * - 그룹(group)은 생존 멤버가 1개 이하(<= 1)로 줄어들면 즉시 정리됩니다.
  */
 export function collectEmptyAutoDeleteStructIds(
   storeData: BoardStructStoreData,
-  existingRawTokenIds: Set<string>
+  existingRawTokenIds: Set<string>,
+  sceneMarkerIds?: Set<string>
 ): string[] {
+  const effectiveSceneMarkers = sceneMarkerIds ?? collectSceneMarkerIds()
+  const isRefTokenAlive = (r: BoardStructPartRef): boolean => {
+    if (!r.tokenId) return false
+    if (existingRawTokenIds.has(r.tokenId)) return true
+    if ((r.tokenType === "roomMarker" || !r.tokenType) && effectiveSceneMarkers.has(r.tokenId)) {
+      return true
+    }
+    return false
+  }
+
   const schemaById = new Map<string, BoardStructSchema>()
   for (const sc of storeData.schemas || []) {
     schemaById.set(sc.id, sc)
@@ -364,11 +404,7 @@ export function collectEmptyAutoDeleteStructIds(
     if (kind === "overlay") {
       const stickerRefs = normalizePartRefs(st.parts?.sticker).filter((r) => !!r.tokenId)
       if (stickerRefs.length === 0) continue
-      const isMarkerOnly = stickerRefs.every((r) => r.tokenType === "roomMarker")
-      if (isMarkerOnly && st.persistent === true) continue
-      const hasAliveSticker = stickerRefs.some(
-        (r) => !!r.tokenId && existingRawTokenIds.has(r.tokenId)
-      )
+      const hasAliveSticker = stickerRefs.some(isRefTokenAlive)
       if (!hasAliveSticker) {
         emptyIds.push(st.id)
       }
@@ -386,29 +422,22 @@ export function collectEmptyAutoDeleteStructIds(
       }
     }
 
-    // 애초에 바인딩된 요소가 0개인 빈 초안 구조체는 자동 삭제하지 않음
     if (allRefs.length === 0) continue
 
     const tokenRefs = allRefs.filter((r) => !!r.tokenId)
     const structRefs = allRefs.filter((r) => !!r.structId)
 
-    // 마커만으로 구성된 오브젝트인데 persistent(영구 보존)가 켜져 있으면 장면 전환으로 마커가 사라져도 보존
-    const isMarkerOnly =
-      tokenRefs.length > 0 &&
-      structRefs.length === 0 &&
-      tokenRefs.every((r) => r.tokenType === "roomMarker")
-    if (isMarkerOnly && st.persistent === true) {
-      continue
-    }
-
-    const hasAnyAliveToken = tokenRefs.some(
-      (r) => !!r.tokenId && existingRawTokenIds.has(r.tokenId)
-    )
-    const hasAnyAliveStruct = structRefs.some(
+    const aliveTokenCount = tokenRefs.filter(isRefTokenAlive).length
+    const aliveStructCount = structRefs.filter(
       (r) => !!r.structId && existingStructIds.has(r.structId)
-    )
+    ).length
+    const totalAliveCount = aliveTokenCount + aliveStructCount
 
-    if (!hasAnyAliveToken && !hasAnyAliveStruct) {
+    if (kind === "group") {
+      if (totalAliveCount <= 1) {
+        emptyIds.push(st.id)
+      }
+    } else if (totalAliveCount === 0) {
       emptyIds.push(st.id)
     }
   }
@@ -698,11 +727,7 @@ export const structs = {
       const parsed = JSON.parse(stripped) as Partial<BoardStructStoreData>
       return {
         version: typeof parsed.version === "number" ? parsed.version : 1,
-        schemas: ensureBuiltinSchemas(
-          Array.isArray(parsed.schemas) && parsed.schemas.length > 0
-            ? parsed.schemas
-            : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS))
-        ),
+        schemas: ensureBuiltinSchemas(Array.isArray(parsed.schemas) ? parsed.schemas : []),
         structs: Array.isArray(parsed.structs) ? parsed.structs : [],
         registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : [],
         templates: Array.isArray(parsed.templates) ? parsed.templates : []
@@ -715,15 +740,20 @@ export const structs = {
 
   /**
    * 시나리오 텍스트(#MBH_STRUCTS 노트)에 구조체 데이터를 JSON으로 저장합니다.
+   * - 내장 스키마(그룹·컨테이너·스티커·플로팅 텍스트)는 저장하지 않고 커스텀 스키마만 기록합니다.
    */
   saveStore: async (data: BoardStructStoreData): Promise<boolean> => {
     const { store, fsTools, db, roomId } = getServices()
     if (!roomId) throw new Error("방에 접속해 있지 않습니다.")
 
+    const customSchemasOnly = (data.schemas || []).filter(
+      (sc) => sc && !isBuiltinLockedSchemaId(sc.id)
+    )
+
     const payloadText = JSON.stringify(
       {
         version: data.version || 1,
-        schemas: data.schemas || [],
+        schemas: customSchemasOnly,
         structs: data.structs || [],
         registeredTags: Array.isArray(data.registeredTags) ? data.registeredTags : [],
         templates: Array.isArray(data.templates) ? data.templates : []
@@ -1451,8 +1481,8 @@ export const structs = {
     const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
     const fieldKeys: string[] = schema
       ? schema.fields
-          .filter((f) => (f.targetType || "token") === "token")
-          .map((f) => f.key)
+        .filter((f) => (f.targetType || "token") === "token")
+        .map((f) => f.key)
       : Object.keys(st.parts || {})
 
     interface RawEntry {
@@ -1905,8 +1935,31 @@ export const structs = {
           console.warn(`[MBH Structs] 소속 토큰 삭제 실패(${tid}):`, err)
         }
       }
-    } else if (tagCleanupOps.length > 0) {
-      await structs.updateTokensTags(tagCleanupOps)
+    } else {
+      // 플로팅 텍스트 연결 해제 시 기준 스크린 토큰의 ownerName과 clickAction을 null로 초기화
+      const deletedSet = new Set(deletedIds)
+      for (const deletedSt of storeData.structs) {
+        if (!deletedSet.has(deletedSt.id)) continue
+        const sc = storeData.schemas.find((x) => x.id === deletedSt.schemaId) || null
+        if (resolveStructKind(deletedSt, sc) !== "floating_text") continue
+        const panelRef = normalizePartRefs(deletedSt.parts?.panel)[0]
+        if (!panelRef?.tokenId) continue
+        const rawPanel = tokens.getById(panelRef.tokenId)
+        if (rawPanel && rawPanel._type === "roomItem") {
+          try {
+            await tokens.patch(panelRef.tokenId, {
+              ownerName: null,
+              clickAction: null
+            })
+          } catch (err) {
+            console.warn(`[MBH Structs] 플로팅 텍스트 해제 초기화 실패(${panelRef.tokenId}):`, err)
+          }
+        }
+      }
+
+      if (tagCleanupOps.length > 0) {
+        await structs.updateTokensTags(tagCleanupOps)
+      }
     }
 
     return {

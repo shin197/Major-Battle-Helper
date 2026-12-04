@@ -1,12 +1,12 @@
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
-  openExtensionObjectCreator,
   openExtensionObjectEditor,
   openStructRegisterFromSelection,
   openTagBatchFromSelection,
+  quickCreateObjectFromSingleToken,
   quickGroupFromSelection
 } from "~features/struct-manager"
-import { EXTENSION_OBJECT_META_MAP } from "~utils/extension-objects"
+import { EXTENSION_OBJECT_META_MAP, isBuiltinLockedSchemaId } from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 
@@ -105,10 +105,170 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
     li.addEventListener("click", async (e) => {
       e.stopPropagation()
+      closeActiveSubmenus()
       const backdrop = document.querySelector(".MuiBackdrop-root") as HTMLElement
       if (backdrop) backdrop.click()
       await onClick()
     })
+    return li
+  }
+
+  let activeSubmenuEl: HTMLElement | null = null
+  let hideSubmenuTimer: ReturnType<typeof setTimeout> | null = null
+
+  const closeActiveSubmenus = () => {
+    if (hideSubmenuTimer) {
+      clearTimeout(hideSubmenuTimer)
+      hideSubmenuTimer = null
+    }
+    if (activeSubmenuEl) {
+      activeSubmenuEl.remove()
+      activeSubmenuEl = null
+    }
+  }
+
+  // 부모 컨텍스트 메뉴가 닫히면 서브메뉴도 즉시 제거
+  const menuDisconnectObserver = new MutationObserver(() => {
+    if (!paper.isConnected) {
+      closeActiveSubmenus()
+      menuDisconnectObserver.disconnect()
+    }
+  })
+  menuDisconnectObserver.observe(document.body, { childList: true, subtree: true })
+
+  // 다른 일반 메뉴 항목에 마우스를 올리면 열린 서브메뉴 닫기
+  ul.addEventListener("mouseover", (ev) => {
+    const hoveredLi = (ev.target as HTMLElement | null)?.closest("li[role='menuitem']")
+    if (hoveredLi && hoveredLi.getAttribute("data-mbh-has-submenu") !== "true") {
+      if (hideSubmenuTimer) clearTimeout(hideSubmenuTimer)
+      hideSubmenuTimer = setTimeout(closeActiveSubmenus, 90)
+    }
+  })
+
+  const createSubmenuBtn = (
+    text: string,
+    subEntries: Array<
+      | { kind: "item"; label: string; onClick: () => Promise<void> }
+      | { kind: "divider" }
+    >
+  ) => {
+    const li = document.createElement("li")
+    li.className = liClass
+    li.tabIndex = -1
+    li.role = "menuitem"
+    li.dataset.helperInjected = "true"
+    li.setAttribute("data-mbh-has-submenu", "true")
+    li.style.display = "flex"
+    li.style.justifyContent = "space-between"
+    li.style.alignItems = "center"
+
+    const textSpan = document.createElement("span")
+    textSpan.textContent = text
+
+    const arrowSpan = document.createElement("span")
+    arrowSpan.textContent = "\u{25B8}"
+    arrowSpan.style.opacity = "0.8"
+    arrowSpan.style.marginLeft = "12px"
+
+    li.appendChild(textSpan)
+    li.appendChild(arrowSpan)
+
+    const openSubmenu = () => {
+      if (hideSubmenuTimer) {
+        clearTimeout(hideSubmenuTimer)
+        hideSubmenuTimer = null
+      }
+      if (activeSubmenuEl) return
+
+      const computed = window.getComputedStyle(paper)
+      const subPaper = document.createElement("div")
+      subPaper.dataset.helperSubmenu = "true"
+      Object.assign(subPaper.style, {
+        position: "fixed",
+        zIndex: "1450",
+        minWidth: "180px",
+        backgroundColor: computed.backgroundColor || "rgba(44, 44, 44, 0.98)",
+        color: computed.color || "#ffffff",
+        borderRadius: computed.borderRadius || "4px",
+        boxShadow:
+          computed.boxShadow && computed.boxShadow !== "none"
+            ? computed.boxShadow
+            : "0px 5px 15px rgba(0,0,0,0.5)",
+        fontFamily: computed.fontFamily,
+        padding: "6px 0",
+        overflow: "hidden"
+      })
+
+      const subUl = document.createElement("ul")
+      subUl.style.listStyle = "none"
+      subUl.style.margin = "0"
+      subUl.style.padding = "0"
+
+      for (const entry of subEntries) {
+        if (entry.kind === "divider") {
+          const hr = document.createElement("hr")
+          hr.style.margin = "4px 0"
+          hr.style.border = "none"
+          hr.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
+          subUl.appendChild(hr)
+          continue
+        }
+        const subLi = document.createElement("li")
+        subLi.className = liClass
+        subLi.tabIndex = -1
+        subLi.role = "menuitem"
+        subLi.textContent = entry.label
+        subLi.addEventListener("click", async (e) => {
+          e.stopPropagation()
+          closeActiveSubmenus()
+          const backdrop = document.querySelector(".MuiBackdrop-root") as HTMLElement
+          if (backdrop) backdrop.click()
+          await entry.onClick()
+        })
+        subUl.appendChild(subLi)
+      }
+
+      subPaper.appendChild(subUl)
+      document.body.appendChild(subPaper)
+      activeSubmenuEl = subPaper
+
+      const parentRect = paper.getBoundingClientRect()
+      const liRect = li.getBoundingClientRect()
+      const subRect = subPaper.getBoundingClientRect()
+
+      let left = parentRect.right + 2
+      if (left + subRect.width > window.innerWidth - 8) {
+        left = Math.max(8, parentRect.left - subRect.width - 2)
+      }
+      let top = liRect.top - 6
+      if (top + subRect.height > window.innerHeight - 8) {
+        top = Math.max(8, window.innerHeight - subRect.height - 8)
+      }
+      subPaper.style.left = `${Math.round(left)}px`
+      subPaper.style.top = `${Math.round(top)}px`
+
+      subPaper.addEventListener("mouseenter", () => {
+        if (hideSubmenuTimer) {
+          clearTimeout(hideSubmenuTimer)
+          hideSubmenuTimer = null
+        }
+      })
+      subPaper.addEventListener("mouseleave", () => {
+        if (hideSubmenuTimer) clearTimeout(hideSubmenuTimer)
+        hideSubmenuTimer = setTimeout(closeActiveSubmenus, 140)
+      })
+    }
+
+    li.addEventListener("mouseenter", openSubmenu)
+    li.addEventListener("mouseleave", () => {
+      if (hideSubmenuTimer) clearTimeout(hideSubmenuTimer)
+      hideSubmenuTimer = setTimeout(closeActiveSubmenus, 140)
+    })
+    li.addEventListener("click", (e) => {
+      e.stopPropagation()
+      openSubmenu()
+    })
+
     return li
   }
 
@@ -149,24 +309,33 @@ async function injectContextMenuItems(paper: HTMLElement) {
     const items: HTMLElement[] = []
 
     try {
-      const owners = await ccf.structs.findOwnerObjectsOfToken(tokenId)
+      const [owners, stStore] = await Promise.all([
+        ccf.structs.findOwnerObjectsOfToken(tokenId),
+        ccf.structs.loadStore()
+      ])
+      const hasCustomSchemas = (stStore.schemas || []).some(
+        (sc) => sc && !isBuiltinLockedSchemaId(sc.id)
+      )
+
       if (owners.length > 0) {
         const primary = owners[0]
         const meta = EXTENSION_OBJECT_META_MAP[primary.kind] || EXTENSION_OBJECT_META_MAP.custom
 
         if (primary.isContainer) {
           items.push(
-            createBtn("✨ 내부 토큰 정렬", async () => {
+            createBtn("\u{2728} 내부 토큰 정렬", async () => {
               try {
                 const res = await ccf.structs.arrangeContainer(primary.structId, primary.fieldKey)
                 if (res.arrangedCount === 0 && res.overflowCount === 0) {
-                  showToast("ℹ️ 컨테이너 내부에 정렬할 토큰이 없습니다.")
+                  showToast("\u{2139}\u{FE0F} 컨테이너 내부에 정렬할 토큰이 없습니다.")
                 } else {
                   const overflowText = res.overflowCount > 0 ? ` · 초과 ${res.overflowCount}개` : ""
-                  showToast(`✨ ${res.arrangedCount}개 토큰 정렬 완료 (${res.quantizedAngle}°)${overflowText}`)
+                  showToast(
+                    `\u{2728} ${res.arrangedCount}개 토큰 정렬 완료 (${res.quantizedAngle}°)${overflowText}`
+                  )
                 }
               } catch (err: any) {
-                showToast(`❗ 정렬 실패: ${err?.message || "오류"}`)
+                showToast(`\u{2757} 정렬 실패: ${err?.message || "오류"}`)
               }
             })
           )
@@ -174,25 +343,25 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
         if (primary.kind === "floating_text") {
           items.push(
-            createBtn("💬 플로팅 텍스트 문구 수정...", async () => {
+            createBtn("\u{1F4AC} 플로팅 텍스트 문구 수정...", async () => {
               try {
                 const raw = await ccf.tokens.getById(tokenId)
                 const curText = typeof raw?.ownerName === "string" ? raw.ownerName : ""
                 const nextInput = prompt(
-                  `[${primary.name}] 오버레이로 띄울 플로팅 텍스트(한 줄)를 입력하세요.\n(비워두고 확인을 누르면 텍스트 오버레이가 제거됩니다.)`,
+                  `[${primary.name}] 표시할 한 줄 문구를 입력하세요.\n(비워두고 확인을 누르면 텍스트가 제거됩니다.)`,
                   curText
                 )
                 if (nextInput === null) return
                 const res = await ccf.structs.setFloatingText(primary.structId, nextInput)
                 if (!res.ok) {
-                  showToast(`❗ ${res.reason || "플로팅 텍스트 변경 실패"}`)
+                  showToast(`\u{2757} ${res.reason || "플로팅 텍스트 변경 실패"}`)
                 } else if (res.ownerName) {
-                  showToast(`💬 플로팅 텍스트: '${res.ownerName}'`)
+                  showToast(`\u{1F4AC} '${res.ownerName}'`)
                 } else {
-                  showToast("🧹 플로팅 텍스트 오버레이를 비웠습니다.")
+                  showToast("플로팅 텍스트를 비웠습니다.")
                 }
               } catch (err: any) {
-                showToast(`❗ 플로팅 텍스트 변경 실패: ${err?.message || "오류"}`)
+                showToast(`\u{2757} 플로팅 텍스트 변경 실패: ${err?.message || "오류"}`)
               }
             })
           )
@@ -205,7 +374,6 @@ async function injectContextMenuItems(paper: HTMLElement) {
         )
 
         if (primary.kind === "overlay") {
-          const stStore = await ccf.structs.loadStore()
           const stObj = stStore.structs.find((s) => s.id === primary.structId)
           const hasTarget = !!(
             stObj?.parts?.target &&
@@ -215,12 +383,12 @@ async function injectContextMenuItems(paper: HTMLElement) {
           )
           if (hasTarget) {
             items.push(
-              createBtn("🔓 타겟에서 부착 해제", async () => {
+              createBtn("타겟에서 떼어내기", async () => {
                 try {
                   await ccf.structs.attachOverlayToTarget(primary.structId, null)
-                  showToast(`🔓 '${primary.name}' 스티커의 타겟 부착을 해제했습니다.`)
+                  showToast(`'${primary.name}' 스티커를 타겟에서 떼어냈습니다.`)
                 } catch (err: any) {
-                  showToast(`❗ 부착 해제 실패: ${err?.message || "오류"}`)
+                  showToast(`\u{2757} 부착 해제 실패: ${err?.message || "오류"}`)
                 }
               })
             )
@@ -228,7 +396,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
 
         items.push(
-          createBtn(`🔓 '${primary.name}' 연결 해제`, async () => {
+          createBtn(`\u{1F513} '${primary.name}' 연결 해제`, async () => {
             if (
               !confirm(
                 `'${primary.name}' 오브젝트 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
@@ -238,16 +406,78 @@ async function injectContextMenuItems(paper: HTMLElement) {
             }
             try {
               await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
-              showToast(`🔓 '${primary.name}' 연결을 해제했습니다.`)
+              showToast(`\u{1F513} '${primary.name}' 연결을 해제했습니다.`)
             } catch (err: any) {
-              showToast(`❗ 연결 해제 실패: ${err?.message || "오류"}`)
+              showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
             }
           })
         )
-      } else {
+      } else if (selectType === "item") {
+        // 스크린 패널: 컨테이너, 플로팅 텍스트, 스티커 (+ 커스텀 스키마 존재 시)
+        const subEntries: Array<
+          | { kind: "item"; label: string; onClick: () => Promise<void> }
+          | { kind: "divider" }
+        > = [
+            {
+              kind: "item",
+              label: "\u{1F4E5} 컨테이너",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "container")
+            },
+            {
+              kind: "item",
+              label: "\u{1F4AC} 플로팅 텍스트",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "floating_text")
+            },
+            {
+              kind: "item",
+              label: "\u{2728} 스티커",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
+            }
+          ]
+        if (hasCustomSchemas) {
+          subEntries.push(
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "\u{2699}\u{FE0F} 커스텀 구조체 등록...",
+              onClick: async () => openStructRegisterFromSelection([{ selectType, id: tokenId }])
+            }
+          )
+        }
+        items.push(createSubmenuBtn("확장 오브젝트로...", subEntries))
+      } else if (selectType === "marker") {
+        // 마커 패널: 컨테이너, 스티커 (+ 커스텀 스키마 존재 시)
+        const subEntries: Array<
+          | { kind: "item"; label: string; onClick: () => Promise<void> }
+          | { kind: "divider" }
+        > = [
+            {
+              kind: "item",
+              label: "\u{1F4E5} 컨테이너",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "container")
+            },
+            {
+              kind: "item",
+              label: "\u{2728} 스티커",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
+            }
+          ]
+        if (hasCustomSchemas) {
+          subEntries.push(
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "\u{2699}\u{FE0F} 커스텀 구조체 등록...",
+              onClick: async () => openStructRegisterFromSelection([{ selectType, id: tokenId }])
+            }
+          )
+        }
+        items.push(createSubmenuBtn("확장 오브젝트로...", subEntries))
+      } else if (hasCustomSchemas) {
+        // 캐릭터 / 덱 단일 토큰: 커스텀 스키마가 있을 때만 표시
         items.push(
-          createBtn("확장 오브젝트로...", async () => {
-            openExtensionObjectCreator([{ selectType, id: tokenId }])
+          createBtn("커스텀 구조체 등록...", async () => {
+            openStructRegisterFromSelection([{ selectType, id: tokenId }])
           })
         )
       }
@@ -292,9 +522,9 @@ async function injectContextMenuItems(paper: HTMLElement) {
           zIndex: targetDeck.zIndex
         }
         await ccf.decks.create(newDeckPayload, items)
-        showToast("✅ 덱이 복제되었습니다.")
+        showToast("\u{2705} 덱이 복제되었습니다.")
       } else {
-        showToast("❗ 덱 정보를 찾을 수 없습니다.")
+        showToast("\u{2757} 덱 정보를 찾을 수 없습니다.")
       }
     })
 
@@ -348,11 +578,11 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
         if (updates.length > 0) {
           await ccf.tokens.patchBulk(updates)
-          showToast(`✅ ${updates.length}개의 토큰을 숨겼습니다.`)
+          showToast(`\u{2705} ${updates.length}개의 토큰을 숨겼습니다.`)
         }
       } catch (err) {
         console.error("[BattleHelper] 다중 객체 숨기기 중 오류:", err)
-        showToast("❗ 객체를 숨기는 중 오류가 발생했습니다.")
+        showToast("\u{2757} 객체를 숨기는 중 오류가 발생했습니다.")
       }
     }, "S")
     ul.append(hideLi)
@@ -389,7 +619,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
         if (updates.length > 0) {
           await ccf.tokens.patchBulk(updates)
-          showToast(`✅ ${updates.length}개의 토큰을 ${labelText}했습니다.`)
+          showToast(`\u{2705} ${updates.length}개의 토큰을 ${labelText}했습니다.`)
 
           // 위치 고정(locked)을 변경했을 때 코코포리아가 선택을 해제하는 것을 방지하기 위해 재선택
           if (propName === "locked") {
@@ -404,7 +634,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
       } catch (err) {
         console.error(`[BattleHelper] 다중 객체 ${labelText} 중 오류:`, err)
-        showToast(`❗ ${labelText} 중 오류가 발생했습니다.`)
+        showToast(`\u{2757} ${labelText} 중 오류가 발생했습니다.`)
       }
     }
 
@@ -435,34 +665,48 @@ async function injectContextMenuItems(paper: HTMLElement) {
   // [4] "구조체로 등록..." 및 "태그 추가/제거..." 버튼 (다중 선택)
   // ==========================================
   if (isFeatureEnabledSync("struct-manager", true)) {
-    const hrStruct = document.createElement("hr")
-    hrStruct.style.margin = "4px 0"
-    hrStruct.style.border = "none"
-    hrStruct.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
-    ul.append(hrStruct)
-
-    ul.append(createBtn("🔗 그룹으로 묶기", async () => {
-      await quickGroupFromSelection(selectedObjects)
-    }))
-
-    ul.append(createBtn("확장 오브젝트로...", async () => {
-      openExtensionObjectCreator(selectedObjects)
-    }))
-
-    ul.append(createBtn("커스텀 구조체 등록...", async () => {
-      openStructRegisterFromSelection(selectedObjects)
-    }))
-
+    const stStore = await ccf.structs.loadStore().catch(() => null)
+    const hasCustomSchemas = !!(stStore?.schemas || []).some(
+      (sc) => sc && !isBuiltinLockedSchemaId(sc.id)
+    )
     const hasTaggable = selectedObjects.some(
       (obj) =>
         obj.selectType === "item" ||
         obj.selectType === "marker" ||
         obj.selectType === "character"
     )
+    const canGroup = selectedObjects.length >= 2
+
+    if (canGroup || hasCustomSchemas || hasTaggable) {
+      const hrStruct = document.createElement("hr")
+      hrStruct.style.margin = "4px 0"
+      hrStruct.style.border = "none"
+      hrStruct.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
+      ul.append(hrStruct)
+    }
+
+    if (canGroup) {
+      ul.append(
+        createBtn("\u{1F517} 그룹으로 묶기", async () => {
+          await quickGroupFromSelection(selectedObjects)
+        })
+      )
+    }
+
+    if (hasCustomSchemas) {
+      ul.append(
+        createBtn("커스텀 구조체 등록...", async () => {
+          openStructRegisterFromSelection(selectedObjects)
+        })
+      )
+    }
+
     if (hasTaggable) {
-      ul.append(createBtn("태그 추가/제거...", async () => {
-        openTagBatchFromSelection(selectedObjects)
-      }))
+      ul.append(
+        createBtn("태그 추가/제거...", async () => {
+          openTagBatchFromSelection(selectedObjects)
+        })
+      )
     }
   }
 }
@@ -476,7 +720,7 @@ async function promptOverlapPriority(validTokensInfo: Array<{ id: string; _type:
   const parsedValue = parseInt(input, 10)
 
   if (isNaN(parsedValue)) {
-    showToast("❗ 올바른 숫자를 입력해주세요.")
+    showToast("\u{2757} 올바른 숫자를 입력해주세요.")
     return
   }
 
@@ -499,10 +743,10 @@ async function promptOverlapPriority(validTokensInfo: Array<{ id: string; _type:
 
     if (updates.length > 0) {
       await ccf.tokens.patchBulk(updates)
-      showToast(`✅ ${updates.length}개의 토큰의 겹침 우선도를 설정했습니다.`)
+      showToast(`\u{2705} ${updates.length}개의 토큰의 겹침 우선도를 설정했습니다.`)
     }
   } catch (err) {
     console.error("[MajorBattle] 다중 객체 겹침 우선도 설정 중 오류:", err)
-    showToast("❗ 겹침 우선도 설정 중 오류가 발생했습니다.")
+    showToast("\u{2757} 겹침 우선도 설정 중 오류가 발생했습니다.")
   }
 }

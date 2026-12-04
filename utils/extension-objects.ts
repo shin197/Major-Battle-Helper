@@ -45,87 +45,80 @@ export const ALL_BOARD_TOKEN_TYPES: BoardTokenType[] = [
 export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
   {
     kind: "group",
-    label: "그룹 (연동 묶음)",
+    label: "그룹",
     shortLabel: "그룹",
-    icon: "🔗",
+    icon: "\u{1F517}",
     color: "#38bdf8",
-    description:
-      "여러 토큰(캐릭터·스크린·마커·덱·주사위)을 하나로 묶어 함께 이동시키고 일괄 제어합니다. 소속 토큰이 모두 지워지면 자동으로 정리됩니다.",
+    description: "2개 이상의 토큰을 하나로 묶어 함께 이동하고 일괄 조작합니다.",
     implemented: true,
     anchorMode: "multi",
     supportedTokenTypes: ALL_BOARD_TOKEN_TYPES
   },
   {
     kind: "container",
-    label: "컨테이너 (스냅 트레이)",
-    shortLabel: "컨테이너",
-    icon: "📥",
+    label: "컨테이너",
+    shortLabel: "트레이",
+    icon: "\u{1F4E5}",
     color: "#34d399",
-    description:
-      "기준 패널 위에 토큰을 올려놓으면 여백·간격·최대 개수·90° 회전 규칙에 맞춰 격자 슬롯으로 자동 정렬하는 스냅 트레이입니다.",
+    description: "패널 위에 올려진 토큰을 격자 슬롯에 맞춰 자동 정렬합니다.",
     implemented: true,
     anchorMode: "single",
-    supportedTokenTypes: ["roomItem", "roomMarker", "roomCharacter"]
+    supportedTokenTypes: ["roomItem", "roomMarker"]
   },
   {
     kind: "infinite_bag",
     label: "무한복제 가방",
     shortLabel: "무한가방",
-    icon: "🎒",
+    icon: "\u{1F392}",
     color: "#f59e0b",
-    description:
-      "원본 토큰 스냅샷을 담아두고 우클릭/버튼 한 번으로 동일한 토큰을 계속 복제해 꺼내는 가방 오브젝트입니다.",
+    description: "원본 토큰 스냅샷을 담아두고 동일한 토큰을 복제해 꺼냅니다.",
     implemented: false,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem", "roomMarker"],
-    upcomingHint: "후속 세부 동작 지시 후 활성화 예정"
+    upcomingHint: "추후 구현 예정"
   },
   {
     kind: "ordered_deck",
     label: "순서 있는 덱",
     shortLabel: "순서덱",
-    icon: "🃏",
+    icon: "\u{1F0CF}",
     color: "#a78bfa",
-    description:
-      "바닐라 덱을 기반으로 카드의 삽입 순서와 토큰 메타데이터(크기·태그·메모)를 잃지 않고 위/아래 뽑기·엿보기를 지원합니다.",
+    description: "바닐라 덱 기반으로 카드 순서와 토큰 속성을 유지합니다.",
     implemented: false,
     anchorMode: "deck",
     supportedTokenTypes: ["roomDeck", "roomItem", "roomMarker"],
-    upcomingHint: "바닐라 덱 기반 세부 구현 예정"
+    upcomingHint: "추후 구현 예정"
   },
   {
     kind: "subscriber",
     label: "구독자 토큰",
     shortLabel: "구독자",
-    icon: "📡",
+    icon: "\u{1F4E1}",
     color: "#fb7185",
-    description:
-      "캐릭터 스탯·파라미터·방 변수를 감시해 값(문자열/숫자 조건)에 따라 이미지·메모·표시 상태를 switch문처럼 자동 전환합니다.",
+    description: "캐릭터 스탯이나 방 변수 값에 따라 토큰 상태를 자동 전환합니다.",
     implemented: false,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem", "roomMarker"],
-    upcomingHint: "문자열/숫자 비교 조건 세부 구현 예정"
+    upcomingHint: "추후 구현 예정"
   },
   {
     kind: "floating_text",
     label: "플로팅 텍스트",
     shortLabel: "텍스트",
-    icon: "💬",
+    icon: "\u{1F4AC}",
     color: "#fde047",
-    description:
-      "스크린 토큰의 ownerName 오버레이를 활용해 바닐라 플레이어 모두에게 앞면과 중앙 텍스트를 함께 표시하며, '모두가 편집가능' 시 클릭 액션 메시지 첫 줄로 누구나 문구를 바꿀 수 있습니다.",
+    description: "스크린 토큰 중앙에 모두에게 보이는 한 줄 오버레이 문구를 띄웁니다.",
     implemented: true,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem"]
   },
   {
     kind: "overlay",
-    label: "스티커 (오버레이 토큰)",
+    label: "스티커 (오버레이)",
     shortLabel: "스티커",
-    icon: "✨",
+    icon: "\u{2728}",
     color: "#c084fc",
-    description:
-      "같은 종류의 토큰 위에 완전히 겹쳐 놓으면 자동 부착되어 함께 이동하고, 타겟의 설명란과 클릭 액션(clickAction)을 복사합니다.",
+    description: "같은 종류의 토큰에 겹쳐 놓으면 자동 부착되어 함께 이동하고 설명란을 복사합니다.",
     implemented: true,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem", "roomMarker"],
@@ -133,12 +126,11 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
   },
   {
     kind: "custom",
-    label: "커스텀 스키마 구조체",
+    label: "커스텀 구조체",
     shortLabel: "커스텀",
-    icon: "⚙️",
+    icon: "\u{2699}\u{FE0F}",
     color: "#94a3b8",
-    description:
-      "고급 사용자 정의 스키마(예: 캐릭터 대시보드, 다중 슬롯 세트)에 따라 파츠를 자유롭게 매핑하는 범용 구조체입니다.",
+    description: "직접 정의한 커스텀 스키마 슬롯에 파츠를 매핑합니다.",
     implemented: true,
     anchorMode: "custom",
     supportedTokenTypes: ALL_BOARD_TOKEN_TYPES
@@ -193,19 +185,22 @@ export function resolveEffectiveAutoDelete(
   struct: Pick<BoardStructInstance, "kind" | "schemaId" | "autoDeleteWhenEmpty">,
   schema?: Pick<BoardStructSchema, "id" | "builtinKind" | "autoDeleteWhenEmpty"> | null
 ): boolean {
+  const kind = resolveStructKind(struct, schema)
+  if (
+    kind === "group" ||
+    kind === "container" ||
+    kind === "overlay" ||
+    kind === "floating_text"
+  ) {
+    return true
+  }
   if (typeof struct.autoDeleteWhenEmpty === "boolean") {
     return struct.autoDeleteWhenEmpty
   }
   if (typeof schema?.autoDeleteWhenEmpty === "boolean") {
     return schema.autoDeleteWhenEmpty
   }
-  const kind = resolveStructKind(struct, schema)
-  return (
-    kind === "group" ||
-    kind === "container" ||
-    kind === "overlay" ||
-    kind === "floating_text"
-  )
+  return false
 }
 
 export function resolveFloatingTextExtConfig(
@@ -234,7 +229,7 @@ export function resolveOverlayExtConfig(extConfig?: Record<string, any>): Requir
       ? cfg.targetTagFilter.map((t) => normalizeTagName(String(t))).filter(Boolean)
       : [],
     targetLabelFilter: typeof cfg.targetLabelFilter === "string" ? cfg.targetLabelFilter.trim() : "",
-    copyDescription: cfg.copyDescription !== false,
+    copyDescription: true,
     copyClickAction: cfg.copyClickAction !== false
   }
 }
