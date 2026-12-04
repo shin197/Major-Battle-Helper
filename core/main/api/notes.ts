@@ -15,7 +15,25 @@ export const notes = {
   },
 
   updateRoomNote: async (noteId: string, item: Record<string, any>) => {
-    const { store, noteActions, roomId } = getServices()
+    const { store, noteActions, fsTools, db, roomId } = getServices()
+    const existing = store.getState().entities?.roomNotes?.entities?.[noteId]
+    if (existing) {
+      const allUnchanged = Object.entries(item).every(
+        ([k, v]) => v === undefined || existing[k] === v
+      )
+      if (allUnchanged) return
+    }
+
+    if (fsTools?.setDoc && fsTools?.doc && fsTools?.collection && db && roomId) {
+      try {
+        const noteRef = fsTools.doc(fsTools.collection(db, "rooms", roomId, "notes"), noteId)
+        await fsTools.setDoc(noteRef, { ...item, updatedAt: Date.now() }, { merge: true })
+        return
+      } catch (err) {
+        console.warn("[BattleHelper] updateRoomNote setDoc 실패, noteActions 폴백 시도:", err)
+      }
+    }
+
     if (!noteActions || typeof noteActions.updateRoomNote !== "function") {
       console.warn("[BattleHelper] updateRoomNote action not found.")
       return

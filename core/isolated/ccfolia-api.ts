@@ -45,7 +45,9 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
       reject(new Error(`ccfolia RPC timeout on method: ${method}`))
     }, method === "messages.getExportData" ||
       method === "structs.spawnStructFromTemplate" ||
-      method === "structs.deleteStructWithMode"
+      method === "structs.deleteStructWithMode" ||
+      method === "structs.saveStore" ||
+      method === "structs.attachOverlayToTarget"
       ? 30000
       : 5000)
   })

@@ -696,6 +696,12 @@ export const structs = {
 
     const existing = findStructNoteEntry()
     if (existing) {
+      if (
+        String(existing.note?.name || "").trim() === STRUCT_NOTE_NAME &&
+        String(existing.note?.text || "") === payloadText
+      ) {
+        return true
+      }
       await notes.updateRoomNote(existing.id, {
         name: STRUCT_NOTE_NAME,
         text: payloadText
@@ -1198,7 +1204,7 @@ export const structs = {
     structId: string,
     fieldKey: string,
     tokenId: string,
-    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig; dryRun?: boolean }
   ): Promise<ContainerPlacementResult> => {
     const resolved = structs.resolveStruct(structId)
     if (!resolved) {
@@ -1271,7 +1277,13 @@ export const structs = {
       const slot = findFreeSlotInInnerRect(geom, targetEff.width, targetEff.height, occupiedInside)
       if (slot) {
         const coords = effectiveGridTopLeftToTokenCoords(targetToken, slot.left, slot.top)
-        await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+        if (
+          !options?.dryRun &&
+          (Math.abs(targetToken.x - coords.x) >= 0.001 ||
+            Math.abs(targetToken.y - coords.y) >= 0.001)
+        ) {
+          await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+        }
         return {
           placed: true,
           x: coords.x,
@@ -1299,7 +1311,13 @@ export const structs = {
         visibleOthers
       )
       const coords = effectiveGridTopLeftToTokenCoords(targetToken, adjSlot.left, adjSlot.top)
-      await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+      if (
+        !options?.dryRun &&
+        (Math.abs(targetToken.x - coords.x) >= 0.001 ||
+          Math.abs(targetToken.y - coords.y) >= 0.001)
+      ) {
+        await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+      }
       return {
         placed: true,
         x: coords.x,
@@ -1938,7 +1956,13 @@ export const structs = {
     }
     if (cfg.copyClickAction) {
       const nextAction = rawTarget.clickAction !== undefined ? rawTarget.clickAction : null
-      if ((rawSticker.clickAction ?? null) !== nextAction) {
+      const curAction = rawSticker.clickAction !== undefined ? rawSticker.clickAction : null
+      const sameAction =
+        curAction === nextAction ||
+        (curAction != null &&
+          nextAction != null &&
+          JSON.stringify(curAction) === JSON.stringify(nextAction))
+      if (!sameAction) {
         patchData.clickAction = nextAction
       }
     }

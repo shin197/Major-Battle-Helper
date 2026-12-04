@@ -17,10 +17,11 @@ import {
 import { tokens } from "./api/tokens"
 
 const GRID_PX = 24
-const BATCH_WINDOW_MS = 32
+const BATCH_WINDOW_MS = 40
 const AUTO_DROP_DEBOUNCE_MS = 180
 const EMPTY_SWEEP_DEBOUNCE_MS = 320
-const PENDING_TTL_MS = 3000
+const PENDING_TTL_MS = 15000
+const DROP_SUPPRESS_TTL_MS = 1500
 const POS_EPSILON = 0.001
 
 interface RawTokenSnapshot {
@@ -40,6 +41,7 @@ interface RawTokenSnapshot {
   memo?: string
   text?: string
   clickAction?: any
+  clickActionJson: string
 }
 
 interface PendingMoveExpectation {
@@ -88,7 +90,20 @@ function toFiniteNumber(val: unknown, fallback = 0): number {
   return typeof val === "number" && Number.isFinite(val) ? val : fallback
 }
 
+function serializeClickAction(val: any): string {
+  if (val === undefined || val === null || val === "") return ""
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return String(val)
+  }
+  try {
+    return JSON.stringify(val)
+  } catch {
+    return ""
+  }
+}
+
 function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapshot {
+  const clickAction = raw.clickAction !== undefined ? raw.clickAction : null
   return {
     id,
     type,
@@ -105,7 +120,8 @@ function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapsho
     label: String(raw.name || raw.text || raw.memo || "").trim(),
     memo: typeof raw.memo === "string" ? raw.memo : undefined,
     text: typeof raw.text === "string" ? raw.text : undefined,
-    clickAction: raw.clickAction !== undefined ? raw.clickAction : null
+    clickAction,
+    clickActionJson: serializeClickAction(clickAction)
   }
 }
 
@@ -306,14 +322,87 @@ function startStructMovementWatcher(store: any) {
   let lastRoomMarkersRef: any = null
 
   const pendingExpectations = new Map<string, PendingMoveExpectation[]>()
+  const dropSuppressedUntil = new Map<string, number>()
   const queuedMoves = new Map<string, DetectedMove>()
   const queuedDrops = new Map<string, QueuedContainerDrop>()
   const queuedOverlayAttaches = new Map<string, string>() // overlayStructId -> targetTokenId
   let flushTimer: ReturnType<typeof setTimeout> | null = null
+  let moveFlushRunning = false
   let dropTimer: ReturnType<typeof setTimeout> | null = null
+  let dropFlushRunning = false
   let overlayAttachTimer: ReturnType<typeof setTimeout> | null = null
   let emptySweepTimer: ReturnType<typeof setTimeout> | null = null
   let emptySweepRunning = false
+
+  // 동일 브라우저에 같은 방을 여러 탭으로 열었을 때 단 하나의 활성 탭만 Firestore 쓰기를 수행하도록 Web Locks 리더 선출
+  let heldLeaderRoomId: string | null = null
+  let isTabLeader = true
+  let releaseTabLeader: (() => void) | null = null
+  let leaderReqSeq = 0
+
+  const requestRoomLeaderLock = (roomId: string, steal: boolean) => {
+    if (typeof navigator === "undefined" || !navigator.locks?.request) {
+      isTabLeader = true
+      return
+    }
+    const seq = ++leaderReqSeq
+    if (releaseTabLeader) {
+      releaseTabLeader()
+      releaseTabLeader = null
+    }
+    if (!steal) {
+      isTabLeader = false
+    }
+    navigator.locks
+      .request(`mbh_struct_sync_${roomId}`, { steal }, () => {
+        if (heldLeaderRoomId !== roomId || seq !== leaderReqSeq) {
+          return Promise.resolve()
+        }
+        isTabLeader = true
+        return new Promise<void>((resolve) => {
+          releaseTabLeader = () => {
+            if (seq === leaderReqSeq) {
+              isTabLeader = false
+            }
+            resolve()
+          }
+        })
+      })
+      .then(() => {
+        // 다른 포그라운드 탭이 락을 steal해 해제된 경우 백그라운드 대기열로 재진입
+        if (heldLeaderRoomId === roomId && seq === leaderReqSeq) {
+          isTabLeader = false
+          requestRoomLeaderLock(roomId, false)
+        }
+      })
+      .catch(() => {
+        if (heldLeaderRoomId === roomId) isTabLeader = true
+      })
+  }
+
+  const ensureRoomLeaderLock = (roomId: string) => {
+    if (heldLeaderRoomId === roomId) return
+    heldLeaderRoomId = roomId
+    const isVisible = typeof document !== "undefined" && document.visibilityState === "visible"
+    requestRoomLeaderLock(roomId, isVisible)
+  }
+
+  const promoteSelfIfVisible = () => {
+    if (
+      heldLeaderRoomId &&
+      !isTabLeader &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible"
+    ) {
+      requestRoomLeaderLock(heldLeaderRoomId, true)
+    }
+  }
+  window.addEventListener("focus", promoteSelfIfVisible)
+  document.addEventListener("visibilitychange", promoteSelfIfVisible)
+
+  const canWriteInRoom = (state: any, roomId: string): boolean => {
+    return isRoomOwnerInState(state, roomId) && isTabLeader
+  }
 
   const refreshSyncIndexIfNeeded = (state: any) => {
     const notesRef = state?.entities?.roomNotes?.entities || null
@@ -366,21 +455,60 @@ function startStructMovementWatcher(store: any) {
   }
 
   const pushPendingExpectation = (tokenId: string, x: number, y: number, now: number) => {
-    const existing = (pendingExpectations.get(tokenId) || []).filter((item) => item.expiresAt > now)
+    const existing = (pendingExpectations.get(tokenId) || [])
+      .filter((item) => item.expiresAt > now)
+      .slice(-12)
     existing.push({ x, y, expiresAt: now + PENDING_TTL_MS })
     pendingExpectations.set(tokenId, existing)
   }
 
+  const collectCoMovePeers = (seedId: string): Set<string> => {
+    const visited = new Set<string>([seedId])
+    const queue = [seedId]
+    while (queue.length > 0) {
+      const curId = queue.shift()!
+      // 1) 구조체 연동 이동 그룹 멤버
+      for (const sid of cachedTokenToStructIds.get(curId) || []) {
+        const grp = cachedGroupsById.get(sid)
+        if (!grp) continue
+        for (const mid of grp.tokenIds) {
+          if (!visited.has(mid)) {
+            visited.add(mid)
+            queue.push(mid)
+          }
+        }
+      }
+      // 2) 스티커 -> 부착된 타겟
+      const asSticker = cachedOverlayByStickerId.get(curId)
+      if (asSticker?.targetId && !visited.has(asSticker.targetId)) {
+        visited.add(asSticker.targetId)
+        queue.push(asSticker.targetId)
+      }
+      // 3) 타겟 -> 부착된 모든 스티커들
+      for (const attached of cachedOverlaysByTargetId.get(curId) || []) {
+        if (!visited.has(attached.stickerId)) {
+          visited.add(attached.stickerId)
+          queue.push(attached.stickerId)
+        }
+      }
+    }
+    visited.delete(seedId)
+    return visited
+  }
+
   const flushQueuedMoves = async () => {
     flushTimer = null
-    if (queuedMoves.size === 0) return
-
-    const moves = Array.from(queuedMoves.values())
-    queuedMoves.clear()
+    if (moveFlushRunning || queuedMoves.size === 0) return
 
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
-    if (!roomId) return
+    if (!roomId || !canWriteInRoom(state, roomId)) {
+      queuedMoves.clear()
+      return
+    }
+
+    const moves = Array.from(queuedMoves.values())
+    queuedMoves.clear()
 
     refreshSyncIndexIfNeeded(state)
     if (
@@ -391,130 +519,196 @@ function startStructMovementWatcher(store: any) {
       return
     }
 
-    const currentSnaps = extractAllTokenSnapshots(state, roomId)
-    const now = Date.now()
+    moveFlushRunning = true
+    try {
+      const currentSnaps = extractAllTokenSnapshots(state, roomId)
+      const now = Date.now()
 
-    // 동일 배치에서 이동한 토큰 맵 (이미 사용자가 함께 이동시킨 토큰은 재이동 제외)
-    const movedById = new Map<string, DetectedMove>()
-    for (const mv of moves) {
-      const existing = movedById.get(mv.id)
-      if (existing) {
-        existing.dxPx += mv.dxPx
-        existing.dyPx += mv.dyPx
-      } else {
-        movedById.set(mv.id, { ...mv })
+      // 동일 배치에서 이동한 토큰 맵 (이미 사용자가 함께 이동시킨 토큰은 재이동 제외)
+      const movedById = new Map<string, DetectedMove>()
+      for (const mv of moves) {
+        const existing = movedById.get(mv.id)
+        if (existing) {
+          existing.dxPx += mv.dxPx
+          existing.dyPx += mv.dyPx
+        } else {
+          movedById.set(mv.id, { ...mv })
+        }
       }
-    }
 
-    const collectCoMovePeers = (seedId: string): Set<string> => {
-      const visited = new Set<string>([seedId])
-      const queue = [seedId]
-      while (queue.length > 0) {
-        const curId = queue.shift()!
-        // 1) 구조체 연동 이동 그룹 멤버
-        for (const sid of cachedTokenToStructIds.get(curId) || []) {
-          const grp = cachedGroupsById.get(sid)
-          if (!grp) continue
-          for (const mid of grp.tokenIds) {
-            if (!visited.has(mid)) {
-              visited.add(mid)
-              queue.push(mid)
-            }
+      const patchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+      const scheduledMemberIds = new Set<string>(movedById.keys())
+
+      for (const [seedId, mv] of movedById.entries()) {
+        const peers = collectCoMovePeers(seedId)
+        for (const memberId of peers) {
+          if (scheduledMemberIds.has(memberId)) continue
+
+          const snap = currentSnaps.get(memberId)
+          if (!snap || !snap.active || !snap.visible) continue
+
+          const pendingBase = getPendingBase(memberId, now)
+          const baseX = pendingBase ? pendingBase.x : snap.x
+          const baseY = pendingBase ? pendingBase.y : snap.y
+
+          const targetX =
+            snap.type === "roomCharacter"
+              ? Math.round(baseX + mv.dxPx)
+              : Math.round((baseX + mv.dxPx / GRID_PX) * 1000) / 1000
+          const targetY =
+            snap.type === "roomCharacter"
+              ? Math.round(baseY + mv.dyPx)
+              : Math.round((baseY + mv.dyPx / GRID_PX) * 1000) / 1000
+
+          if (
+            Math.abs(targetX - snap.x) < POS_EPSILON &&
+            Math.abs(targetY - snap.y) < POS_EPSILON
+          ) {
+            continue
           }
-        }
-        // 2) 스티커 -> 부착된 타겟
-        const asSticker = cachedOverlayByStickerId.get(curId)
-        if (asSticker?.targetId && !visited.has(asSticker.targetId)) {
-          visited.add(asSticker.targetId)
-          queue.push(asSticker.targetId)
-        }
-        // 3) 타겟 -> 부착된 모든 스티커들
-        for (const attached of cachedOverlaysByTargetId.get(curId) || []) {
-          if (!visited.has(attached.stickerId)) {
-            visited.add(attached.stickerId)
-            queue.push(attached.stickerId)
-          }
+
+          scheduledMemberIds.add(memberId)
+          pushPendingExpectation(memberId, targetX, targetY, now)
+          patchUpdates.push({
+            id: memberId,
+            _type: snap.type,
+            data: { x: targetX, y: targetY }
+          })
         }
       }
-      visited.delete(seedId)
-      return visited
-    }
 
-    const patchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
-    const scheduledMemberIds = new Set<string>(movedById.keys())
-
-    for (const [seedId, mv] of movedById.entries()) {
-      const peers = collectCoMovePeers(seedId)
-      for (const memberId of peers) {
-        if (scheduledMemberIds.has(memberId)) continue
-
-        const snap = currentSnaps.get(memberId)
-        if (!snap || !snap.active || !snap.visible) continue
-
-        const pendingBase = getPendingBase(memberId, now)
-        const baseX = pendingBase ? pendingBase.x : snap.x
-        const baseY = pendingBase ? pendingBase.y : snap.y
-
-        const targetX =
-          snap.type === "roomCharacter"
-            ? Math.round(baseX + mv.dxPx)
-            : Math.round((baseX + mv.dxPx / GRID_PX) * 1000) / 1000
-        const targetY =
-          snap.type === "roomCharacter"
-            ? Math.round(baseY + mv.dyPx)
-            : Math.round((baseY + mv.dyPx / GRID_PX) * 1000) / 1000
-
-        if (Math.abs(targetX - snap.x) < POS_EPSILON && Math.abs(targetY - snap.y) < POS_EPSILON) {
-          continue
-        }
-
-        scheduledMemberIds.add(memberId)
-        pushPendingExpectation(memberId, targetX, targetY, now)
-        patchUpdates.push({
-          id: memberId,
-          _type: snap.type,
-          data: { x: targetX, y: targetY }
-        })
-      }
-    }
-
-    if (patchUpdates.length > 0) {
-      try {
+      if (patchUpdates.length > 0) {
         await tokens.patchBulk(patchUpdates)
-      } catch (err) {
-        console.warn("[MBH Structs] 구조체/스티커 연동 이동 반영 실패:", err)
+      }
+    } catch (err) {
+      console.warn("[MBH Structs] 구조체/스티커 연동 이동 반영 실패:", err)
+    } finally {
+      moveFlushRunning = false
+      if (queuedMoves.size > 0 && !flushTimer) {
+        flushTimer = setTimeout(() => {
+          void flushQueuedMoves()
+        }, BATCH_WINDOW_MS)
       }
     }
   }
 
   const flushQueuedDrops = async () => {
     dropTimer = null
-    if (queuedDrops.size === 0) return
-    const items = Array.from(queuedDrops.values())
-    queuedDrops.clear()
+    if (dropFlushRunning || queuedDrops.size === 0) return
 
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
-    if (!roomId || !isRoomOwnerInState(state, roomId)) return
+    if (!roomId || !canWriteInRoom(state, roomId)) {
+      queuedDrops.clear()
+      return
+    }
 
-    const now = Date.now()
-    for (const drop of items) {
-      try {
-        const res = await structs.placeInContainer(drop.structId, drop.fieldKey, drop.tokenId)
-        if (res.placed) {
-          pushPendingExpectation(drop.tokenId, res.x, res.y, now)
-        } else if (
-          res.overflowed &&
-          typeof drop.prevX === "number" &&
-          typeof drop.prevY === "number"
-        ) {
-          // reject 정책 초과 시 드롭 이전 좌표로 되돌림
-          pushPendingExpectation(drop.tokenId, drop.prevX, drop.prevY, now)
-          await tokens.patch(drop.tokenId, { x: drop.prevX, y: drop.prevY })
+    const items = Array.from(queuedDrops.values())
+    queuedDrops.clear()
+
+    dropFlushRunning = true
+    try {
+      refreshSyncIndexIfNeeded(state)
+      const currentSnaps = extractAllTokenSnapshots(state, roomId)
+      const now = Date.now()
+      const handledTokenIds = new Set<string>()
+      const bulkSnapUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+      for (const drop of items) {
+        if (handledTokenIds.has(drop.tokenId)) continue
+        const leadSnap = currentSnaps.get(drop.tokenId)
+        if (!leadSnap) continue
+
+        try {
+          const res = await structs.placeInContainer(
+            drop.structId,
+            drop.fieldKey,
+            drop.tokenId,
+            { dryRun: true }
+          )
+
+          let finalX: number | null = null
+          let finalY: number | null = null
+          if (res.placed) {
+            finalX = res.x
+            finalY = res.y
+          } else if (
+            res.overflowed &&
+            typeof drop.prevX === "number" &&
+            typeof drop.prevY === "number"
+          ) {
+            finalX = drop.prevX
+            finalY = drop.prevY
+          }
+
+          if (finalX === null || finalY === null) continue
+
+          const dxPx =
+            leadSnap.type === "roomCharacter"
+              ? finalX - leadSnap.x
+              : (finalX - leadSnap.x) * GRID_PX
+          const dyPx =
+            leadSnap.type === "roomCharacter"
+              ? finalY - leadSnap.y
+              : (finalY - leadSnap.y) * GRID_PX
+
+          const peers = collectCoMovePeers(drop.tokenId)
+          handledTokenIds.add(drop.tokenId)
+          dropSuppressedUntil.set(drop.tokenId, now + DROP_SUPPRESS_TTL_MS)
+          for (const pid of peers) {
+            handledTokenIds.add(pid)
+            dropSuppressedUntil.set(pid, now + DROP_SUPPRESS_TTL_MS)
+          }
+
+          if (Math.abs(dxPx) < 0.5 && Math.abs(dyPx) < 0.5) {
+            continue
+          }
+
+          // 기준 토큰과 연동 그룹/스티커 멤버들을 단일 강체(Rigid Body)로 함께 스냅하고 에코를 선행 등록
+          pushPendingExpectation(drop.tokenId, finalX, finalY, now)
+          bulkSnapUpdates.push({
+            id: drop.tokenId,
+            _type: leadSnap.type,
+            data: { x: finalX, y: finalY }
+          })
+
+          for (const pid of peers) {
+            const pSnap = currentSnaps.get(pid)
+            if (!pSnap || !pSnap.active || !pSnap.visible) continue
+            const pTargetX =
+              pSnap.type === "roomCharacter"
+                ? Math.round(pSnap.x + dxPx)
+                : Math.round((pSnap.x + dxPx / GRID_PX) * 1000) / 1000
+            const pTargetY =
+              pSnap.type === "roomCharacter"
+                ? Math.round(pSnap.y + dyPx)
+                : Math.round((pSnap.y + dyPx / GRID_PX) * 1000) / 1000
+
+            if (
+              Math.abs(pTargetX - pSnap.x) < POS_EPSILON &&
+              Math.abs(pTargetY - pSnap.y) < POS_EPSILON
+            ) {
+              continue
+            }
+            pushPendingExpectation(pid, pTargetX, pTargetY, now)
+            bulkSnapUpdates.push({
+              id: pid,
+              _type: pSnap.type,
+              data: { x: pTargetX, y: pTargetY }
+            })
+          }
+        } catch (err) {
+          console.warn("[MBH Structs] 컨테이너 자동 스냅 계산 실패:", err)
         }
-      } catch (err) {
-        console.warn("[MBH Structs] 컨테이너 자동 스냅 실패:", err)
       }
+
+      if (bulkSnapUpdates.length > 0) {
+        await tokens.patchBulk(bulkSnapUpdates)
+      }
+    } catch (err) {
+      console.warn("[MBH Structs] 컨테이너 일괄 스냅 반영 실패:", err)
+    } finally {
+      dropFlushRunning = false
     }
   }
 
@@ -526,7 +720,7 @@ function startStructMovementWatcher(store: any) {
 
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
-    if (!roomId || !isRoomOwnerInState(state, roomId)) return
+    if (!roomId || !canWriteInRoom(state, roomId)) return
 
     let anyAttached = false
     for (const [overlayStructId, targetTokenId] of items) {
@@ -552,7 +746,7 @@ function startStructMovementWatcher(store: any) {
 
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
-    if (!roomId || !isRoomOwnerInState(state, roomId)) return
+    if (!roomId || !canWriteInRoom(state, roomId)) return
 
     emptySweepRunning = true
     try {
@@ -622,6 +816,7 @@ function startStructMovementWatcher(store: any) {
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
     if (!roomId) return
+    ensureRoomLeaderLock(roomId)
 
     const roomItemsRef = state?.entities?.roomItems?.entities || null
     const roomCharactersRef = state?.entities?.roomCharacters?.entities || null
@@ -634,6 +829,7 @@ function startStructMovementWatcher(store: any) {
       lastRoomId = roomId
       lastRoomNotesRef = null
       pendingExpectations.clear()
+      dropSuppressedUntil.clear()
       queuedMoves.clear()
       queuedDrops.clear()
       queuedOverlayAttaches.clear()
@@ -700,10 +896,15 @@ function startStructMovementWatcher(store: any) {
       return
     }
 
-    const isOwner = isRoomOwnerInState(state, roomId)
+    const canWrite = canWriteInRoom(state, roomId)
+    if (!canWrite) {
+      // 비방장 또는 보조 탭에서는 스냅샷만 최신으로 갱신하고 서버 쓰기는 일절 수행하지 않음
+      snapshotMap = currentSnaps
+      return
+    }
 
     // 1) 토큰 소멸 감지 -> 빈 autoDeleteWhenEmpty 오브젝트 정리 예약
-    if (isOwner && cachedHasAutoDelete) {
+    if (cachedHasAutoDelete) {
       let anyDeleted = false
       for (const prevId of snapshotMap.keys()) {
         if (!currentSnaps.has(prevId)) {
@@ -726,10 +927,10 @@ function startStructMovementWatcher(store: any) {
       const prev = snapshotMap.get(id)
 
       // 1-B) 스티커 타겟의 설명란(memo/text) 또는 clickAction 변경 시 부착된 스티커로 단방향 동기화
-      if (isOwner && prev && cachedOverlaysByTargetId.has(id)) {
+      if (prev && cachedOverlaysByTargetId.has(id)) {
         const memoChanged = (cur.memo ?? "") !== (prev.memo ?? "")
         const textChanged = (cur.text ?? "") !== (prev.text ?? "")
-        const actionChanged = (cur.clickAction ?? null) !== (prev.clickAction ?? null)
+        const actionChanged = cur.clickActionJson !== prev.clickActionJson
         if (memoChanged || textChanged || actionChanged) {
           for (const ov of cachedOverlaysByTargetId.get(id) || []) {
             const stickerSnap = currentSnaps.get(ov.stickerId)
@@ -743,10 +944,7 @@ function startStructMovementWatcher(store: any) {
                 patchData.text = cur.text ?? ""
               }
             }
-            if (
-              cfg.copyClickAction &&
-              (stickerSnap.clickAction ?? null) !== (cur.clickAction ?? null)
-            ) {
+            if (cfg.copyClickAction && stickerSnap.clickActionJson !== cur.clickActionJson) {
               patchData.clickAction = cur.clickAction ?? null
             }
             if (Object.keys(patchData).length > 0) {
@@ -790,7 +988,6 @@ function startStructMovementWatcher(store: any) {
       // 2-A) 미부착 스티커(overlay)의 완전 겹침 자동 부착 감지 (방장 단독 실행)
       const overlayEntry = cachedOverlayByStickerId.get(id)
       if (
-        isOwner &&
         overlayEntry &&
         !overlayEntry.targetId &&
         (cur.type === "roomItem" || cur.type === "roomMarker")
@@ -823,9 +1020,13 @@ function startStructMovementWatcher(store: any) {
         }
       }
 
-      // 2-B) 스냅 트레이(autoArrangeOnDrop) 드롭 감지 (방장 단독 실행, 스티커 토큰은 제외)
+      // 2-B) 스냅 트레이(autoArrangeOnDrop) 드롭 감지 (방장 리더 단독 실행, 스티커 및 방금 스냅된 강체 제외)
+      const suppressedExpiry = dropSuppressedUntil.get(id) || 0
+      if (suppressedExpiry > 0 && suppressedExpiry <= now) {
+        dropSuppressedUntil.delete(id)
+      }
       if (
-        isOwner &&
+        suppressedExpiry <= now &&
         cachedAutoContainers.length > 0 &&
         !cachedContainerTokenIds.has(id) &&
         !cachedStickerTokenIds.has(id)

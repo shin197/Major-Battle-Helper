@@ -1324,9 +1324,11 @@ function StructManagerApp() {
       const tags = (st.tags || []).map(normalizeTagName).filter(Boolean)
       if (tags.length === 0) continue
       const schema = schemaById.get(st.schemaId)
+      const kind = resolveStructKind(st, schema)
       const fields = schema ? schema.fields : []
       for (const field of fields) {
         if ((field.targetType || "token") !== "token") continue
+        if (kind === "overlay" && field.key === "target") continue
         for (const ref of normalizePartRefs(st.parts?.[field.key])) {
           if (!ref.tokenId) continue
           let set = map.get(ref.tokenId)
