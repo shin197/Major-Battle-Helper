@@ -5,6 +5,7 @@ import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
@@ -226,12 +227,14 @@ function stripTokenIdsFromStructs(
 
   return structsList.map((st) => {
     const schema = schemaById.get(st.schemaId)
+    const kind = resolveStructKind(st, schema)
     let changed = false
     const nextParts: Record<string, BoardStructPartValue> = { ...(st.parts || {}) }
 
     for (const [key, val] of Object.entries(nextParts)) {
       const field = schema?.fields.find((f) => f.key === key)
       if (field && field.targetType === "struct") continue
+      if (kind === "overlay" && key === "target") continue
       const refs = normalizePartRefs(val)
       const filtered = refs.filter((r) => !r.tokenId || !tokenIdsToRemove.has(r.tokenId))
       if (filtered.length !== refs.length) {
@@ -976,8 +979,10 @@ function StructManagerApp() {
     for (const st of storeData.structs) {
       const schema = schemaById.get(st.schemaId) || null
       if (!schema) continue
+      const kind = resolveStructKind(st, schema)
       for (const field of schema.fields) {
         if ((field.targetType || "token") !== "token") continue
+        if (kind === "overlay" && field.key === "target") continue
         for (const r of normalizePartRefs(st.parts?.[field.key])) {
           if (r.tokenId && !map.has(r.tokenId)) {
             map.set(r.tokenId, { struct: st, schema, field })
@@ -1857,6 +1862,133 @@ function StructManagerApp() {
     setCreatorPreselectedTokens([])
     setSelectedStructId(newStruct.id)
     await persistStore(nextData, `📥 '${newStruct.name}' 스냅 트레이가 생성되었습니다.`)
+  }
+
+  const handleQuickCreateOverlay = async (params: {
+    name: string
+    stickerToken?: BoardToken
+    spawnNewSticker?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    targetTagFilter: string[]
+    targetLabelFilter: string
+    copyDescription: boolean
+    copyClickAction: boolean
+  }) => {
+    let stickerRef: BoardStructPartRef | null = null
+    let claimedId: string | null = null
+
+    if (params.stickerToken) {
+      const conflict = tokenOwnerMap.get(params.stickerToken.id)
+      if (conflict) {
+        const ok = confirm(
+          `'${tokenDisplayName(params.stickerToken)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 스티커 본체로 사용하시겠습니까?`
+        )
+        if (!ok) return
+      }
+      stickerRef = toPartRef(params.stickerToken)
+      claimedId = params.stickerToken.id
+    } else if (params.spawnNewSticker) {
+      setIsSaving(true)
+      try {
+        const sp = params.spawnNewSticker
+        if (sp.type === "roomItem") {
+          const itemPayload = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 10,
+            angle: 0,
+            memo: params.name,
+            locked: false,
+            freezed: false,
+            visible: true,
+            closed: false,
+            active: true
+          }
+          const createdId = await ccf.tokens.create("roomItem", itemPayload)
+          if (!createdId) throw new Error("스티커 스크린 패널 생성에 실패했습니다.")
+          await ccf.tokens.patchBulk([{ id: createdId, _type: "roomItem", data: itemPayload }])
+          stickerRef = {
+            tokenId: createdId,
+            tokenType: "roomItem",
+            lastLabel: params.name
+          }
+        } else {
+          const markerPayload = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 10,
+            angle: 0,
+            text: params.name,
+            locked: false,
+            freezed: false
+          }
+          const createdId = await ccf.tokens.create("roomMarker", markerPayload)
+          if (!createdId) throw new Error("스티커 마커 패널 생성에 실패했습니다.")
+          await ccf.tokens.patchBulk([{ id: createdId, _type: "roomMarker", data: markerPayload }])
+          stickerRef = {
+            tokenId: createdId,
+            tokenType: "roomMarker",
+            lastLabel: params.name
+          }
+        }
+      } catch (err: any) {
+        setIsSaving(false)
+        console.error("[MBH ExtObj] 스티커 토큰 소환 실패:", err)
+        showToast(`❗ 스티커 소환 실패: ${err?.message || "알 수 없는 오류"}`)
+        return
+      }
+    }
+
+    if (!stickerRef) {
+      setIsSaving(false)
+      showToast("❗ 스티커 본체 토큰을 지정해주세요.")
+      return
+    }
+
+    const strippedStructs = claimedId
+      ? stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId]))
+      : storeData.structs
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: BUILTIN_OVERLAY_SCHEMA_ID,
+      kind: "overlay",
+      name: params.name,
+      parts: {
+        sticker: stickerRef,
+        target: null
+      },
+      syncMovement: false,
+      autoDeleteWhenEmpty: true,
+      extConfig: {
+        targetTagFilter: params.targetTagFilter,
+        targetLabelFilter: params.targetLabelFilter,
+        copyDescription: params.copyDescription,
+        copyClickAction: params.copyClickAction
+      },
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      structs: [...strippedStructs, newStruct]
+    }
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    await persistStore(
+      nextData,
+      `✨ '${newStruct.name}' 스티커가 생성되었습니다. 같은 종류의 토큰 위에 완전히 겹쳐 놓으면 자동 부착됩니다.`
+    )
   }
 
   const handleQuickCreateCustomStruct = (params: {
@@ -3342,6 +3474,15 @@ function StructManagerApp() {
                       })`
                     },
                     {
+                      key: "overlay",
+                      label: `✨ 스티커 (${
+                        storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "overlay"
+                        }).length
+                      })`
+                    },
+                    {
                       key: "custom",
                       label: `⚙️ 커스텀 (${
                         storeData.structs.filter((s) => {
@@ -3604,6 +3745,7 @@ function StructManagerApp() {
                   onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
                   onCreateGroup={handleQuickCreateGroup}
                   onCreateContainer={handleQuickCreateContainer}
+                  onCreateOverlay={handleQuickCreateOverlay}
                   onCreateCustomStruct={handleQuickCreateCustomStruct}
                   onOpenCustomSchemaTab={() => {
                     setIsCreatingExtObject(false)

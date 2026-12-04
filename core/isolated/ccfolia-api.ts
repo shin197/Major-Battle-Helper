@@ -347,6 +347,15 @@ export const ccf = {
         structId,
         mode
       ),
+    attachOverlayToTarget: (
+      overlayStructId: string,
+      targetTokenId: string | null
+    ) =>
+      ccfoliaRPC<{ attached: boolean; targetId: string | null; reason?: string }>(
+        "structs.attachOverlayToTarget",
+        overlayStructId,
+        targetTokenId
+      ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }

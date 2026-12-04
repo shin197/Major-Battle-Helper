@@ -5,6 +5,7 @@ import type { ExtensionObjectKind } from "~utils/types"
 
 import { ContainerEditorPanel } from "./ContainerEditorPanel"
 import { GroupEditorPanel } from "./GroupEditorPanel"
+import { OverlayEditorPanel } from "./OverlayEditorPanel"
 import { DeleteObjectFooterCard, type SpecializedObjectEditorProps } from "./shared-ui"
 
 function UpcomingObjectPlaceholderPanel(props: SpecializedObjectEditorProps) {
@@ -46,5 +47,5 @@ export const SPECIALIZED_OBJECT_EDITORS: Partial<
   ordered_deck: UpcomingObjectPlaceholderPanel,
   subscriber: UpcomingObjectPlaceholderPanel,
   floating_text: UpcomingObjectPlaceholderPanel,
-  overlay: UpcomingObjectPlaceholderPanel
+  overlay: OverlayEditorPanel
 }

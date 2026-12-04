@@ -11,8 +11,10 @@ import {
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
   resolveEffectiveAutoDelete,
+  resolveOverlayExtConfig,
   resolveStructKind
 } from "~utils/extension-objects"
 import { findItemIdFromDom } from "~utils/main/token"
@@ -64,6 +66,7 @@ import { tokens } from "./tokens"
 export const STRUCT_NOTE_NAME = "#MBH_STRUCTS"
 export const DEFAULT_GROUP_SCHEMA_ID = BUILTIN_GROUP_SCHEMA_ID
 export const DEFAULT_CONTAINER_SCHEMA_ID = BUILTIN_CONTAINER_SCHEMA_ID
+export const DEFAULT_OVERLAY_SCHEMA_ID = BUILTIN_OVERLAY_SCHEMA_ID
 const GRID_PX = 24
 
 export function createDefaultGroupSchema(): BoardStructSchema {
@@ -109,9 +112,41 @@ export function createDefaultContainerSchema(): BoardStructSchema {
   }
 }
 
+export function createDefaultOverlaySchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_OVERLAY_SCHEMA_ID,
+    name: "스티커 (오버레이)",
+    description:
+      "같은 종류의 토큰에 완전히 겹쳐 놓으면 자동 부착되어 함께 이동하고 설명란과 클릭 액션을 복사하는 스티커 스키마",
+    builtinKind: "overlay",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "sticker",
+        label: "스티커 토큰",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false
+      },
+      {
+        key: "target",
+        label: "부착 타겟",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false,
+        optional: true
+      }
+    ]
+  }
+}
+
 const DEFAULT_SCHEMAS: BoardStructSchema[] = [
   createDefaultGroupSchema(),
-  createDefaultContainerSchema()
+  createDefaultContainerSchema(),
+  createDefaultOverlaySchema()
 ]
 
 export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructSchema[] {
@@ -119,7 +154,11 @@ export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructS
   for (const sc of schemas || []) {
     if (sc && sc.id) map.set(sc.id, sc)
   }
-  const builtins = [createDefaultGroupSchema(), createDefaultContainerSchema()]
+  const builtins = [
+    createDefaultGroupSchema(),
+    createDefaultContainerSchema(),
+    createDefaultOverlaySchema()
+  ]
   const head: BoardStructSchema[] = []
   for (const b of builtins) {
     head.push(b)
@@ -229,9 +268,11 @@ export function purgeDeletedStructsAndRefs(
       const tags = (st.tags || []).map(normalizeTagName).filter(Boolean)
       if (tags.length === 0) continue
       const schema = schemaById.get(st.schemaId)
+      const kind = resolveStructKind(st, schema)
       const fields = schema ? schema.fields : []
       for (const f of fields) {
         if ((f.targetType || "token") !== "token") continue
+        if (kind === "overlay" && f.key === "target") continue
         for (const r of normalizePartRefs(st.parts?.[f.key])) {
           if (!r.tokenId) continue
           let set = map.get(r.tokenId)
@@ -290,6 +331,21 @@ export function collectEmptyAutoDeleteStructIds(
   for (const st of storeData.structs || []) {
     const schema = schemaById.get(st.schemaId) || null
     if (!resolveEffectiveAutoDelete(st, schema)) continue
+    const kind = resolveStructKind(st, schema)
+
+    if (kind === "overlay") {
+      const stickerRefs = normalizePartRefs(st.parts?.sticker).filter((r) => !!r.tokenId)
+      if (stickerRefs.length === 0) continue
+      const isMarkerOnly = stickerRefs.every((r) => r.tokenType === "roomMarker")
+      if (isMarkerOnly && st.persistent === true) continue
+      const hasAliveSticker = stickerRefs.some(
+        (r) => !!r.tokenId && existingRawTokenIds.has(r.tokenId)
+      )
+      if (!hasAliveSticker) {
+        emptyIds.push(st.id)
+      }
+      continue
+    }
 
     const allRefs: BoardStructPartRef[] = []
     if (schema) {
@@ -984,12 +1040,14 @@ export const structs = {
     const st = storeData.structs.find((s) => s.id === structId)
     if (!st) return []
     const schema = storeData.schemas.find((sc) => sc.id === st.schemaId)
+    const kind = resolveStructKind(st, schema)
     const fields = schema ? schema.fields : []
 
     const ids: string[] = []
     const seen = new Set<string>()
     for (const field of fields) {
       if ((field.targetType || "token") !== "token") continue
+      if (kind === "overlay" && field.key === "target") continue
       for (const ref of normalizePartRefs(st.parts?.[field.key])) {
         if (ref.tokenId && !seen.has(ref.tokenId)) {
           seen.add(ref.tokenId)
@@ -1718,6 +1776,7 @@ export const structs = {
       const fields = schema ? schema.fields : []
       for (const field of fields) {
         if ((field.targetType || "token") !== "token") continue
+        if (kind === "overlay" && field.key === "target") continue
         const refs = normalizePartRefs(st.parts?.[field.key])
         if (refs.some((r) => r.tokenId === tokenId)) {
           hits.push({
@@ -1779,6 +1838,115 @@ export const structs = {
       deletedStructIds: deletedIds,
       deletedTokenCount
     }
+  },
+
+  /**
+   * 스티커(overlay)를 대상 토큰에 부착하거나 해제하고, 부착 시 설명란(memo/text)과 clickAction을 복사합니다.
+   */
+  attachOverlayToTarget: async (
+    overlayStructId: string,
+    targetTokenId: string | null
+  ): Promise<{ attached: boolean; targetId: string | null; reason?: string }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === overlayStructId)
+    if (!st) {
+      return { attached: false, targetId: null, reason: "대상 스티커 오브젝트를 찾을 수 없습니다." }
+    }
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
+    if (resolveStructKind(st, schema) !== "overlay") {
+      return { attached: false, targetId: null, reason: "스티커(overlay) 오브젝트가 아닙니다." }
+    }
+
+    if (!targetTokenId) {
+      const nextStore: BoardStructStoreData = {
+        ...storeData,
+        structs: storeData.structs.map((s) =>
+          s.id === overlayStructId
+            ? { ...s, parts: { ...(s.parts || {}), target: null }, updatedAt: Date.now() }
+            : s
+        )
+      }
+      await structs.saveStore(nextStore)
+      return { attached: false, targetId: null }
+    }
+
+    const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
+    if (!stickerRef?.tokenId) {
+      return { attached: false, targetId: null, reason: "스티커 본체 토큰이 지정되어 있지 않습니다." }
+    }
+    if (stickerRef.tokenId === targetTokenId) {
+      return { attached: false, targetId: null, reason: "자기 자신에게는 부착할 수 없습니다." }
+    }
+
+    // 스티커끼리 부착 금지
+    const allStickerIds = new Set<string>()
+    for (const item of storeData.structs) {
+      const sc = storeData.schemas.find((x) => x.id === item.schemaId) || null
+      if (resolveStructKind(item, sc) !== "overlay") continue
+      for (const r of normalizePartRefs(item.parts?.sticker)) {
+        if (r.tokenId) allStickerIds.add(r.tokenId)
+      }
+    }
+    if (allStickerIds.has(targetTokenId)) {
+      return { attached: false, targetId: null, reason: "스티커끼리는 서로 부착할 수 없습니다." }
+    }
+
+    const rawSticker = tokens.getById(stickerRef.tokenId)
+    const rawTarget = tokens.getById(targetTokenId)
+    if (!rawSticker || !rawTarget) {
+      return { attached: false, targetId: null, reason: "보드에서 스티커 또는 타겟 토큰을 찾지 못했습니다." }
+    }
+    if (
+      (rawSticker._type !== "roomItem" && rawSticker._type !== "roomMarker") ||
+      rawSticker._type !== rawTarget._type
+    ) {
+      return {
+        attached: false,
+        targetId: null,
+        reason: "스크린 스티커는 스크린 토큰에, 마커 스티커는 마커 패널에만 부착할 수 있습니다."
+      }
+    }
+
+    const normTarget = normalizeToken(rawTarget)
+    const targetRef: BoardStructPartRef = {
+      tokenId: targetTokenId,
+      tokenType: rawTarget._type,
+      lastLabel: normTarget.label || targetTokenId.slice(0, 6),
+      lastImageUrl: normTarget.imageUrl
+    }
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      structs: storeData.structs.map((s) =>
+        s.id === overlayStructId
+          ? { ...s, parts: { ...(s.parts || {}), target: targetRef }, updatedAt: Date.now() }
+          : s
+      )
+    }
+    await structs.saveStore(nextStore)
+
+    const cfg = resolveOverlayExtConfig(st.extConfig)
+    const patchData: Record<string, any> = {}
+    if (cfg.copyDescription) {
+      if (rawSticker._type === "roomItem") {
+        const nextMemo = typeof rawTarget.memo === "string" ? rawTarget.memo : ""
+        if ((rawSticker.memo ?? "") !== nextMemo) patchData.memo = nextMemo
+      } else if (rawSticker._type === "roomMarker") {
+        const nextText = typeof rawTarget.text === "string" ? rawTarget.text : ""
+        if ((rawSticker.text ?? "") !== nextText) patchData.text = nextText
+      }
+    }
+    if (cfg.copyClickAction) {
+      const nextAction = rawTarget.clickAction !== undefined ? rawTarget.clickAction : null
+      if ((rawSticker.clickAction ?? null) !== nextAction) {
+        patchData.clickAction = nextAction
+      }
+    }
+    if (Object.keys(patchData).length > 0) {
+      await tokens.patch(stickerRef.tokenId, patchData)
+    }
+
+    return { attached: true, targetId: targetTokenId }
   },
 
   /**

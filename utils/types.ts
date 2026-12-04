@@ -199,6 +199,17 @@ export interface SubscriberVarTarget {
   valueType?: SubscriberValueType
 }
 
+export interface OverlayExtConfig {
+  /** 부착을 허용할 타겟 필터: 태그 목록 (하나라도 포함 시 허용, 비어있으면 태그 무관) */
+  targetTagFilter?: string[]
+  /** 부착을 허용할 타겟 이름/설명 키워드 (비어있으면 무관) */
+  targetLabelFilter?: string
+  /** 부착 시 타겟의 설명란(roomItem: memo, roomMarker: text) 복사 여부 (기본 true) */
+  copyDescription?: boolean
+  /** 부착 시 타겟의 clickAction 속성 복사 여부 (기본 true) */
+  copyClickAction?: boolean
+}
+
 export interface TokenOwnerObjectHit {
   structId: string
   name: string

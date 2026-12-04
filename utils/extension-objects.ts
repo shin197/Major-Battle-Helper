@@ -1,14 +1,17 @@
+import { extractTagsFromText, normalizeTagName } from "./tag-utils"
 import type {
   BoardStructInstance,
   BoardStructSchema,
   BoardTokenType,
   ExtensionObjectKind,
+  OverlayExtConfig,
   SubscriberMatchOp,
   SubscriberValueType
 } from "./types"
 
 export const BUILTIN_GROUP_SCHEMA_ID = "schema_group"
 export const BUILTIN_CONTAINER_SCHEMA_ID = "schema_container"
+export const BUILTIN_OVERLAY_SCHEMA_ID = "schema_overlay"
 
 export interface ExtensionObjectMeta {
   kind: ExtensionObjectKind
@@ -117,17 +120,16 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
   },
   {
     kind: "overlay",
-    label: "오버레이 토큰",
-    shortLabel: "오버레이",
+    label: "스티커 (오버레이 토큰)",
+    shortLabel: "스티커",
     icon: "✨",
     color: "#c084fc",
     description:
-      "기준 토큰을 따라다니며 게이지·오라·상태 배지 등 시각 효과를 바닐라 호환 이미지/패널로 덧씌우는 보조 오브젝트입니다.",
-    implemented: false,
+      "같은 종류의 토큰 위에 완전히 겹쳐 놓으면 자동 부착되어 함께 이동하고, 타겟의 설명란과 클릭 액션(clickAction)을 복사합니다.",
+    implemented: true,
     anchorMode: "single",
-    supportedTokenTypes: ["roomItem", "roomMarker", "roomCharacter"],
-    isAttachment: true,
-    upcomingHint: "바닐라 가시성 이미지/패널 연동 세부 구현 예정"
+    supportedTokenTypes: ["roomItem", "roomMarker"],
+    isAttachment: true
   },
   {
     kind: "custom",
@@ -153,7 +155,11 @@ export const EXTENSION_OBJECT_META_MAP: Record<ExtensionObjectKind, ExtensionObj
   )
 
 export function isBuiltinLockedSchemaId(schemaId?: string | null): boolean {
-  return schemaId === BUILTIN_GROUP_SCHEMA_ID || schemaId === BUILTIN_CONTAINER_SCHEMA_ID
+  return (
+    schemaId === BUILTIN_GROUP_SCHEMA_ID ||
+    schemaId === BUILTIN_CONTAINER_SCHEMA_ID ||
+    schemaId === BUILTIN_OVERLAY_SCHEMA_ID
+  )
 }
 
 /**
@@ -172,6 +178,7 @@ export function resolveStructKind(
   }
   if (struct.schemaId === BUILTIN_GROUP_SCHEMA_ID) return "group"
   if (struct.schemaId === BUILTIN_CONTAINER_SCHEMA_ID) return "container"
+  if (struct.schemaId === BUILTIN_OVERLAY_SCHEMA_ID) return "overlay"
   return "custom"
 }
 
@@ -191,7 +198,68 @@ export function resolveEffectiveAutoDelete(
     return schema.autoDeleteWhenEmpty
   }
   const kind = resolveStructKind(struct, schema)
-  return kind === "group"
+  return kind === "group" || kind === "container" || kind === "overlay"
+}
+
+export function resolveOverlayExtConfig(extConfig?: Record<string, any>): Required<OverlayExtConfig> {
+  const cfg = (extConfig || {}) as OverlayExtConfig
+  return {
+    targetTagFilter: Array.isArray(cfg.targetTagFilter)
+      ? cfg.targetTagFilter.map((t) => normalizeTagName(String(t))).filter(Boolean)
+      : [],
+    targetLabelFilter: typeof cfg.targetLabelFilter === "string" ? cfg.targetLabelFilter.trim() : "",
+    copyDescription: cfg.copyDescription !== false,
+    copyClickAction: cfg.copyClickAction !== false
+  }
+}
+
+/**
+ * 스티커의 유효 영역이 타겟 토큰의 유효 영역 안에 완전히 겹쳐(포함) 있는지 판별합니다.
+ */
+export function isStickerCompletelyOverlappingTarget(
+  stickerBounds: { left: number; top: number; right: number; bottom: number },
+  targetBounds: { left: number; top: number; right: number; bottom: number },
+  eps = 0.25
+): boolean {
+  return (
+    stickerBounds.left >= targetBounds.left - eps &&
+    stickerBounds.right <= targetBounds.right + eps &&
+    stickerBounds.top >= targetBounds.top - eps &&
+    stickerBounds.bottom <= targetBounds.bottom + eps
+  )
+}
+
+/**
+ * 후보 타겟 토큰이 스티커(overlay)의 부착 필터 조건을 만족하는지 검사합니다.
+ */
+export function doesTargetMatchOverlayFilter(
+  target: { type: BoardTokenType; label?: string; memo?: string; text?: string; tags?: string[] },
+  stickerType: BoardTokenType,
+  extConfig?: Record<string, any>
+): boolean {
+  if (stickerType !== "roomItem" && stickerType !== "roomMarker") return false
+  if (target.type !== stickerType) return false
+
+  const cfg = resolveOverlayExtConfig(extConfig)
+  if (cfg.targetTagFilter.length > 0) {
+    const rawTags =
+      target.tags ||
+      extractTagsFromText(target.type === "roomItem" ? target.memo || "" : target.text || "")
+    const tagSet = new Set(rawTags.map((t) => normalizeTagName(t)).filter(Boolean))
+    if (!cfg.targetTagFilter.some((reqTag) => tagSet.has(reqTag))) {
+      return false
+    }
+  }
+
+  if (cfg.targetLabelFilter) {
+    const q = cfg.targetLabelFilter.toLowerCase()
+    const hay = `${target.label || ""} ${target.memo || ""} ${target.text || ""}`.toLowerCase()
+    if (!hay.includes(q)) {
+      return false
+    }
+  }
+
+  return true
 }
 
 /**

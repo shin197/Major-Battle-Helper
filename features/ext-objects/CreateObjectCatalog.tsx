@@ -4,10 +4,12 @@ import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_LIST,
   isBuiltinLockedSchemaId
 } from "~utils/extension-objects"
 import { showToast } from "~utils/isolated/toast"
+import { parseTagInputList } from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructSchema,
@@ -49,6 +51,21 @@ export interface CreateObjectCatalogProps {
     name: string
     preselectedTokens: BoardToken[]
   }) => void
+  onCreateOverlay: (params: {
+    name: string
+    stickerToken?: BoardToken
+    spawnNewSticker?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    targetTagFilter: string[]
+    targetLabelFilter: string
+    copyDescription: boolean
+    copyClickAction: boolean
+  }) => Promise<void>
   onOpenCustomSchemaTab: () => void
 }
 
@@ -63,6 +80,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
     onRequestBoardPick,
     onCreateGroup,
     onCreateContainer,
+    onCreateOverlay,
     onCreateCustomStruct,
     onOpenCustomSchemaTab
   } = props
@@ -122,6 +140,30 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   // Custom struct draft state
   const [customSchemaId, setCustomSchemaId] = useState<string>(customSchemas[0]?.id || "")
   const [customName, setCustomName] = useState<string>("")
+
+  // Overlay (Sticker) draft state
+  const overlayCount = existingStructs.filter(
+    (s) => s.schemaId === BUILTIN_OVERLAY_SCHEMA_ID || s.kind === "overlay"
+  ).length
+  const [overlayName, setOverlayName] = useState(`스티커 ${overlayCount + 1}`)
+  const [overlaySourceMode, setOverlaySourceMode] = useState<"existing" | "spawn_new">(
+    preselectedTokens.length === 1 &&
+      (preselectedTokens[0].type === "roomItem" || preselectedTokens[0].type === "roomMarker")
+      ? "existing"
+      : "spawn_new"
+  )
+  const [overlayToken, setOverlayToken] = useState<BoardToken | null>(
+    preselectedTokens.find((t) => t.type === "roomItem" || t.type === "roomMarker") || null
+  )
+  const [overlaySpawnType, setOverlaySpawnType] = useState<"roomItem" | "roomMarker">("roomItem")
+  const [overlaySpawnW, setOverlaySpawnW] = useState<number>(2)
+  const [overlaySpawnH, setOverlaySpawnH] = useState<number>(2)
+  const [overlaySpawnX, setOverlaySpawnX] = useState<number>(0)
+  const [overlaySpawnY, setOverlaySpawnY] = useState<number>(0)
+  const [overlayTagFilterInput, setOverlayTagFilterInput] = useState("")
+  const [overlayLabelFilter, setOverlayLabelFilter] = useState("")
+  const [overlayCopyDesc, setOverlayCopyDesc] = useState(true)
+  const [overlayCopyAction, setOverlayCopyAction] = useState(true)
 
   useEffect(() => {
     setSelectedKind(defaultKind)
@@ -640,6 +682,262 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
               }
             >
               🚀 컨테이너 생성 및 편집 열기
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedKind === "overlay" && (
+        <div className="mb-st-card" style={{ gap: "10px" }}>
+          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#c084fc" }}>
+            ✨ 스티커 (오버레이 토큰) 빠른 생성
+          </div>
+
+          <div>
+            <label
+              style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
+            >
+              스티커 이름
+            </label>
+            <input
+              className="mb-st-input"
+              style={{ width: "100%" }}
+              value={overlayName}
+              onChange={(e) => setOverlayName(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                background:
+                  overlaySourceMode === "spawn_new" ? "rgba(192,132,252,.18)" : undefined,
+                borderColor: overlaySourceMode === "spawn_new" ? "#c084fc" : undefined
+              }}
+              onClick={() => setOverlaySourceMode("spawn_new")}
+            >
+              ✨ 보드에 새 스티커 토큰 소환
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                background:
+                  overlaySourceMode === "existing" ? "rgba(56,189,248,.18)" : undefined,
+                borderColor: overlaySourceMode === "existing" ? "#38bdf8" : undefined
+              }}
+              onClick={() => setOverlaySourceMode("existing")}
+            >
+              🎯 기존 스크린/마커 패널 지정
+            </button>
+          </div>
+
+          {overlaySourceMode === "spawn_new" ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1.4fr 1fr 1fr 1fr 1fr",
+                gap: "8px",
+                padding: "9px",
+                borderRadius: "8px",
+                background: "rgba(15,23,42,.5)",
+                border: "1px solid rgba(255,255,255,.08)"
+              }}
+            >
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  스티커 종류
+                </label>
+                <select
+                  className="mb-st-select"
+                  style={{ width: "100%", fontSize: "12px" }}
+                  value={overlaySpawnType}
+                  onChange={(e) =>
+                    setOverlaySpawnType(e.target.value as "roomItem" | "roomMarker")
+                  }
+                >
+                  <option value="roomItem">스크린 토큰 (스크린에 부착)</option>
+                  <option value="roomMarker">마커 패널 (마커에 부착)</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  가로(칸)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={overlaySpawnW}
+                  onChange={(e) => setOverlaySpawnW(Math.max(1, Number(e.target.value) || 2))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  세로(칸)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={overlaySpawnH}
+                  onChange={(e) => setOverlaySpawnH(Math.max(1, Number(e.target.value) || 2))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  X 좌표
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={overlaySpawnX}
+                  onChange={(e) => setOverlaySpawnX(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  Y 좌표
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={overlaySpawnY}
+                  onChange={(e) => setOverlaySpawnY(Number(e.target.value) || 0)}
+                />
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <select
+                  className="mb-st-select"
+                  style={{ flex: 1, fontSize: "12px" }}
+                  value={overlayToken?.id || ""}
+                  onChange={(e) => {
+                    const found = allTokensWithHidden.find((t) => t.id === e.target.value) || null
+                    setOverlayToken(found)
+                  }}
+                >
+                  <option value="">-- 스티커 본체로 쓸 스크린/마커 선택 --</option>
+                  {allTokensWithHidden
+                    .filter((t) => t.type === "roomItem" || t.type === "roomMarker")
+                    .map((tk) => (
+                      <option key={tk.id} value={tk.id}>
+                        [{TOKEN_TYPE_LABELS[tk.type]}] {tokenDisplayName(tk)} (
+                        {Math.round(tk.x)}, {Math.round(tk.y)})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="mb-st-btn mb-st-btn-pick"
+                  onClick={() =>
+                    onRequestBoardPick("스티커 본체로 사용할 스크린/마커 클릭", (picked) => {
+                      if (picked.type !== "roomItem" && picked.type !== "roomMarker") {
+                        showToast("❗ 스크린 패널 또는 마커 패널만 스티커로 지정할 수 있습니다.")
+                        return
+                      }
+                      setOverlayToken(picked)
+                    })
+                  }
+                >
+                  🎯 보드에서 클릭
+                </button>
+              </div>
+              {overlayToken && (
+                <div style={{ fontSize: "11.5px", color: "#e9d5ff" }}>
+                  선택됨: <b>{tokenDisplayName(overlayToken)}</b> (
+                  {TOKEN_TYPE_LABELS[overlayToken.type]})
+                </div>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                허용 타겟 태그 필터 (선택)
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%", fontSize: "12px" }}
+                value={overlayTagFilterInput}
+                onChange={(e) => setOverlayTagFilterInput(e.target.value)}
+                placeholder="예: #카드 #유닛 (비우면 전체 허용)"
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                허용 타겟 키워드 (선택)
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%", fontSize: "12px" }}
+                value={overlayLabelFilter}
+                onChange={(e) => setOverlayLabelFilter(e.target.value)}
+                placeholder="예: 보스"
+              />
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "12px" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={overlayCopyDesc}
+                onChange={(e) => setOverlayCopyDesc(e.target.checked)}
+              />
+              <span>📝 타겟 설명란(memo/text) 복사</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={overlayCopyAction}
+                onChange={(e) => setOverlayCopyAction(e.target.checked)}
+              />
+              <span>⚡ 타겟 클릭 액션(clickAction) 복사</span>
+            </label>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+            <button type="button" className="mb-st-btn" onClick={onCancel}>
+              취소
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn mb-st-btn-primary"
+              disabled={isSaving || (overlaySourceMode === "existing" && !overlayToken)}
+              onClick={() =>
+                void onCreateOverlay({
+                  name: overlayName.trim() || `스티커 ${overlayCount + 1}`,
+                  stickerToken: overlaySourceMode === "existing" ? overlayToken || undefined : undefined,
+                  spawnNewSticker:
+                    overlaySourceMode === "spawn_new"
+                      ? {
+                          type: overlaySpawnType,
+                          width: overlaySpawnW,
+                          height: overlaySpawnH,
+                          x: overlaySpawnX,
+                          y: overlaySpawnY
+                        }
+                      : undefined,
+                  targetTagFilter: parseTagInputList(overlayTagFilterInput),
+                  targetLabelFilter: overlayLabelFilter.trim(),
+                  copyDescription: overlayCopyDesc,
+                  copyClickAction: overlayCopyAction
+                })
+              }
+            >
+              🚀 스티커 생성 및 편집 열기
             </button>
           </div>
         </div>

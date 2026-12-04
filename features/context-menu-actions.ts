@@ -178,6 +178,29 @@ async function injectContextMenuItems(paper: HTMLElement) {
           })
         )
 
+        if (primary.kind === "overlay") {
+          const stStore = await ccf.structs.loadStore()
+          const stObj = stStore.structs.find((s) => s.id === primary.structId)
+          const hasTarget = !!(
+            stObj?.parts?.target &&
+            (Array.isArray(stObj.parts.target)
+              ? stObj.parts.target[0]?.tokenId
+              : stObj.parts.target.tokenId)
+          )
+          if (hasTarget) {
+            items.push(
+              createBtn("🔓 타겟에서 부착 해제", async () => {
+                try {
+                  await ccf.structs.attachOverlayToTarget(primary.structId, null)
+                  showToast(`🔓 '${primary.name}' 스티커의 타겟 부착을 해제했습니다.`)
+                } catch (err: any) {
+                  showToast(`❗ 부착 해제 실패: ${err?.message || "오류"}`)
+                }
+              })
+            )
+          }
+        }
+
         items.push(
           createBtn(`🔓 '${primary.name}' 연결 해제`, async () => {
             if (
