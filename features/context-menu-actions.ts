@@ -172,6 +172,32 @@ async function injectContextMenuItems(paper: HTMLElement) {
           )
         }
 
+        if (primary.kind === "floating_text") {
+          items.push(
+            createBtn("💬 플로팅 텍스트 문구 수정...", async () => {
+              try {
+                const raw = await ccf.tokens.getById(tokenId)
+                const curText = typeof raw?.ownerName === "string" ? raw.ownerName : ""
+                const nextInput = prompt(
+                  `[${primary.name}] 오버레이로 띄울 플로팅 텍스트(한 줄)를 입력하세요.\n(비워두고 확인을 누르면 텍스트 오버레이가 제거됩니다.)`,
+                  curText
+                )
+                if (nextInput === null) return
+                const res = await ccf.structs.setFloatingText(primary.structId, nextInput)
+                if (!res.ok) {
+                  showToast(`❗ ${res.reason || "플로팅 텍스트 변경 실패"}`)
+                } else if (res.ownerName) {
+                  showToast(`💬 플로팅 텍스트: '${res.ownerName}'`)
+                } else {
+                  showToast("🧹 플로팅 텍스트 오버레이를 비웠습니다.")
+                }
+              } catch (err: any) {
+                showToast(`❗ 플로팅 텍스트 변경 실패: ${err?.message || "오류"}`)
+              }
+            })
+          )
+        }
+
         items.push(
           createBtn(`${meta.icon} '${primary.name}' 편집...`, async () => {
             openExtensionObjectEditor(primary.structId)

@@ -4,6 +4,7 @@ import { EXTENSION_OBJECT_META_MAP } from "~utils/extension-objects"
 import type { ExtensionObjectKind } from "~utils/types"
 
 import { ContainerEditorPanel } from "./ContainerEditorPanel"
+import { FloatingTextEditorPanel } from "./FloatingTextEditorPanel"
 import { GroupEditorPanel } from "./GroupEditorPanel"
 import { OverlayEditorPanel } from "./OverlayEditorPanel"
 import { DeleteObjectFooterCard, type SpecializedObjectEditorProps } from "./shared-ui"
@@ -46,6 +47,6 @@ export const SPECIALIZED_OBJECT_EDITORS: Partial<
   infinite_bag: UpcomingObjectPlaceholderPanel,
   ordered_deck: UpcomingObjectPlaceholderPanel,
   subscriber: UpcomingObjectPlaceholderPanel,
-  floating_text: UpcomingObjectPlaceholderPanel,
+  floating_text: FloatingTextEditorPanel,
   overlay: OverlayEditorPanel
 }

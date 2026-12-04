@@ -2,7 +2,9 @@ import { getTokenEffectiveGridRect } from "~utils/container-layout"
 import {
   doesTargetMatchOverlayFilter,
   isStickerCompletelyOverlappingTarget,
+  parseClickActionFirstLine,
   resolveEffectiveAutoDelete,
+  resolveFloatingTextExtConfig,
   resolveOverlayExtConfig,
   resolveStructKind
 } from "~utils/extension-objects"
@@ -37,6 +39,9 @@ interface RawTokenSnapshot {
   active: boolean
   visible: boolean
   invisible: boolean
+  closed: boolean
+  owner: string | null
+  ownerName: string | null
   label: string
   memo?: string
   text?: string
@@ -117,6 +122,9 @@ function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapsho
     active: raw.active !== false,
     visible: raw.visible !== false,
     invisible: raw.invisible === true,
+    closed: raw.closed === true,
+    owner: raw.owner ?? null,
+    ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
     label: String(raw.name || raw.text || raw.memo || "").trim(),
     memo: typeof raw.memo === "string" ? raw.memo : undefined,
     text: typeof raw.text === "string" ? raw.text : undefined,
@@ -187,6 +195,7 @@ function buildSyncIndex(): {
   overlayByStickerId: Map<string, OverlaySyncEntry>
   overlaysByTargetId: Map<string, OverlaySyncEntry[]>
   allStickerTokenIds: Set<string>
+  floatingTextEditableTokenIds: Set<string>
   hasAutoDelete: boolean
 } {
   const storeData = structs.loadStore()
@@ -202,6 +211,7 @@ function buildSyncIndex(): {
   const overlayByStickerId = new Map<string, OverlaySyncEntry>()
   const overlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   const allStickerTokenIds = new Set<string>()
+  const floatingTextEditableTokenIds = new Set<string>()
   let hasAutoDelete = false
 
   for (const st of storeData.structs || []) {
@@ -212,6 +222,16 @@ function buildSyncIndex(): {
     if (!schema) continue
 
     const kind = resolveStructKind(st, schema)
+    if (kind === "floating_text") {
+      const cfg = resolveFloatingTextExtConfig(st.extConfig)
+      if (cfg.editableByAnyone) {
+        const panelRef = normalizePartRefs(st.parts?.panel)[0]
+        if (panelRef?.tokenId) {
+          floatingTextEditableTokenIds.add(panelRef.tokenId)
+        }
+      }
+      continue
+    }
     if (kind === "overlay") {
       const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
       const targetRef = normalizePartRefs(st.parts?.target)[0]
@@ -290,6 +310,7 @@ function buildSyncIndex(): {
     overlayByStickerId,
     overlaysByTargetId,
     allStickerTokenIds,
+    floatingTextEditableTokenIds,
     hasAutoDelete
   }
 }
@@ -313,6 +334,7 @@ function startStructMovementWatcher(store: any) {
   let cachedOverlayByStickerId = new Map<string, OverlaySyncEntry>()
   let cachedOverlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   let cachedStickerTokenIds = new Set<string>()
+  let cachedFloatingTextEditableIds = new Set<string>()
   let cachedHasAutoDelete = false
 
   let lastRoomItemsRef: any = null
@@ -323,6 +345,7 @@ function startStructMovementWatcher(store: any) {
 
   const pendingExpectations = new Map<string, PendingMoveExpectation[]>()
   const dropSuppressedUntil = new Map<string, number>()
+  const inFlightFloatingTextActions = new Map<string, { json: string; expiresAt: number }>()
   const queuedMoves = new Map<string, DetectedMove>()
   const queuedDrops = new Map<string, QueuedContainerDrop>()
   const queuedOverlayAttaches = new Map<string, string>() // overlayStructId -> targetTokenId
@@ -404,9 +427,9 @@ function startStructMovementWatcher(store: any) {
     return isRoomOwnerInState(state, roomId) && isTabLeader
   }
 
-  const refreshSyncIndexIfNeeded = (state: any) => {
+  const refreshSyncIndexIfNeeded = (state: any): boolean => {
     const notesRef = state?.entities?.roomNotes?.entities || null
-    if (notesRef === lastRoomNotesRef) return
+    if (notesRef === lastRoomNotesRef) return false
     lastRoomNotesRef = notesRef
     const idx = buildSyncIndex()
     cachedGroupsById = idx.groupsById
@@ -416,7 +439,9 @@ function startStructMovementWatcher(store: any) {
     cachedOverlayByStickerId = idx.overlayByStickerId
     cachedOverlaysByTargetId = idx.overlaysByTargetId
     cachedStickerTokenIds = idx.allStickerTokenIds
+    cachedFloatingTextEditableIds = idx.floatingTextEditableTokenIds
     cachedHasAutoDelete = idx.hasAutoDelete
+    return true
   }
 
   const consumePendingMatch = (tokenId: string, x: number, y: number, now: number): boolean => {
@@ -852,13 +877,14 @@ function startStructMovementWatcher(store: any) {
       seeded = false
     }
 
-    refreshSyncIndexIfNeeded(state)
+    const notesChanged = refreshSyncIndexIfNeeded(state)
 
     if (
       cachedGroupsById.size === 0 &&
       cachedAutoContainers.length === 0 &&
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0 &&
+      cachedFloatingTextEditableIds.size === 0 &&
       !cachedHasAutoDelete
     ) {
       seeded = false
@@ -879,7 +905,7 @@ function startStructMovementWatcher(store: any) {
       roomDicesRef === lastRoomDicesRef &&
       roomMarkersRef === lastRoomMarkersRef
 
-    if (tokensUnchanged && roomNotesRef === lastRoomNotesRef) {
+    if (tokensUnchanged && !notesChanged) {
       return
     }
 
@@ -889,10 +915,93 @@ function startStructMovementWatcher(store: any) {
     lastRoomDicesRef = roomDicesRef
     lastRoomMarkersRef = roomMarkersRef
 
+    const flushEditableFloatingTexts = (snaps: Map<string, RawTokenSnapshot>, nowTs: number) => {
+      if (cachedFloatingTextEditableIds.size === 0) return
+      const patches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+      const patchedTokenIds: string[] = []
+
+      for (const tokenId of cachedFloatingTextEditableIds) {
+        const snap = snaps.get(tokenId)
+        if (!snap || snap.type !== "roomItem") {
+          inFlightFloatingTextActions.delete(tokenId)
+          continue
+        }
+        const ca = snap.clickAction
+        const hasPendingMessage =
+          !!ca &&
+          typeof ca === "object" &&
+          ca.type === "message" &&
+          typeof ca.text === "string" &&
+          ca.text.length > 0
+
+        if (!hasPendingMessage) {
+          inFlightFloatingTextActions.delete(tokenId)
+          continue
+        }
+
+        const inflight = inFlightFloatingTextActions.get(tokenId)
+        if (inflight && inflight.json === snap.clickActionJson && inflight.expiresAt > nowTs) {
+          continue
+        }
+
+        inFlightFloatingTextActions.set(tokenId, {
+          json: snap.clickActionJson,
+          expiresAt: nowTs + 10000
+        })
+
+        const firstLine = parseClickActionFirstLine(ca.text)
+        const nextOwnerName = firstLine.length > 0 ? firstLine : null
+        const patchData: Record<string, any> = {
+          owner: null,
+          ownerName: nextOwnerName,
+          clickAction: {
+            ...ca,
+            type: "message",
+            text: ""
+          }
+        }
+        if (snap.closed) {
+          patchData.closed = false
+        }
+
+        patches.push({
+          id: tokenId,
+          _type: "roomItem",
+          data: patchData
+        })
+        patchedTokenIds.push(tokenId)
+      }
+
+      if (patches.length > 0) {
+        void tokens
+          .patchBulk(patches)
+          .then(() => {
+            window.postMessage(
+              {
+                type: "MBH_MAIN_EVENT",
+                event: "mbh:structs-auto-changed",
+                reason: "floating_text_edited",
+                tokenIds: patchedTokenIds
+              },
+              "*"
+            )
+          })
+          .catch((err) => {
+            for (const tid of patchedTokenIds) {
+              inFlightFloatingTextActions.delete(tid)
+            }
+            console.warn("[MBH FloatingText] clickAction 텍스트 반영 실패:", err)
+          })
+      }
+    }
+
     const currentSnaps = extractAllTokenSnapshots(state, roomId)
     if (!seeded) {
       snapshotMap = currentSnaps
       seeded = true
+      if (canWriteInRoom(state, roomId)) {
+        flushEditableFloatingTexts(currentSnaps, Date.now())
+      }
       return
     }
 
@@ -902,6 +1011,9 @@ function startStructMovementWatcher(store: any) {
       snapshotMap = currentSnaps
       return
     }
+
+    const now = Date.now()
+    flushEditableFloatingTexts(currentSnaps, now)
 
     // 1) 토큰 소멸 감지 -> 빈 autoDeleteWhenEmpty 오브젝트 정리 예약
     if (cachedHasAutoDelete) {
@@ -917,7 +1029,6 @@ function startStructMovementWatcher(store: any) {
       }
     }
 
-    const now = Date.now()
     let addedMove = false
     let addedDrop = false
     let addedOverlayAttach = false

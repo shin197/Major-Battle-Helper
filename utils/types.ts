@@ -129,6 +129,10 @@ export interface BoardToken {
   active?: boolean
   hideStatus?: boolean
   visible?: boolean
+  owner?: string | null
+  ownerName?: string | null
+  closed?: boolean
+  clickAction?: { type?: string; text?: string; [key: string]: any } | null
 }
 
 export interface TagQueryOptions {
@@ -208,6 +212,11 @@ export interface OverlayExtConfig {
   copyDescription?: boolean
   /** 부착 시 타겟의 clickAction 속성 복사 여부 (기본 true) */
   copyClickAction?: boolean
+}
+
+export interface FloatingTextExtConfig {
+  /** 모두가 편집가능: clickAction(type==="message").text의 첫 줄을 ownerName으로 반영 후 text를 빈 문자열로 초기화 */
+  editableByAnyone?: boolean
 }
 
 export interface TokenOwnerObjectHit {
@@ -311,9 +320,11 @@ export interface BoardStructTemplate {
   id: string
   name: string
   schemaId: string
+  kind?: ExtensionObjectKind
   tags?: string[]
   syncMovement?: boolean
   containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
+  extConfig?: Record<string, any>
   parts: StructTemplatePartSpec[]
   createdAt: number
 }

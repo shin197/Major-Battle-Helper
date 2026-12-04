@@ -4,12 +4,15 @@ import { createRoot, type Root } from "react-dom/client"
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
-  resolveStructKind
+  resolveFloatingTextExtConfig,
+  resolveStructKind,
+  sanitizeFloatingTextSingleLine
 } from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
@@ -1350,6 +1353,27 @@ function StructManagerApp() {
       const prevSnapshot = savedStoreRef.current
       await ccf.structs.saveStore(nextData)
 
+      // '모두가 편집가능'이 켜진 플로팅 텍스트 중 아직 clickAction.type === 'message'가 아닌 토큰은 자동 준비
+      const ftInitPatches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+      for (const st of nextData.structs || []) {
+        const sc = (nextData.schemas || []).find((x) => x.id === st.schemaId) || null
+        if (resolveStructKind(st, sc) !== "floating_text") continue
+        if (!resolveFloatingTextExtConfig(st.extConfig).editableByAnyone) continue
+        const pRef = normalizePartRefs(st.parts?.panel)[0]
+        if (!pRef?.tokenId) continue
+        const liveTk = allTokensWithHidden.find((t) => t.id === pRef.tokenId)
+        if (liveTk && liveTk.type === "roomItem" && liveTk.clickAction?.type !== "message") {
+          ftInitPatches.push({
+            id: liveTk.id,
+            _type: "roomItem",
+            data: { clickAction: { type: "message", text: "" } }
+          })
+        }
+      }
+      if (ftInitPatches.length > 0) {
+        await ccf.tokens.patchBulk(ftInitPatches)
+      }
+
       if (prevSnapshot) {
         const prevMap = collectOwnedStructTagsByToken(prevSnapshot)
         const nextMap = collectOwnedStructTagsByToken(nextData)
@@ -1990,6 +2014,134 @@ function StructManagerApp() {
     await persistStore(
       nextData,
       `✨ '${newStruct.name}' 스티커가 생성되었습니다. 같은 종류의 토큰 위에 완전히 겹쳐 놓으면 자동 부착됩니다.`
+    )
+  }
+
+  const handleQuickCreateFloatingText = async (params: {
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    initialText: string
+    editableByAnyone: boolean
+  }) => {
+    let panelRef: BoardStructPartRef | null = null
+    let claimedId: string | null = null
+    const cleanText = sanitizeFloatingTextSingleLine(params.initialText)
+    const nextOwnerName = cleanText.length > 0 ? cleanText : null
+
+    if (params.panelToken) {
+      if (params.panelToken.type !== "roomItem") {
+        showToast("❗ 플로팅 텍스트는 스크린 토큰만 기반으로 할 수 있습니다.")
+        return
+      }
+      const conflict = tokenOwnerMap.get(params.panelToken.id)
+      if (conflict) {
+        const ok = confirm(
+          `'${tokenDisplayName(params.panelToken)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 플로팅 텍스트로 사용하시겠습니까?`
+        )
+        if (!ok) return
+      }
+      setIsSaving(true)
+      try {
+        const patchData: Record<string, any> = {
+          owner: null,
+          ownerName: nextOwnerName
+        }
+        if (params.panelToken.closed === true) {
+          patchData.closed = false
+        }
+        if (
+          params.editableByAnyone &&
+          (!params.panelToken.clickAction || params.panelToken.clickAction.type !== "message")
+        ) {
+          patchData.clickAction = { type: "message", text: "" }
+        }
+        await ccf.tokens.patch(params.panelToken.id, patchData)
+        panelRef = toPartRef(params.panelToken)
+        claimedId = params.panelToken.id
+      } catch (err: any) {
+        setIsSaving(false)
+        console.error("[MBH ExtObj] 플로팅 텍스트 기존 토큰 초기화 실패:", err)
+        showToast(`❗ 토큰 설정 실패: ${err?.message || "알 수 없는 오류"}`)
+        return
+      }
+    } else if (params.spawnNewPanel) {
+      setIsSaving(true)
+      try {
+        const sp = params.spawnNewPanel
+        const itemPayload: Record<string, any> = {
+          x: sp.x,
+          y: sp.y,
+          width: sp.width,
+          height: sp.height,
+          z: 0,
+          angle: 0,
+          memo: params.name,
+          locked: false,
+          freezed: false,
+          visible: true,
+          closed: false,
+          active: true,
+          owner: null,
+          ownerName: nextOwnerName,
+          ...(params.editableByAnyone ? { clickAction: { type: "message", text: "" } } : {})
+        }
+        const createdId = await ccf.tokens.createRoomItem(itemPayload)
+        if (!createdId) throw new Error("스크린 토큰 생성에 실패했습니다.")
+        panelRef = {
+          tokenId: createdId,
+          tokenType: "roomItem",
+          lastLabel: params.name
+        }
+      } catch (err: any) {
+        setIsSaving(false)
+        console.error("[MBH ExtObj] 플로팅 텍스트 스크린 토큰 소환 실패:", err)
+        showToast(`❗ 스크린 토큰 소환 실패: ${err?.message || "알 수 없는 오류"}`)
+        return
+      }
+    }
+
+    if (!panelRef) {
+      setIsSaving(false)
+      showToast("❗ 기준 스크린 토큰을 지정해주세요.")
+      return
+    }
+
+    const strippedStructs = claimedId
+      ? stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId]))
+      : storeData.structs
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: BUILTIN_FLOATING_TEXT_SCHEMA_ID,
+      kind: "floating_text",
+      name: params.name,
+      parts: {
+        panel: panelRef
+      },
+      syncMovement: false,
+      autoDeleteWhenEmpty: true,
+      extConfig: {
+        editableByAnyone: params.editableByAnyone
+      },
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      structs: [...strippedStructs, newStruct]
+    }
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    await persistStore(
+      nextData,
+      `💬 '${newStruct.name}' 플로팅 텍스트가 생성되었습니다.`
     )
   }
 
@@ -3485,6 +3637,15 @@ function StructManagerApp() {
                       })`
                     },
                     {
+                      key: "floating_text",
+                      label: `💬 텍스트 (${
+                        storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "floating_text"
+                        }).length
+                      })`
+                    },
+                    {
                       key: "custom",
                       label: `⚙️ 커스텀 (${
                         storeData.structs.filter((s) => {
@@ -3682,6 +3843,15 @@ function StructManagerApp() {
                             ⚡자동스냅
                           </span>
                         )}
+                        {kind === "floating_text" &&
+                          resolveFloatingTextExtConfig(st.extConfig).editableByAnyone && (
+                            <span
+                              style={{ color: "#7dd3fc" }}
+                              title="모두가 편집가능 (clickAction.message 첫 줄 동기화)"
+                            >
+                              🌐모두편집
+                            </span>
+                          )}
                         {st.persistent && (
                           <span style={{ color: "#93c5fd" }} title="장면 전환 시에도 영구 유지">
                             📌영구
@@ -3748,6 +3918,7 @@ function StructManagerApp() {
                   onCreateGroup={handleQuickCreateGroup}
                   onCreateContainer={handleQuickCreateContainer}
                   onCreateOverlay={handleQuickCreateOverlay}
+                  onCreateFloatingText={handleQuickCreateFloatingText}
                   onCreateCustomStruct={handleQuickCreateCustomStruct}
                   onOpenCustomSchemaTab={() => {
                     setIsCreatingExtObject(false)

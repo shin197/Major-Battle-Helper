@@ -4,6 +4,7 @@ import type {
   BoardStructSchema,
   BoardTokenType,
   ExtensionObjectKind,
+  FloatingTextExtConfig,
   OverlayExtConfig,
   SubscriberMatchOp,
   SubscriberValueType
@@ -12,6 +13,7 @@ import type {
 export const BUILTIN_GROUP_SCHEMA_ID = "schema_group"
 export const BUILTIN_CONTAINER_SCHEMA_ID = "schema_container"
 export const BUILTIN_OVERLAY_SCHEMA_ID = "schema_overlay"
+export const BUILTIN_FLOATING_TEXT_SCHEMA_ID = "schema_floating_text"
 
 export interface ExtensionObjectMeta {
   kind: ExtensionObjectKind
@@ -111,12 +113,10 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     icon: "💬",
     color: "#fde047",
     description:
-      "스크린 토큰 및 이미지 변환 출력을 기반으로 바닐라 플레이어에게도 보이는 동적 텍스트/변수 라벨을 보드에 표시합니다.",
-    implemented: false,
+      "스크린 토큰의 ownerName 오버레이를 활용해 바닐라 플레이어 모두에게 앞면과 중앙 텍스트를 함께 표시하며, '모두가 편집가능' 시 클릭 액션 메시지 첫 줄로 누구나 문구를 바꿀 수 있습니다.",
+    implemented: true,
     anchorMode: "single",
-    supportedTokenTypes: ["roomItem", "roomMarker"],
-    isAttachment: true,
-    upcomingHint: "스크린 토큰·이미지 변환 기반 세부 구현 예정"
+    supportedTokenTypes: ["roomItem"]
   },
   {
     kind: "overlay",
@@ -158,7 +158,8 @@ export function isBuiltinLockedSchemaId(schemaId?: string | null): boolean {
   return (
     schemaId === BUILTIN_GROUP_SCHEMA_ID ||
     schemaId === BUILTIN_CONTAINER_SCHEMA_ID ||
-    schemaId === BUILTIN_OVERLAY_SCHEMA_ID
+    schemaId === BUILTIN_OVERLAY_SCHEMA_ID ||
+    schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID
   )
 }
 
@@ -179,13 +180,14 @@ export function resolveStructKind(
   if (struct.schemaId === BUILTIN_GROUP_SCHEMA_ID) return "group"
   if (struct.schemaId === BUILTIN_CONTAINER_SCHEMA_ID) return "container"
   if (struct.schemaId === BUILTIN_OVERLAY_SCHEMA_ID) return "overlay"
+  if (struct.schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID) return "floating_text"
   return "custom"
 }
 
 /**
  * 해당 구조체가 소속 토큰 전멸 시 자동 삭제 대상인지 계산합니다.
  * - 인스턴스에 autoDeleteWhenEmpty가 명시되어 있으면 최우선 적용
- * - 미지정 시: 스키마 autoDeleteWhenEmpty, 또는 그룹("group")/컨테이너("container") 기본값(그룹=true, 그 외=false)
+ * - 미지정 시: 스키마 autoDeleteWhenEmpty, 또는 내장 확장 오브젝트 기본값(true)
  */
 export function resolveEffectiveAutoDelete(
   struct: Pick<BoardStructInstance, "kind" | "schemaId" | "autoDeleteWhenEmpty">,
@@ -198,7 +200,31 @@ export function resolveEffectiveAutoDelete(
     return schema.autoDeleteWhenEmpty
   }
   const kind = resolveStructKind(struct, schema)
-  return kind === "group" || kind === "container" || kind === "overlay"
+  return (
+    kind === "group" ||
+    kind === "container" ||
+    kind === "overlay" ||
+    kind === "floating_text"
+  )
+}
+
+export function resolveFloatingTextExtConfig(
+  extConfig?: Record<string, any>
+): Required<FloatingTextExtConfig> {
+  const cfg = (extConfig || {}) as FloatingTextExtConfig
+  return {
+    editableByAnyone: cfg.editableByAnyone === true
+  }
+}
+
+export function sanitizeFloatingTextSingleLine(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return ""
+  return raw.replace(/\r?\n+/g, " ").trim()
+}
+
+export function parseClickActionFirstLine(rawText: string): string {
+  const firstLine = rawText.split(/\r?\n/)[0] ?? ""
+  return firstLine.trim()
 }
 
 export function resolveOverlayExtConfig(extConfig?: Record<string, any>): Required<OverlayExtConfig> {

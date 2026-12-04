@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react"
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_LIST,
@@ -66,6 +67,18 @@ export interface CreateObjectCatalogProps {
     copyDescription: boolean
     copyClickAction: boolean
   }) => Promise<void>
+  onCreateFloatingText: (params: {
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    initialText: string
+    editableByAnyone: boolean
+  }) => Promise<void>
   onOpenCustomSchemaTab: () => void
 }
 
@@ -81,6 +94,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
     onCreateGroup,
     onCreateContainer,
     onCreateOverlay,
+    onCreateFloatingText,
     onCreateCustomStruct,
     onOpenCustomSchemaTab
   } = props
@@ -165,6 +179,26 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [overlayCopyDesc, setOverlayCopyDesc] = useState(true)
   const [overlayCopyAction, setOverlayCopyAction] = useState(true)
 
+  // Floating Text draft state
+  const floatingTextCount = existingStructs.filter(
+    (s) => s.schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID || s.kind === "floating_text"
+  ).length
+  const [ftName, setFtName] = useState(`플로팅 텍스트 ${floatingTextCount + 1}`)
+  const [ftSourceMode, setFtSourceMode] = useState<"existing" | "spawn_new">(
+    preselectedTokens.some((t) => t.type === "roomItem") ? "existing" : "spawn_new"
+  )
+  const [ftToken, setFtToken] = useState<BoardToken | null>(
+    preselectedTokens.find((t) => t.type === "roomItem") || null
+  )
+  const [ftSpawnW, setFtSpawnW] = useState<number>(4)
+  const [ftSpawnH, setFtSpawnH] = useState<number>(2)
+  const [ftSpawnX, setFtSpawnX] = useState<number>(0)
+  const [ftSpawnY, setFtSpawnY] = useState<number>(0)
+  const [ftInitialText, setFtInitialText] = useState<string>(
+    preselectedTokens.find((t) => t.type === "roomItem")?.ownerName || ""
+  )
+  const [ftEditableByAnyone, setFtEditableByAnyone] = useState<boolean>(false)
+
   useEffect(() => {
     setSelectedKind(defaultKind)
     setGroupTokens(preselectedTokens)
@@ -176,6 +210,17 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
       setContainerSourceMode("existing")
       if (firstPanel.label) {
         setContainerName(`${firstPanel.label} 트레이`)
+      }
+    }
+    const firstRoomItem = preselectedTokens.find((t) => t.type === "roomItem")
+    if (firstRoomItem) {
+      setFtToken(firstRoomItem)
+      setFtSourceMode("existing")
+      if (firstRoomItem.ownerName) {
+        setFtInitialText(firstRoomItem.ownerName)
+      }
+      if (firstRoomItem.label) {
+        setFtName(`${firstRoomItem.label} 텍스트`)
       }
     }
   }, [defaultKind, preselectedTokens])
@@ -938,6 +983,239 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
               }
             >
               🚀 스티커 생성 및 편집 열기
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedKind === "floating_text" && (
+        <div className="mb-st-card" style={{ gap: "10px", borderColor: "rgba(253,224,71,.38)" }}>
+          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#fde047" }}>
+            💬 새 플로팅 텍스트 빠른 생성 (스크린 토큰 전용)
+          </div>
+          <div style={{ fontSize: "11.5px", color: "#94a3b8", lineHeight: 1.45 }}>
+            스크린 토큰의 <code>owner: null</code> + <code>ownerName</code> 원리를 이용해 바닐라 플레이어 전원에게 앞면과 중앙 오버레이 텍스트를 함께 표시합니다.
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: "10px" }}>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                오브젝트 이름
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%" }}
+                value={ftName}
+                onChange={(e) => setFtName(e.target.value)}
+                placeholder="예: 구역 이름표"
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                초기 오버레이 텍스트 (ownerName, 한 줄)
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%" }}
+                value={ftInitialText}
+                onChange={(e) => setFtInitialText(e.target.value)}
+                placeholder="예: 안녕하세요 저는 사람입니다."
+              />
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                borderColor: ftSourceMode === "spawn_new" ? "rgba(253,224,71,.55)" : undefined,
+                background: ftSourceMode === "spawn_new" ? "rgba(234,179,8,.16)" : undefined,
+                color: ftSourceMode === "spawn_new" ? "#fef08a" : undefined
+              }}
+              onClick={() => setFtSourceMode("spawn_new")}
+            >
+              ✨ 새 스크린 토큰을 보드에 즉시 생성
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                borderColor: ftSourceMode === "existing" ? "rgba(253,224,71,.55)" : undefined,
+                background: ftSourceMode === "existing" ? "rgba(234,179,8,.16)" : undefined,
+                color: ftSourceMode === "existing" ? "#fef08a" : undefined
+              }}
+              onClick={() => setFtSourceMode("existing")}
+            >
+              🎯 기존 스크린 토큰에 연결
+            </button>
+          </div>
+
+          {ftSourceMode === "spawn_new" ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "8px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  가로(칸)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={ftSpawnW}
+                  onChange={(e) => setFtSpawnW(Math.max(1, Number(e.target.value) || 4))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  세로(칸)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={ftSpawnH}
+                  onChange={(e) => setFtSpawnH(Math.max(1, Number(e.target.value) || 2))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  X 좌표
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={ftSpawnX}
+                  onChange={(e) => setFtSpawnX(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                  Y 좌표
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={ftSpawnY}
+                  onChange={(e) => setFtSpawnY(Number(e.target.value) || 0)}
+                />
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <select
+                  className="mb-st-select"
+                  style={{ flex: 1, fontSize: "12px" }}
+                  value={ftToken?.id || ""}
+                  onChange={(e) => {
+                    const found = allTokensWithHidden.find((t) => t.id === e.target.value) || null
+                    setFtToken(found)
+                    if (found?.ownerName && !ftInitialText) {
+                      setFtInitialText(found.ownerName)
+                    }
+                  }}
+                >
+                  <option value="">-- 플로팅 텍스트를 띄울 스크린 토큰 선택 --</option>
+                  {allTokensWithHidden
+                    .filter((t) => t.type === "roomItem")
+                    .map((tk) => (
+                      <option key={tk.id} value={tk.id}>
+                        [{TOKEN_TYPE_LABELS[tk.type]}] {tokenDisplayName(tk)} (
+                        {Math.round(tk.x)}, {Math.round(tk.y)})
+                        {tk.ownerName ? ` · 💬"${tk.ownerName}"` : ""}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="mb-st-btn mb-st-btn-pick"
+                  onClick={() =>
+                    onRequestBoardPick("플로팅 텍스트로 사용할 스크린 토큰 클릭", (picked) => {
+                      if (picked.type !== "roomItem") {
+                        showToast("❗ 플로팅 텍스트는 스크린 토큰만 지정할 수 있습니다.")
+                        return
+                      }
+                      setFtToken(picked)
+                      if (picked.ownerName && !ftInitialText) {
+                        setFtInitialText(picked.ownerName)
+                      }
+                    })
+                  }
+                >
+                  🎯 보드에서 클릭
+                </button>
+              </div>
+              {ftToken && (
+                <div style={{ fontSize: "11.5px", color: "#fef08a" }}>
+                  선택됨: <b>{tokenDisplayName(ftToken)}</b> ({TOKEN_TYPE_LABELS[ftToken.type]})
+                </div>
+              )}
+            </div>
+          )}
+
+          <label
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: "8px",
+              cursor: "pointer",
+              padding: "8px 10px",
+              borderRadius: "7px",
+              background: "rgba(56,189,248,.08)",
+              border: "1px solid rgba(56,189,248,.25)",
+              fontSize: "12px"
+            }}
+          >
+            <input
+              type="checkbox"
+              style={{ marginTop: "2px" }}
+              checked={ftEditableByAnyone}
+              onChange={(e) => setFtEditableByAnyone(e.target.checked)}
+            />
+            <div>
+              <div style={{ fontWeight: 700, color: "#7dd3fc" }}>
+                🌐 모두가 편집가능 (클릭 액션 메시지 첫 줄로 누구나 문구 수정)
+              </div>
+              <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px", lineHeight: 1.4 }}>
+                활성화 시 <code>clickAction</code>(<code>type: &apos;message&apos;</code>)의 첫 번째 줄을 파싱해{" "}
+                <code>ownerName</code>으로 자동 교체한 직후 <code>clickAction.text</code>를 빈 문자열로 비웁니다.
+              </div>
+            </div>
+          </label>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+            <button type="button" className="mb-st-btn" onClick={onCancel}>
+              취소
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn mb-st-btn-primary"
+              disabled={isSaving || (ftSourceMode === "existing" && !ftToken)}
+              onClick={() =>
+                void onCreateFloatingText({
+                  name: ftName.trim() || `플로팅 텍스트 ${floatingTextCount + 1}`,
+                  panelToken: ftSourceMode === "existing" ? ftToken || undefined : undefined,
+                  spawnNewPanel:
+                    ftSourceMode === "spawn_new"
+                      ? {
+                          width: ftSpawnW,
+                          height: ftSpawnH,
+                          x: ftSpawnX,
+                          y: ftSpawnY
+                        }
+                      : undefined,
+                  initialText: ftInitialText,
+                  editableByAnyone: ftEditableByAnyone
+                })
+              }
+            >
+              🚀 플로팅 텍스트 생성 및 편집 열기
             </button>
           </div>
         </div>

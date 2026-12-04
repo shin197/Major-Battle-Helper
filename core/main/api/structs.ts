@@ -10,12 +10,15 @@ import {
 } from "~utils/container-layout"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
   resolveEffectiveAutoDelete,
+  resolveFloatingTextExtConfig,
   resolveOverlayExtConfig,
-  resolveStructKind
+  resolveStructKind,
+  sanitizeFloatingTextSingleLine
 } from "~utils/extension-objects"
 import { findItemIdFromDom } from "~utils/main/token"
 import {
@@ -67,6 +70,7 @@ export const STRUCT_NOTE_NAME = "#MBH_STRUCTS"
 export const DEFAULT_GROUP_SCHEMA_ID = BUILTIN_GROUP_SCHEMA_ID
 export const DEFAULT_CONTAINER_SCHEMA_ID = BUILTIN_CONTAINER_SCHEMA_ID
 export const DEFAULT_OVERLAY_SCHEMA_ID = BUILTIN_OVERLAY_SCHEMA_ID
+export const DEFAULT_FLOATING_TEXT_SCHEMA_ID = BUILTIN_FLOATING_TEXT_SCHEMA_ID
 const GRID_PX = 24
 
 export function createDefaultGroupSchema(): BoardStructSchema {
@@ -143,10 +147,33 @@ export function createDefaultOverlaySchema(): BoardStructSchema {
   }
 }
 
+export function createDefaultFloatingTextSchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_FLOATING_TEXT_SCHEMA_ID,
+    name: "플로팅 텍스트",
+    description:
+      "스크린 토큰의 ownerName 오버레이로 모두에게 중앙 텍스트를 표시하고 선택적으로 클릭 액션 메시지 편집을 허용하는 내장 스키마",
+    builtinKind: "floating_text",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "기준 스크린 토큰",
+        targetType: "token",
+        allowedTypes: ["roomItem"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
 const DEFAULT_SCHEMAS: BoardStructSchema[] = [
   createDefaultGroupSchema(),
   createDefaultContainerSchema(),
-  createDefaultOverlaySchema()
+  createDefaultOverlaySchema(),
+  createDefaultFloatingTextSchema()
 ]
 
 export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructSchema[] {
@@ -157,7 +184,8 @@ export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructS
   const builtins = [
     createDefaultGroupSchema(),
     createDefaultContainerSchema(),
-    createDefaultOverlaySchema()
+    createDefaultOverlaySchema(),
+    createDefaultFloatingTextSchema()
   ]
   const head: BoardStructSchema[] = []
   for (const b of builtins) {
@@ -464,6 +492,10 @@ export function normalizeToken(raw: any): BoardToken {
     freezed: typeof raw.freezed === "boolean" ? raw.freezed : undefined,
     active: raw.active,
     hideStatus: typeof raw.hideStatus === "boolean" ? raw.hideStatus : undefined,
+    owner: raw.owner ?? null,
+    ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
+    closed: typeof raw.closed === "boolean" ? raw.closed : undefined,
+    clickAction: raw.clickAction && typeof raw.clickAction === "object" ? raw.clickAction : null,
     visible
   }
 }
@@ -588,7 +620,13 @@ function extractTemplateTokenPayload(raw: any, type: BoardTokenType): Record<str
       freezed: typeof raw.freezed === "boolean" ? raw.freezed : false,
       visible: typeof raw.visible === "boolean" ? raw.visible : true,
       closed: typeof raw.closed === "boolean" ? raw.closed : false,
-      active: typeof raw.active === "boolean" ? raw.active : true
+      active: typeof raw.active === "boolean" ? raw.active : true,
+      owner: raw.owner ?? null,
+      ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
+      clickAction:
+        raw.clickAction && typeof raw.clickAction === "object"
+          ? deepClone(raw.clickAction)
+          : undefined
     })
   }
   if (type === "roomMarker") {
@@ -1516,8 +1554,13 @@ export const structs = {
       id: genEntityId("tpl"),
       name: (templateName || "").trim() || st.name,
       schemaId: st.schemaId,
+      kind: st.kind,
       tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
       syncMovement: st.syncMovement,
+      extConfig:
+        st.extConfig && Object.keys(st.extConfig).length > 0
+          ? deepClone(st.extConfig)
+          : undefined,
       containerLayoutOverrides:
         st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
           ? deepClone(st.containerLayoutOverrides)
@@ -1672,7 +1715,16 @@ export const structs = {
             freezed: typeof payload.freezed === "boolean" ? payload.freezed : false,
             visible: typeof payload.visible === "boolean" ? payload.visible : true,
             closed: typeof payload.closed === "boolean" ? payload.closed : false,
-            active: typeof payload.active === "boolean" ? payload.active : true
+            active: typeof payload.active === "boolean" ? payload.active : true,
+            owner: payload.owner !== undefined ? payload.owner : undefined,
+            ownerName:
+              payload.ownerName === null || typeof payload.ownerName === "string"
+                ? payload.ownerName
+                : undefined,
+            clickAction:
+              payload.clickAction && typeof payload.clickAction === "object"
+                ? deepClone(payload.clickAction)
+                : undefined
           })
 
           const newItemId = await tokens.create("roomItem", itemPayload)
@@ -1737,10 +1789,15 @@ export const structs = {
     const newStruct: BoardStructInstance = stripUndefined({
       id: genEntityId("struct"),
       schemaId: tpl.schemaId,
+      kind: tpl.kind,
       name: (options?.name || "").trim() || `${tpl.name} ${sameSchemaCount + 1}`,
       parts: newParts,
       tags: Array.isArray(tpl.tags) && tpl.tags.length > 0 ? [...tpl.tags] : undefined,
       syncMovement: tpl.syncMovement,
+      extConfig:
+        tpl.extConfig && Object.keys(tpl.extConfig).length > 0
+          ? deepClone(tpl.extConfig)
+          : undefined,
       containerLayoutOverrides:
         tpl.containerLayoutOverrides && Object.keys(tpl.containerLayoutOverrides).length > 0
           ? deepClone(tpl.containerLayoutOverrides)
@@ -1971,6 +2028,56 @@ export const structs = {
     }
 
     return { attached: true, targetId: targetTokenId }
+  },
+
+  /**
+   * 플로팅 텍스트(floating_text) 오브젝트의 기준 스크린 토큰에 owner: null 과 단일 줄 ownerName을 적용합니다.
+   * - owner가 null이고 ownerName에 문자열이 들어가면 바닐라 플레이어 전원에게 앞면과 중앙 오버레이 텍스트가 표시됩니다.
+   */
+  setFloatingText: async (
+    structId: string,
+    text: string | null,
+    options?: { ensureMessageClickAction?: boolean }
+  ): Promise<{ ok: boolean; ownerName: string | null; reason?: string }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === structId)
+    if (!st) {
+      return { ok: false, ownerName: null, reason: "플로팅 텍스트 오브젝트를 찾을 수 없습니다." }
+    }
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
+    if (resolveStructKind(st, schema) !== "floating_text") {
+      return { ok: false, ownerName: null, reason: "플로팅 텍스트 오브젝트가 아닙니다." }
+    }
+
+    const panelRef = normalizePartRefs(st.parts?.panel)[0]
+    if (!panelRef?.tokenId) {
+      return { ok: false, ownerName: null, reason: "기준 스크린 토큰이 지정되어 있지 않습니다." }
+    }
+    const raw = tokens.getById(panelRef.tokenId)
+    if (!raw || raw._type !== "roomItem") {
+      return { ok: false, ownerName: null, reason: "보드에서 기준 스크린 토큰을 찾지 못했습니다." }
+    }
+
+    const clean = sanitizeFloatingTextSingleLine(text)
+    const nextOwnerName = clean.length > 0 ? clean : null
+    const patchData: Record<string, any> = {
+      owner: null,
+      ownerName: nextOwnerName
+    }
+    if (raw.closed === true) {
+      patchData.closed = false
+    }
+
+    const cfg = resolveFloatingTextExtConfig(st.extConfig)
+    if (
+      (options?.ensureMessageClickAction || cfg.editableByAnyone) &&
+      (!raw.clickAction || typeof raw.clickAction !== "object" || raw.clickAction.type !== "message")
+    ) {
+      patchData.clickAction = { type: "message", text: "" }
+    }
+
+    await tokens.patch(panelRef.tokenId, patchData)
+    return { ok: true, ownerName: nextOwnerName }
   },
 
   /**

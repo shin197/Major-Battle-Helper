@@ -47,7 +47,8 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
       method === "structs.spawnStructFromTemplate" ||
       method === "structs.deleteStructWithMode" ||
       method === "structs.saveStore" ||
-      method === "structs.attachOverlayToTarget"
+      method === "structs.attachOverlayToTarget" ||
+      method === "structs.setFloatingText"
       ? 30000
       : 5000)
   })
@@ -357,6 +358,17 @@ export const ccf = {
         "structs.attachOverlayToTarget",
         overlayStructId,
         targetTokenId
+      ),
+    setFloatingText: (
+      structId: string,
+      text: string | null,
+      options?: { ensureMessageClickAction?: boolean }
+    ) =>
+      ccfoliaRPC<{ ok: boolean; ownerName: string | null; reason?: string }>(
+        "structs.setFloatingText",
+        structId,
+        text,
+        options
       ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
