@@ -40,16 +40,16 @@ export function initContextMenuActions() {
   })
 
   bodyObserver.observe(document.body, { childList: true })
-  
+
   document.addEventListener("keydown", async (e) => {
     if (e.key.toLowerCase() !== "z") return;
-    
+
     const target = e.target as HTMLElement;
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
 
     const state = await ccf.getReduxState();
     const selectedObjects = state?.app?.state?.selectedObjects || [];
-    
+
     if (selectedObjects.length === 0) return;
 
     const validTokensInfo = selectedObjects.map((obj: any) => {
@@ -246,7 +246,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
         )
       } else {
         items.push(
-          createBtn("🧩 확장 오브젝트로 만들기...", async () => {
+          createBtn("확장 오브젝트로...", async () => {
             openExtensionObjectCreator([{ selectType, id: tokenId }])
           })
         )
@@ -445,7 +445,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
       await quickGroupFromSelection(selectedObjects)
     }))
 
-    ul.append(createBtn("🧩 확장 오브젝트로 만들기...", async () => {
+    ul.append(createBtn("확장 오브젝트로...", async () => {
       openExtensionObjectCreator(selectedObjects)
     }))
 
