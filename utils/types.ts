@@ -179,6 +179,35 @@ export interface ContainerArrangeResult {
   nonOrthogonalWarning?: boolean
 }
 
+export type ExtensionObjectKind =
+  | "group"
+  | "container"
+  | "infinite_bag"
+  | "ordered_deck"
+  | "subscriber"
+  | "overlay"
+  | "floating_text"
+  | "custom"
+
+export type SubscriberValueType = "auto" | "string" | "number"
+export type SubscriberMatchOp = "eq" | "neq" | "lte" | "gte"
+
+export interface SubscriberVarTarget {
+  source: "character_status" | "character_param" | "room_variable"
+  characterId?: string
+  label: string
+  valueType?: SubscriberValueType
+}
+
+export interface TokenOwnerObjectHit {
+  structId: string
+  name: string
+  kind: ExtensionObjectKind
+  schemaId: string
+  fieldKey: string
+  isContainer: boolean
+}
+
 export interface StructFieldDef {
   key: string
   label: string
@@ -193,6 +222,8 @@ export interface StructFieldDef {
   containerTargetSchemaId?: string
   /** 컨테이너 내부 정밀 배치/재정렬 규칙 */
   containerLayout?: ContainerLayoutConfig
+  /** 컨테이너 위로 허용 토큰을 드롭·이동했을 때 즉시 자동 정렬 여부 */
+  autoArrangeOnDrop?: boolean
   multiple?: boolean
   optional?: boolean
 }
@@ -201,8 +232,12 @@ export interface BoardStructSchema {
   id: string
   name: string
   description?: string
+  /** 빌트인 확장 오브젝트 종류 매핑 */
+  builtinKind?: ExtensionObjectKind
   /** 이 스키마로 새 구조체를 만들 때 전체 연동 이동 기본 활성화 여부 */
   defaultSyncMovement?: boolean
+  /** 소속된 모든 요소가 방에서 삭제되면 구조체도 자동으로 삭제할지 여부 */
+  autoDeleteWhenEmpty?: boolean
   fields: StructFieldDef[]
 }
 
@@ -219,13 +254,25 @@ export type BoardStructPartValue = BoardStructPartRef | BoardStructPartRef[] | n
 export interface BoardStructInstance {
   id: string
   schemaId: string
+  /** 확장 오브젝트 종류 (미지정 구버전 데이터는 schemaId 기반으로 자동 판별) */
+  kind?: ExtensionObjectKind
   name: string
   parts: Record<string, BoardStructPartValue>
   tags?: string[]
   /** true이면 소속 토큰 중 하나가 이동할 때 나머지 소속 토큰도 동일한 변위로 함께 이동 */
   syncMovement?: boolean
+  /** 마커 패널로만 이루어진 오브젝트일 때 장면 전환으로 마커가 사라져도 삭제하지 않고 보존할지 여부 */
+  persistent?: boolean
+  /** 인스턴스별 빈 오브젝트 자동 삭제 오버라이드 (미지정 시 스키마 기본값 따름) */
+  autoDeleteWhenEmpty?: boolean
+  /** 컨테이너 오브젝트 인스턴스별 드롭 시 즉시 자동 정렬 활성화 여부 */
+  autoArrangeOnDrop?: boolean
+  /** 컨테이너 오브젝트 인스턴스별 허용 자식 토큰 타입 오버라이드 */
+  allowedChildTypes?: BoardTokenType[]
   /** 인스턴스별 컨테이너 레이아웃 오버라이드 (fieldKey -> ContainerLayoutConfig) */
   containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
+  /** 개별 확장 오브젝트(무한가방, 순서덱, 구독자, 플로팅텍스트, 오버레이 등) 전용 설정 슬롯 */
+  extConfig?: Record<string, any>
   updatedAt?: number
 }
 

@@ -1,9 +1,12 @@
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
+  openExtensionObjectCreator,
+  openExtensionObjectEditor,
   openStructRegisterFromSelection,
   openTagBatchFromSelection,
   quickGroupFromSelection
 } from "~features/struct-manager"
+import { EXTENSION_OBJECT_META_MAP } from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 
@@ -109,15 +112,123 @@ async function injectContextMenuItems(paper: HTMLElement) {
     return li
   }
 
+  const insertItemsBeforeDelete = (items: HTMLElement[], withDivider = true) => {
+    if (items.length === 0 || !ul.isConnected) return
+    const listItems = Array.from(ul.children)
+    const deleteLi = listItems.find((li) => li.textContent?.includes("삭제"))
+
+    const makeDivider = () => {
+      const hr = document.createElement("hr")
+      hr.dataset.helperInjected = "true"
+      hr.style.margin = "4px 0"
+      hr.style.border = "none"
+      hr.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
+      return hr
+    }
+
+    if (deleteLi) {
+      if (withDivider) ul.insertBefore(makeDivider(), deleteLi)
+      for (const el of items) {
+        ul.insertBefore(el, deleteLi)
+      }
+      if (withDivider) ul.insertBefore(makeDivider(), deleteLi)
+    } else {
+      if (withDivider) ul.appendChild(makeDivider())
+      for (const el of items) {
+        ul.appendChild(el)
+      }
+    }
+  }
+
+  const buildSingleTokenExtMenuItems = async (
+    selectType: string,
+    tokenId: string,
+    includeTagAction: boolean
+  ): Promise<HTMLElement[]> => {
+    if (!isFeatureEnabledSync("struct-manager", true)) return []
+    const items: HTMLElement[] = []
+
+    try {
+      const owners = await ccf.structs.findOwnerObjectsOfToken(tokenId)
+      if (owners.length > 0) {
+        const primary = owners[0]
+        const meta = EXTENSION_OBJECT_META_MAP[primary.kind] || EXTENSION_OBJECT_META_MAP.custom
+
+        if (primary.isContainer) {
+          items.push(
+            createBtn("✨ 내부 토큰 정렬", async () => {
+              try {
+                const res = await ccf.structs.arrangeContainer(primary.structId, primary.fieldKey)
+                if (res.arrangedCount === 0 && res.overflowCount === 0) {
+                  showToast("ℹ️ 컨테이너 내부에 정렬할 토큰이 없습니다.")
+                } else {
+                  const overflowText = res.overflowCount > 0 ? ` · 초과 ${res.overflowCount}개` : ""
+                  showToast(`✨ ${res.arrangedCount}개 토큰 정렬 완료 (${res.quantizedAngle}°)${overflowText}`)
+                }
+              } catch (err: any) {
+                showToast(`❗ 정렬 실패: ${err?.message || "오류"}`)
+              }
+            })
+          )
+        }
+
+        items.push(
+          createBtn(`${meta.icon} '${primary.name}' 편집...`, async () => {
+            openExtensionObjectEditor(primary.structId)
+          })
+        )
+
+        items.push(
+          createBtn(`🔓 '${primary.name}' 연결 해제`, async () => {
+            if (
+              !confirm(
+                `'${primary.name}' 오브젝트 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
+              )
+            ) {
+              return
+            }
+            try {
+              await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
+              showToast(`🔓 '${primary.name}' 연결을 해제했습니다.`)
+            } catch (err: any) {
+              showToast(`❗ 연결 해제 실패: ${err?.message || "오류"}`)
+            }
+          })
+        )
+      } else {
+        items.push(
+          createBtn("🧩 확장 오브젝트로 만들기...", async () => {
+            openExtensionObjectCreator([{ selectType, id: tokenId }])
+          })
+        )
+      }
+    } catch (err) {
+      console.warn("[BattleHelper] 우클릭 확장 오브젝트 조회 실패:", err)
+    }
+
+    if (includeTagAction) {
+      const singleObj = [{ selectType, id: tokenId }]
+      items.push(
+        createBtn("태그 추가/제거...", async () => {
+          openTagBatchFromSelection(singleObj)
+        })
+      )
+    }
+
+    return items
+  }
+
   // ==========================================
   // [단일 객체 우클릭 메뉴] - 덱
   // ==========================================
-  if (menuInfo.type === "deck") {
-    const deckId = menuInfo.id as string
+  if (menuInfo.type === "deck" && typeof menuInfo.id === "string") {
+    const deckId = menuInfo.id
 
     const cloneBtn = createBtn("복제", async () => {
       const allTokens = await ccf.tokens.getAll()
-      const targetDeck = allTokens.find(t => t._type === "roomDeck" && (t.id === deckId || t._id === deckId))
+      const targetDeck = allTokens.find(
+        (t) => t._type === "roomDeck" && (t.id === deckId || t._id === deckId)
+      )
 
       if (targetDeck) {
         const items = Object.values(targetDeck.items || {})
@@ -138,44 +249,20 @@ async function injectContextMenuItems(paper: HTMLElement) {
       }
     })
 
-    const listItems = Array.from(ul.children)
-    const deleteLi = listItems.find(li => li.textContent?.includes("삭제"))
-
-    if (deleteLi) {
-      ul.insertBefore(cloneBtn, deleteLi)
-
-      const hr = document.createElement("hr")
-      hr.style.margin = "4px 0"
-      hr.style.border = "none"
-      // hr.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
-      ul.insertBefore(hr, deleteLi)
-    } else {
-      ul.appendChild(cloneBtn)
-    }
-
+    const extItems = await buildSingleTokenExtMenuItems("deck", deckId, false)
+    insertItemsBeforeDelete([cloneBtn, ...extItems], true)
     return
   }
 
   // ==========================================
-  // [단일 객체 우클릭 메뉴] - 스크린 패널(item) / 마커 패널(marker)
+  // [단일 객체 우클릭 메뉴] - 스크린 패널(item) / 마커 패널(marker) / 캐릭터(character)
   // ==========================================
   if (
-    (menuInfo.type === "item" || menuInfo.type === "marker") &&
-    typeof menuInfo.id === "string" &&
-    isFeatureEnabledSync("struct-manager", true)
+    (menuInfo.type === "item" || menuInfo.type === "marker" || menuInfo.type === "character") &&
+    typeof menuInfo.id === "string"
   ) {
-    const singleObj = [{ selectType: menuInfo.type, id: menuInfo.id }]
-    const tagBtn = createBtn("태그 추가/제거...", async () => {
-      openTagBatchFromSelection(singleObj)
-    })
-
-    const listItems = Array.from(ul.children)
-    const deleteLi = listItems.find((li) => li.textContent?.includes("삭제"))
-    if (deleteLi) {
-      ul.insertBefore(tagBtn, deleteLi)
-    } else {
-      ul.appendChild(tagBtn)
-    }
+    const extItems = await buildSingleTokenExtMenuItems(menuInfo.type, menuInfo.id, true)
+    insertItemsBeforeDelete(extItems, true)
     return
   }
 
@@ -305,11 +392,15 @@ async function injectContextMenuItems(paper: HTMLElement) {
     hrStruct.style.borderBottom = "1px solid rgba(255,255,255,0.12)"
     ul.append(hrStruct)
 
-    ul.append(createBtn("그룹으로 묶기", async () => {
+    ul.append(createBtn("🔗 그룹으로 묶기", async () => {
       await quickGroupFromSelection(selectedObjects)
     }))
 
-    ul.append(createBtn("구조체로 등록...", async () => {
+    ul.append(createBtn("🧩 확장 오브젝트로 만들기...", async () => {
+      openExtensionObjectCreator(selectedObjects)
+    }))
+
+    ul.append(createBtn("커스텀 구조체 등록...", async () => {
       openStructRegisterFromSelection(selectedObjects)
     }))
 

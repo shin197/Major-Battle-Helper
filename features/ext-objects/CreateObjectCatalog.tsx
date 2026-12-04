@@ -1,0 +1,754 @@
+import React, { useEffect, useMemo, useState } from "react"
+
+import { ccf } from "~core/isolated/ccfolia-api"
+import {
+  BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_GROUP_SCHEMA_ID,
+  EXTENSION_OBJECT_META_LIST,
+  isBuiltinLockedSchemaId
+} from "~utils/extension-objects"
+import { showToast } from "~utils/isolated/toast"
+import type {
+  BoardStructInstance,
+  BoardStructSchema,
+  BoardToken,
+  ExtensionObjectKind
+} from "~utils/types"
+
+import { TOKEN_TYPE_COLORS, TOKEN_TYPE_LABELS, tokenDisplayName } from "./shared-ui"
+
+export interface CreateObjectCatalogProps {
+  preselectedTokens: BoardToken[]
+  allTokensWithHidden: BoardToken[]
+  schemas: BoardStructSchema[]
+  existingStructs: BoardStructInstance[]
+  isSaving: boolean
+  onCancel: () => void
+  onRequestBoardPick: (label: string, onPick: (picked: BoardToken) => void) => void
+  onCreateGroup: (params: {
+    name: string
+    tokens: BoardToken[]
+    syncMovement: boolean
+    persistent: boolean
+  }) => Promise<void>
+  onCreateContainer: (params: {
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    autoArrangeOnDrop: boolean
+    offsetTop: number
+  }) => Promise<void>
+  onCreateCustomStruct: (params: {
+    schemaId: string
+    name: string
+    preselectedTokens: BoardToken[]
+  }) => void
+  onOpenCustomSchemaTab: () => void
+}
+
+export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
+  const {
+    preselectedTokens,
+    allTokensWithHidden,
+    schemas,
+    existingStructs,
+    isSaving,
+    onCancel,
+    onRequestBoardPick,
+    onCreateGroup,
+    onCreateContainer,
+    onCreateCustomStruct,
+    onOpenCustomSchemaTab
+  } = props
+
+  const customSchemas = useMemo(
+    () => schemas.filter((sc) => !isBuiltinLockedSchemaId(sc.id)),
+    [schemas]
+  )
+
+  const defaultKind: ExtensionObjectKind = useMemo(() => {
+    if (preselectedTokens.length >= 2) return "group"
+    if (
+      preselectedTokens.length === 1 &&
+      (preselectedTokens[0].type === "roomItem" || preselectedTokens[0].type === "roomMarker")
+    ) {
+      return "container"
+    }
+    return "group"
+  }, [preselectedTokens])
+
+  const [selectedKind, setSelectedKind] = useState<ExtensionObjectKind>(defaultKind)
+
+  // Group draft state
+  const groupCount = existingStructs.filter((s) => s.schemaId === BUILTIN_GROUP_SCHEMA_ID).length
+  const [groupName, setGroupName] = useState(`그룹 ${groupCount + 1}`)
+  const [groupTokens, setGroupTokens] = useState<BoardToken[]>(preselectedTokens)
+  const [groupSyncMove, setGroupSyncMove] = useState(true)
+  const [groupPersistent, setGroupPersistent] = useState(false)
+  const [groupDropdownId, setGroupDropdownId] = useState("")
+
+  // Container draft state
+  const containerCount = existingStructs.filter(
+    (s) => s.schemaId === BUILTIN_CONTAINER_SCHEMA_ID || s.kind === "container"
+  ).length
+  const [containerName, setContainerName] = useState(`스냅 트레이 ${containerCount + 1}`)
+  const [containerSourceMode, setContainerSourceMode] = useState<"existing" | "spawn_new">(
+    preselectedTokens.length === 1 &&
+      (preselectedTokens[0].type === "roomItem" ||
+        preselectedTokens[0].type === "roomMarker" ||
+        preselectedTokens[0].type === "roomCharacter")
+      ? "existing"
+      : "spawn_new"
+  )
+  const [containerToken, setContainerToken] = useState<BoardToken | null>(
+    preselectedTokens.find(
+      (t) => t.type === "roomItem" || t.type === "roomMarker" || t.type === "roomCharacter"
+    ) || null
+  )
+  const [newPanelType, setNewPanelType] = useState<"roomItem" | "roomMarker">("roomMarker")
+  const [newPanelW, setNewPanelW] = useState<number>(10)
+  const [newPanelH, setNewPanelH] = useState<number>(6)
+  const [newPanelX, setNewPanelX] = useState<number>(0)
+  const [newPanelY, setNewPanelY] = useState<number>(0)
+  const [containerAutoDrop, setContainerAutoDrop] = useState(true)
+  const [containerOffsetTop, setContainerOffsetTop] = useState<number>(0)
+
+  // Custom struct draft state
+  const [customSchemaId, setCustomSchemaId] = useState<string>(customSchemas[0]?.id || "")
+  const [customName, setCustomName] = useState<string>("")
+
+  useEffect(() => {
+    setSelectedKind(defaultKind)
+    setGroupTokens(preselectedTokens)
+    const firstPanel = preselectedTokens.find(
+      (t) => t.type === "roomItem" || t.type === "roomMarker" || t.type === "roomCharacter"
+    )
+    if (firstPanel) {
+      setContainerToken(firstPanel)
+      setContainerSourceMode("existing")
+      if (firstPanel.label) {
+        setContainerName(`${firstPanel.label} 트레이`)
+      }
+    }
+  }, [defaultKind, preselectedTokens])
+
+  useEffect(() => {
+    if (!customSchemaId && customSchemas.length > 0) {
+      setCustomSchemaId(customSchemas[0].id)
+    }
+  }, [customSchemas, customSchemaId])
+
+  const readyMetas = useMemo(
+    () => EXTENSION_OBJECT_META_LIST.filter((m) => m.implemented),
+    []
+  )
+  const upcomingMetas = useMemo(
+    () => EXTENSION_OBJECT_META_LIST.filter((m) => !m.implemented),
+    []
+  )
+
+  const handleImportBoardSelectionForGroup = async () => {
+    try {
+      const state = await ccf.getReduxState()
+      const selectedObjects: Array<{ selectType: string; id: string }> =
+        state?.app?.state?.selectedObjects || []
+      if (selectedObjects.length === 0) {
+        showToast("ℹ️ 현재 코코포리아 보드에서 선택된 토큰이 없습니다.")
+        return
+      }
+      const idSet = new Set(selectedObjects.map((o) => o.id))
+      const matched = allTokensWithHidden.filter((t) => idSet.has(t.id))
+      setGroupTokens((prev) => {
+        const map = new Map(prev.map((x) => [x.id, x]))
+        for (const m of matched) map.set(m.id, m)
+        return Array.from(map.values())
+      })
+    } catch {
+      showToast("❗ 보드 선택 상태를 읽지 못했습니다.")
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+      {/* 헤더 */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px"
+        }}
+      >
+        <div>
+          <div style={{ fontSize: "15px", fontWeight: 800, color: "#f8fafc" }}>
+            ✨ 새 확장 오브젝트 만들기
+          </div>
+          <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
+            원하는 확장 오브젝트 종류를 고르면 복잡한 스키마 설정 없이 전용 화면에서 바로 생성·편집할 수 있습니다.
+          </div>
+        </div>
+        <button type="button" className="mb-st-btn" onClick={onCancel}>
+          ← 목록으로 돌아가기
+        </button>
+      </div>
+
+      {/* 즉시 사용 가능한 오브젝트 카드 선택 */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(3, 1fr)",
+          gap: "8px"
+        }}
+      >
+        {readyMetas.map((meta) => {
+          const active = selectedKind === meta.kind
+          return (
+            <button
+              key={meta.kind}
+              type="button"
+              onClick={() => setSelectedKind(meta.kind)}
+              style={{
+                textAlign: "left",
+                padding: "11px 12px",
+                borderRadius: "9px",
+                cursor: "pointer",
+                background: active ? "rgba(37,99,235,.18)" : "#20242e",
+                border: active ? `1.5px solid ${meta.color}` : "1px solid rgba(255,255,255,.09)",
+                color: "#f1f5f9",
+                display: "flex",
+                flexDirection: "column",
+                gap: "5px",
+                transition: "all .14s"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <span style={{ fontSize: "18px" }}>{meta.icon}</span>
+                {active && (
+                  <span
+                    className="mb-st-badge"
+                    style={{ background: "rgba(59,130,246,.3)", color: "#bfdbfe" }}
+                  >
+                    선택됨
+                  </span>
+                )}
+              </div>
+              <div style={{ fontWeight: 700, fontSize: "13px", color: meta.color }}>
+                {meta.label}
+              </div>
+              <div style={{ fontSize: "11px", color: "#94a3b8", lineHeight: 1.4 }}>
+                {meta.description}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 선택된 종류별 빠른 생성 폼 */}
+      {selectedKind === "group" && (
+        <div className="mb-st-card" style={{ gap: "10px", borderColor: "rgba(56,189,248,.38)" }}>
+          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#7dd3fc" }}>
+            🔗 새 그룹 빠른 생성
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: "10px", alignItems: "end" }}>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                그룹 이름
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%" }}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="예: 마차 세트"
+              />
+            </div>
+
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "7px 10px",
+                borderRadius: "7px",
+                background: "rgba(255,255,255,.04)",
+                border: "1px solid rgba(255,255,255,.1)"
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={groupSyncMove}
+                onChange={(e) => setGroupSyncMove(e.target.checked)}
+              />
+              <span>🔗 연동 이동</span>
+            </label>
+
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "7px 10px",
+                borderRadius: "7px",
+                background: "rgba(255,255,255,.04)",
+                border: "1px solid rgba(255,255,255,.1)"
+              }}
+              title="마커 전용 그룹일 때 장면 전환으로 마커가 사라져도 보존합니다."
+            >
+              <input
+                type="checkbox"
+                checked={groupPersistent}
+                onChange={(e) => setGroupPersistent(e.target.checked)}
+              />
+              <span>📌 마커 장면 보존</span>
+            </label>
+          </div>
+
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+            <button
+              type="button"
+              className="mb-st-btn mb-st-btn-pick"
+              onClick={() =>
+                onRequestBoardPick("새 그룹에 포함할 보드 토큰 클릭", (picked) => {
+                  setGroupTokens((prev) =>
+                    prev.some((t) => t.id === picked.id) ? prev : [...prev, picked]
+                  )
+                })
+              }
+            >
+              🎯 보드 클릭으로 토큰 추가
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn"
+              onClick={() => void handleImportBoardSelectionForGroup()}
+            >
+              ➕ 현재 보드 선택 토큰 불러오기
+            </button>
+
+            <select
+              className="mb-st-select"
+              style={{ flex: 1, minWidth: "180px", fontSize: "12px", padding: "5px 8px" }}
+              value={groupDropdownId}
+              onChange={(e) => {
+                const tid = e.target.value
+                setGroupDropdownId("")
+                const found = allTokensWithHidden.find((t) => t.id === tid)
+                if (found && !groupTokens.some((x) => x.id === found.id)) {
+                  setGroupTokens((prev) => [...prev, found])
+                }
+              }}
+            >
+              <option value="">+ 목록에서 토큰 선택 추가...</option>
+              {allTokensWithHidden
+                .filter((t) => !groupTokens.some((g) => g.id === t.id))
+                .map((tk) => (
+                  <option key={tk.id} value={tk.id}>
+                    [{TOKEN_TYPE_LABELS[tk.type]}] {tokenDisplayName(tk)}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            {groupTokens.length === 0 ? (
+              <span style={{ fontSize: "12px", color: "#64748b" }}>
+                선택된 토큰 없음 — 최소 1개 이상의 토큰을 선택해주세요.
+              </span>
+            ) : (
+              groupTokens.map((tk) => (
+                <span
+                  key={tk.id}
+                  className="mb-st-badge"
+                  style={{
+                    padding: "4px 9px",
+                    gap: "6px",
+                    background: "rgba(15,23,42,.7)",
+                    border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`,
+                    color: "#f1f5f9"
+                  }}
+                >
+                  <span style={{ color: TOKEN_TYPE_COLORS[tk.type] }}>
+                    [{TOKEN_TYPE_LABELS[tk.type]}]
+                  </span>
+                  <span>{tokenDisplayName(tk)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setGroupTokens((prev) => prev.filter((x) => x.id !== tk.id))}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#fca5a5",
+                      cursor: "pointer",
+                      padding: 0,
+                      fontSize: "12px"
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
+            <button
+              type="button"
+              className="mb-st-btn mb-st-btn-primary"
+              disabled={isSaving || groupTokens.length === 0}
+              onClick={() =>
+                void onCreateGroup({
+                  name: groupName.trim() || `그룹 ${groupCount + 1}`,
+                  tokens: groupTokens,
+                  syncMovement: groupSyncMove,
+                  persistent: groupPersistent
+                })
+              }
+            >
+              🚀 그룹 생성 ({groupTokens.length}개 토큰)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedKind === "container" && (
+        <div className="mb-st-card" style={{ gap: "10px", borderColor: "rgba(52,211,153,.38)" }}>
+          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#6ee7b7" }}>
+            📥 새 컨테이너 (스냅 트레이) 빠른 생성
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "10px" }}>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                트레이 이름
+              </label>
+              <input
+                className="mb-st-input"
+                style={{ width: "100%" }}
+                value={containerName}
+                onChange={(e) => setContainerName(e.target.value)}
+                placeholder="예: 버프 슬롯 트레이"
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                상단 헤더 비움 여백 (칸)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                className="mb-st-input"
+                style={{ width: "100%" }}
+                value={containerOffsetTop}
+                onChange={(e) => setContainerOffsetTop(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+          </div>
+
+          {/* 기준 패널 선택 방식 */}
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                borderColor:
+                  containerSourceMode === "spawn_new" ? "rgba(52,211,153,.55)" : undefined,
+                background:
+                  containerSourceMode === "spawn_new" ? "rgba(16,185,129,.16)" : undefined,
+                color: containerSourceMode === "spawn_new" ? "#a7f3d0" : undefined
+              }}
+              onClick={() => setContainerSourceMode("spawn_new")}
+            >
+              ✨ 새 빈 트레이 패널을 보드에 즉시 생성
+            </button>
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{
+                flex: 1,
+                borderColor:
+                  containerSourceMode === "existing" ? "rgba(56,189,248,.55)" : undefined,
+                background:
+                  containerSourceMode === "existing" ? "rgba(56,189,248,.16)" : undefined,
+                color: containerSourceMode === "existing" ? "#bae6fd" : undefined
+              }}
+              onClick={() => setContainerSourceMode("existing")}
+            >
+              🎯 보드에 있는 기존 패널 지정
+            </button>
+          </div>
+
+          {containerSourceMode === "spawn_new" ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1.2fr repeat(4, 1fr)",
+                gap: "8px",
+                padding: "9px 10px",
+                borderRadius: "7px",
+                background: "rgba(15,23,42,.5)",
+                border: "1px solid rgba(255,255,255,.07)"
+              }}
+            >
+              <div>
+                <label style={{ display: "block", fontSize: "10.5px", color: "#94a3b8", marginBottom: "3px" }}>
+                  생성할 패널 종류
+                </label>
+                <select
+                  className="mb-st-select"
+                  style={{ width: "100%", fontSize: "12px", padding: "5px 6px" }}
+                  value={newPanelType}
+                  onChange={(e) => setNewPanelType(e.target.value as "roomItem" | "roomMarker")}
+                >
+                  <option value="roomMarker">마커 패널</option>
+                  <option value="roomItem">스크린 패널</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "10.5px", color: "#94a3b8", marginBottom: "3px" }}>
+                  가로 (칸)
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  className="mb-st-input"
+                  style={{ width: "100%", fontSize: "12px", padding: "5px 6px" }}
+                  value={newPanelW}
+                  onChange={(e) => setNewPanelW(Math.max(1, Number(e.target.value) || 8))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "10.5px", color: "#94a3b8", marginBottom: "3px" }}>
+                  세로 (칸)
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  className="mb-st-input"
+                  style={{ width: "100%", fontSize: "12px", padding: "5px 6px" }}
+                  value={newPanelH}
+                  onChange={(e) => setNewPanelH(Math.max(1, Number(e.target.value) || 4))}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "10.5px", color: "#94a3b8", marginBottom: "3px" }}>
+                  배치 X
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%", fontSize: "12px", padding: "5px 6px" }}
+                  value={newPanelX}
+                  onChange={(e) => setNewPanelX(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "10.5px", color: "#94a3b8", marginBottom: "3px" }}>
+                  배치 Y
+                </label>
+                <input
+                  type="number"
+                  className="mb-st-input"
+                  style={{ width: "100%", fontSize: "12px", padding: "5px 6px" }}
+                  value={newPanelY}
+                  onChange={(e) => setNewPanelY(Number(e.target.value) || 0)}
+                />
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-pick"
+                onClick={() =>
+                  onRequestBoardPick("컨테이너로 사용할 보드 패널 클릭", (picked) => {
+                    setContainerToken(picked)
+                  })
+                }
+              >
+                🎯 보드에서 클릭 선택
+              </button>
+              <select
+                className="mb-st-select"
+                style={{ flex: 1, minWidth: "200px", fontSize: "12px", padding: "6px 8px" }}
+                value={containerToken?.id || ""}
+                onChange={(e) => {
+                  const found = allTokensWithHidden.find((t) => t.id === e.target.value) || null
+                  setContainerToken(found)
+                }}
+              >
+                <option value="">-- 보드 패널 목록에서 선택 --</option>
+                {allTokensWithHidden
+                  .filter(
+                    (t) =>
+                      t.type === "roomItem" ||
+                      t.type === "roomMarker" ||
+                      t.type === "roomCharacter"
+                  )
+                  .map((tk) => (
+                    <option key={tk.id} value={tk.id}>
+                      [{TOKEN_TYPE_LABELS[tk.type]}] {tokenDisplayName(tk)} ({tk.width}×{tk.height})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", fontSize: "12px", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={containerAutoDrop}
+              onChange={(e) => setContainerAutoDrop(e.target.checked)}
+            />
+            <span>⚡ 토큰을 올려놓을 때 즉시 자동 스냅 정렬 활성화</span>
+          </label>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+            <button
+              type="button"
+              className="mb-st-btn mb-st-btn-primary"
+              disabled={isSaving || (containerSourceMode === "existing" && !containerToken)}
+              onClick={() =>
+                void onCreateContainer({
+                  name: containerName.trim() || `스냅 트레이 ${containerCount + 1}`,
+                  panelToken: containerSourceMode === "existing" ? containerToken || undefined : undefined,
+                  spawnNewPanel:
+                    containerSourceMode === "spawn_new"
+                      ? {
+                          type: newPanelType,
+                          width: newPanelW,
+                          height: newPanelH,
+                          x: newPanelX,
+                          y: newPanelY
+                        }
+                      : undefined,
+                  autoArrangeOnDrop: containerAutoDrop,
+                  offsetTop: containerOffsetTop
+                })
+              }
+            >
+              🚀 컨테이너 생성 및 편집 열기
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedKind === "custom" && (
+        <div className="mb-st-card" style={{ gap: "10px" }}>
+          <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#cbd5e1" }}>
+            ⚙️ 커스텀 스키마 기반 구조체 생성
+          </div>
+          {customSchemas.length === 0 ? (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+              <span style={{ fontSize: "12px", color: "#94a3b8" }}>
+                아직 사용자 정의 커스텀 스키마가 없습니다. 고급 탭에서 새 스키마를 먼저 정의할 수 있습니다.
+              </span>
+              <button type="button" className="mb-st-btn mb-st-btn-primary" onClick={onOpenCustomSchemaTab}>
+                ⚙️ 커스텀 스키마 탭 열기
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: "8px", alignItems: "end" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  적용할 커스텀 스키마
+                </label>
+                <select
+                  className="mb-st-select"
+                  style={{ width: "100%" }}
+                  value={customSchemaId}
+                  onChange={(e) => setCustomSchemaId(e.target.value)}
+                >
+                  {customSchemas.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name} (필드 {sc.fields.length}개)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  구조체 이름
+                </label>
+                <input
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="비워두면 자동 이름 부여"
+                />
+              </div>
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-primary"
+                onClick={() =>
+                  onCreateCustomStruct({
+                    schemaId: customSchemaId,
+                    name: customName.trim(),
+                    preselectedTokens
+                  })
+                }
+              >
+                생성 및 파츠 매핑 →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 후속 구현 예정 확장 오브젝트 슬롯 안내 */}
+      <div className="mb-st-card" style={{ background: "rgba(15,23,42,.38)", gap: "8px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8" }}>
+            🧱 후속 세부 구현 예정 확장 오브젝트 슬롯 ({upcomingMetas.length}종)
+          </span>
+          <span style={{ fontSize: "11px", color: "#64748b" }}>
+            바닐라 덱·스크린 토큰·이미지 변환 출력 호환 구조 준비 완료
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "7px" }}>
+          {upcomingMetas.map((meta) => (
+            <div
+              key={meta.kind}
+              style={{
+                padding: "8px 10px",
+                borderRadius: "7px",
+                background: "rgba(255,255,255,.025)",
+                border: "1px dashed rgba(255,255,255,.1)",
+                opacity: 0.82,
+                display: "flex",
+                flexDirection: "column",
+                gap: "3px"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <span style={{ fontSize: "12.5px", fontWeight: 700, color: meta.color }}>
+                  {meta.icon} {meta.label}
+                </span>
+                <span className="mb-st-badge" style={{ fontSize: "10px", color: "#94a3b8" }}>
+                  예정
+                </span>
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", lineHeight: 1.35 }}>
+                {meta.description}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

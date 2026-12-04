@@ -1,10 +1,19 @@
+import { getTokenEffectiveGridRect } from "~utils/container-layout"
+import { resolveEffectiveAutoDelete } from "~utils/extension-objects"
 import type { BoardStructSchema, BoardTokenType } from "~utils/types"
 
-import { normalizePartRefs, structs } from "./api/structs"
+import {
+  collectEmptyAutoDeleteStructIds,
+  normalizePartRefs,
+  purgeDeletedStructsAndRefs,
+  structs
+} from "./api/structs"
 import { tokens } from "./api/tokens"
 
 const GRID_PX = 24
 const BATCH_WINDOW_MS = 32
+const AUTO_DROP_DEBOUNCE_MS = 180
+const EMPTY_SWEEP_DEBOUNCE_MS = 320
 const PENDING_TTL_MS = 3000
 const POS_EPSILON = 0.001
 
@@ -38,6 +47,22 @@ interface DetectedMove {
 interface SyncStructGroup {
   structId: string
   tokenIds: string[]
+}
+
+interface AutoArrangeContainerEntry {
+  structId: string
+  fieldKey: string
+  containerTokenIds: string[]
+  allowedTypes?: Set<BoardTokenType>
+}
+
+interface QueuedContainerDrop {
+  structId: string
+  fieldKey: string
+  tokenId: string
+  tokenType: BoardTokenType
+  prevX?: number
+  prevY?: number
 }
 
 function toFiniteNumber(val: unknown, fallback = 0): number {
@@ -84,9 +109,42 @@ function extractAllTokenSnapshots(state: any, roomId: string): Map<string, RawTo
   return map
 }
 
+function isSnapVisible(snap: RawTokenSnapshot): boolean {
+  return snap.active && snap.visible && !snap.invisible
+}
+
+function getSnapEffectiveBounds(snap: RawTokenSnapshot) {
+  const defaultSize = snap.type === "roomCharacter" ? (snap.size > 0 ? snap.size : 4) : 2
+  return getTokenEffectiveGridRect({
+    type: snap.type,
+    x: snap.x,
+    y: snap.y,
+    width: snap.width > 0 ? snap.width : defaultSize,
+    height: snap.height > 0 ? snap.height : defaultSize,
+    angle: snap.angle
+  })
+}
+
+function isSnapInsideContainer(cand: RawTokenSnapshot, container: RawTokenSnapshot): boolean {
+  const cBounds = getSnapEffectiveBounds(container)
+  const b = getSnapEffectiveBounds(cand)
+  if (b.width > cBounds.width * 1.08 || b.height > cBounds.height * 1.08) {
+    return false
+  }
+  return (
+    b.cx >= cBounds.left &&
+    b.cx <= cBounds.right &&
+    b.cy >= cBounds.top &&
+    b.cy <= cBounds.bottom
+  )
+}
+
 function buildSyncIndex(): {
   groupsById: Map<string, SyncStructGroup>
   tokenToStructId: Map<string, string>
+  autoContainers: AutoArrangeContainerEntry[]
+  allContainerTokenIds: Set<string>
+  hasAutoDelete: boolean
 } {
   const storeData = structs.loadStore()
   const schemaById = new Map<string, BoardStructSchema>()
@@ -96,27 +154,56 @@ function buildSyncIndex(): {
 
   const groupsById = new Map<string, SyncStructGroup>()
   const tokenToStructId = new Map<string, string>()
+  const autoContainers: AutoArrangeContainerEntry[] = []
+  const allContainerTokenIds = new Set<string>()
+  let hasAutoDelete = false
 
   for (const st of storeData.structs || []) {
-    if (!st.syncMovement) continue
-    const schema = schemaById.get(st.schemaId)
+    const schema = schemaById.get(st.schemaId) || null
+    if (resolveEffectiveAutoDelete(st, schema)) {
+      hasAutoDelete = true
+    }
     if (!schema) continue
 
     const tokenIdSet = new Set<string>()
     for (const field of schema.fields) {
       if ((field.targetType || "token") !== "token") continue
       const refs = normalizePartRefs(st.parts?.[field.key])
+      const fieldTokenIds: string[] = []
       for (const r of refs) {
         if (r.tokenId) {
-          tokenIdSet.add(r.tokenId)
-          if (!tokenToStructId.has(r.tokenId)) {
-            tokenToStructId.set(r.tokenId, st.id)
+          fieldTokenIds.push(r.tokenId)
+          if (field.isContainer) {
+            allContainerTokenIds.add(r.tokenId)
           }
+          if (st.syncMovement) {
+            tokenIdSet.add(r.tokenId)
+            if (!tokenToStructId.has(r.tokenId)) {
+              tokenToStructId.set(r.tokenId, st.id)
+            }
+          }
+        }
+      }
+
+      if (field.isContainer && fieldTokenIds.length > 0) {
+        const autoOn =
+          typeof st.autoArrangeOnDrop === "boolean"
+            ? st.autoArrangeOnDrop
+            : !!field.autoArrangeOnDrop
+        if (autoOn) {
+          const effectiveAllowed =
+            st.allowedChildTypes !== undefined ? st.allowedChildTypes : field.allowedTypes
+          autoContainers.push({
+            structId: st.id,
+            fieldKey: field.key,
+            containerTokenIds: fieldTokenIds,
+            allowedTypes: effectiveAllowed ? new Set(effectiveAllowed) : undefined
+          })
         }
       }
     }
 
-    if (tokenIdSet.size > 1) {
+    if (st.syncMovement && tokenIdSet.size > 1) {
       groupsById.set(st.id, {
         structId: st.id,
         tokenIds: Array.from(tokenIdSet)
@@ -124,7 +211,13 @@ function buildSyncIndex(): {
     }
   }
 
-  return { groupsById, tokenToStructId }
+  return { groupsById, tokenToStructId, autoContainers, allContainerTokenIds, hasAutoDelete }
+}
+
+function isRoomOwnerInState(state: any, roomId: string): boolean {
+  const myUid = state?.app?.user?.uid || state?.app?.state?.uid || null
+  const ownerUid = state?.entities?.rooms?.entities?.[roomId]?.owner || null
+  return !!myUid && !!ownerUid && myUid === ownerUid
 }
 
 function startStructMovementWatcher(store: any) {
@@ -135,6 +228,9 @@ function startStructMovementWatcher(store: any) {
   let lastRoomNotesRef: any = null
   let cachedGroupsById = new Map<string, SyncStructGroup>()
   let cachedTokenToStructId = new Map<string, string>()
+  let cachedAutoContainers: AutoArrangeContainerEntry[] = []
+  let cachedContainerTokenIds = new Set<string>()
+  let cachedHasAutoDelete = false
 
   let lastRoomItemsRef: any = null
   let lastRoomCharactersRef: any = null
@@ -144,7 +240,11 @@ function startStructMovementWatcher(store: any) {
 
   const pendingExpectations = new Map<string, PendingMoveExpectation[]>()
   const queuedMoves = new Map<string, DetectedMove>()
+  const queuedDrops = new Map<string, QueuedContainerDrop>()
   let flushTimer: ReturnType<typeof setTimeout> | null = null
+  let dropTimer: ReturnType<typeof setTimeout> | null = null
+  let emptySweepTimer: ReturnType<typeof setTimeout> | null = null
+  let emptySweepRunning = false
 
   const refreshSyncIndexIfNeeded = (state: any) => {
     const notesRef = state?.entities?.roomNotes?.entities || null
@@ -153,6 +253,9 @@ function startStructMovementWatcher(store: any) {
     const idx = buildSyncIndex()
     cachedGroupsById = idx.groupsById
     cachedTokenToStructId = idx.tokenToStructId
+    cachedAutoContainers = idx.autoContainers
+    cachedContainerTokenIds = idx.allContainerTokenIds
+    cachedHasAutoDelete = idx.hasAutoDelete
   }
 
   const consumePendingMatch = (tokenId: string, x: number, y: number, now: number): boolean => {
@@ -283,6 +386,90 @@ function startStructMovementWatcher(store: any) {
     }
   }
 
+  const flushQueuedDrops = async () => {
+    dropTimer = null
+    if (queuedDrops.size === 0) return
+    const items = Array.from(queuedDrops.values())
+    queuedDrops.clear()
+
+    const state = store.getState()
+    const roomId = state?.app?.state?.roomId
+    if (!roomId || !isRoomOwnerInState(state, roomId)) return
+
+    const now = Date.now()
+    for (const drop of items) {
+      try {
+        const res = await structs.placeInContainer(drop.structId, drop.fieldKey, drop.tokenId)
+        if (res.placed) {
+          pushPendingExpectation(drop.tokenId, res.x, res.y, now)
+        } else if (
+          res.overflowed &&
+          typeof drop.prevX === "number" &&
+          typeof drop.prevY === "number"
+        ) {
+          // reject 정책 초과 시 드롭 이전 좌표로 되돌림
+          pushPendingExpectation(drop.tokenId, drop.prevX, drop.prevY, now)
+          await tokens.patch(drop.tokenId, { x: drop.prevX, y: drop.prevY })
+        }
+      } catch (err) {
+        console.warn("[MBH Structs] 컨테이너 자동 스냅 실패:", err)
+      }
+    }
+  }
+
+  const runEmptyStructSweep = async () => {
+    emptySweepTimer = null
+    if (emptySweepRunning) return
+
+    const state = store.getState()
+    const roomId = state?.app?.state?.roomId
+    if (!roomId || !isRoomOwnerInState(state, roomId)) return
+
+    emptySweepRunning = true
+    try {
+      const latestSnaps = extractAllTokenSnapshots(state, roomId)
+      const aliveIds = new Set<string>(latestSnaps.keys())
+      const storeData = structs.loadStore()
+      const emptyIds = collectEmptyAutoDeleteStructIds(storeData, aliveIds)
+      if (emptyIds.length === 0) return
+
+      const { nextStore, deletedIds, tagCleanupOps } = purgeDeletedStructsAndRefs(
+        storeData,
+        emptyIds
+      )
+      if (deletedIds.length === 0) return
+
+      await structs.saveStore(nextStore)
+      if (tagCleanupOps.length > 0) {
+        await structs.updateTokensTags(tagCleanupOps)
+      }
+      window.dispatchEvent(
+        new CustomEvent("mbh:structs-auto-changed", {
+          detail: { deletedIds }
+        })
+      )
+      window.postMessage(
+        {
+          source: "MBH_MAIN_EVENT",
+          type: "mbh:structs-auto-changed",
+          deletedIds
+        },
+        "*"
+      )
+    } catch (err) {
+      console.warn("[MBH Structs] 빈 오브젝트 자동 정리 실패:", err)
+    } finally {
+      emptySweepRunning = false
+    }
+  }
+
+  const scheduleEmptySweep = () => {
+    if (emptySweepTimer) clearTimeout(emptySweepTimer)
+    emptySweepTimer = setTimeout(() => {
+      void runEmptyStructSweep()
+    }, EMPTY_SWEEP_DEBOUNCE_MS)
+  }
+
   const onStoreChange = () => {
     const state = store.getState()
     const roomId = state?.app?.state?.roomId
@@ -300,16 +487,29 @@ function startStructMovementWatcher(store: any) {
       lastRoomNotesRef = null
       pendingExpectations.clear()
       queuedMoves.clear()
+      queuedDrops.clear()
       if (flushTimer) {
         clearTimeout(flushTimer)
         flushTimer = null
+      }
+      if (dropTimer) {
+        clearTimeout(dropTimer)
+        dropTimer = null
+      }
+      if (emptySweepTimer) {
+        clearTimeout(emptySweepTimer)
+        emptySweepTimer = null
       }
       seeded = false
     }
 
     refreshSyncIndexIfNeeded(state)
 
-    if (cachedGroupsById.size === 0) {
+    if (
+      cachedGroupsById.size === 0 &&
+      cachedAutoContainers.length === 0 &&
+      !cachedHasAutoDelete
+    ) {
       seeded = false
       snapshotMap.clear()
       lastRoomItemsRef = roomItemsRef
@@ -345,36 +545,92 @@ function startStructMovementWatcher(store: any) {
       return
     }
 
+    const isOwner = isRoomOwnerInState(state, roomId)
+
+    // 1) 토큰 소멸 감지 -> 빈 autoDeleteWhenEmpty 오브젝트 정리 예약
+    if (isOwner && cachedHasAutoDelete) {
+      let anyDeleted = false
+      for (const prevId of snapshotMap.keys()) {
+        if (!currentSnaps.has(prevId)) {
+          anyDeleted = true
+          break
+        }
+      }
+      if (anyDeleted) {
+        scheduleEmptySweep()
+      }
+    }
+
     const now = Date.now()
     let addedMove = false
+    let addedDrop = false
 
     for (const [id, cur] of currentSnaps.entries()) {
       const prev = snapshotMap.get(id)
-      if (!prev) continue
 
+      // 새로 생성된 토큰이거나 위치가 변한 토큰에 대해 스냅 트레이(autoArrangeOnDrop) 진입 감지
+      const isNewlyCreated = !prev
       const posChanged =
-        Math.abs(cur.x - prev.x) >= POS_EPSILON || Math.abs(cur.y - prev.y) >= POS_EPSILON
-      if (!posChanged) continue
+        !!prev &&
+        (Math.abs(cur.x - prev.x) >= POS_EPSILON || Math.abs(cur.y - prev.y) >= POS_EPSILON)
 
-      // 우리가 패치한 연동 이동의 에코 반영이면 무시
+      if (!isNewlyCreated && !posChanged) continue
+
+      // 우리가 패치한 연동 이동/스냅의 에코 반영이면 무시
       if (consumePendingMatch(id, cur.x, cur.y, now)) {
         continue
       }
 
-      // 회전, 크기 조정, 숨기기/나타내기 변경 시에는 연동 이동하지 않음
       const sizeChanged =
-        prev.width !== cur.width || prev.height !== cur.height || prev.size !== cur.size
-      const angleChanged = prev.angle !== cur.angle
+        !!prev &&
+        (prev.width !== cur.width || prev.height !== cur.height || prev.size !== cur.size)
+      const angleChanged = !!prev && prev.angle !== cur.angle
       const visibilityChanged =
-        prev.active !== cur.active ||
-        prev.visible !== cur.visible ||
-        prev.invisible !== cur.invisible
+        !!prev &&
+        (prev.active !== cur.active ||
+          prev.visible !== cur.visible ||
+          prev.invisible !== cur.invisible)
 
-      if (sizeChanged || angleChanged || visibilityChanged || !cur.active || !cur.visible) {
+      if (sizeChanged || angleChanged || visibilityChanged || !isSnapVisible(cur)) {
         continue
       }
 
-      if (!cachedTokenToStructId.has(id)) continue
+      // 2) 스냅 트레이(autoArrangeOnDrop) 드롭 감지 (방장 단독 실행)
+      if (isOwner && cachedAutoContainers.length > 0 && !cachedContainerTokenIds.has(id)) {
+        for (const entry of cachedAutoContainers) {
+          if (entry.allowedTypes && !entry.allowedTypes.has(cur.type)) continue
+          let matchedContainer = false
+          for (const cid of entry.containerTokenIds) {
+            if (cid === id) continue
+            const cSnap = currentSnaps.get(cid)
+            if (!cSnap || !isSnapVisible(cSnap)) continue
+            const prevCSnap = snapshotMap.get(cid)
+            const containerAlsoMoved =
+              !!prevCSnap &&
+              (Math.abs(cSnap.x - prevCSnap.x) >= POS_EPSILON ||
+                Math.abs(cSnap.y - prevCSnap.y) >= POS_EPSILON)
+            if (containerAlsoMoved) continue
+            if (isSnapInsideContainer(cur, cSnap)) {
+              // 기존에도 같은 컨테이너 밖에 있다가 새로 들어왔거나, 컨테이너 안에서 수동 이동한 경우 스냅 예약
+              queuedDrops.set(id, {
+                structId: entry.structId,
+                fieldKey: entry.fieldKey,
+                tokenId: id,
+                tokenType: cur.type,
+                prevX: prev?.x,
+                prevY: prev?.y
+              })
+              addedDrop = true
+              matchedContainer = true
+              break
+            }
+          }
+          if (matchedContainer) break
+        }
+      }
+
+      // 3) 구조체 연동 이동 감지
+      if (!prev || !cachedTokenToStructId.has(id)) continue
 
       const dxPx = cur.type === "roomCharacter" ? cur.x - prev.x : (cur.x - prev.x) * GRID_PX
       const dyPx = cur.type === "roomCharacter" ? cur.y - prev.y : (cur.y - prev.y) * GRID_PX
@@ -397,6 +653,13 @@ function startStructMovementWatcher(store: any) {
       flushTimer = setTimeout(() => {
         void flushQueuedMoves()
       }, BATCH_WINDOW_MS)
+    }
+
+    if (addedDrop) {
+      if (dropTimer) clearTimeout(dropTimer)
+      dropTimer = setTimeout(() => {
+        void flushQueuedDrops()
+      }, AUTO_DROP_DEBOUNCE_MS)
     }
   }
 

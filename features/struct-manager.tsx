@@ -2,6 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
 import { ccf } from "~core/isolated/ccfolia-api"
+import {
+  BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_GROUP_SCHEMA_ID,
+  EXTENSION_OBJECT_META_MAP,
+  isBuiltinLockedSchemaId,
+  resolveEffectiveAutoDelete,
+  resolveStructKind
+} from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 import {
@@ -26,12 +34,16 @@ import type {
   BoardToken,
   BoardTokenType,
   ContainerLayoutConfig,
+  ExtensionObjectKind,
   HoveredTokenHit,
   ResolvedBoardStruct,
   StructFieldDef,
   TemplateCharacterSpawnChoice,
   TokenTagUpdateOp
 } from "~utils/types"
+
+import { CreateObjectCatalog } from "./ext-objects/CreateObjectCatalog"
+import { SPECIALIZED_OBJECT_EDITORS } from "./ext-objects/object-registry"
 
 // ══════════════════════════════════════════════════════════════
 // 상수 & 유틸
@@ -68,10 +80,10 @@ const ALL_TOKEN_TYPES: BoardTokenType[] = [
 // 퍼즐 모양 SVG (MUI 24x24 아이콘 규격)
 const PUZZLE_SVG = `<svg class="MuiSvgIcon-root MuiSvgIcon-fontSizeMedium" focusable="false" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>`
 
-const GROUP_SCHEMA_ID = "schema_group"
+const GROUP_SCHEMA_ID = BUILTIN_GROUP_SCHEMA_ID
 
 function isLockedSchema(schemaId?: string | null): boolean {
-  return schemaId === GROUP_SCHEMA_ID
+  return isBuiltinLockedSchemaId(schemaId)
 }
 
 function genId(prefix: string) {
@@ -395,7 +407,8 @@ function ensureStyles() {
 type ManagerTab = "structs" | "schemas" | "templates" | "tags"
 
 type ModalOpenRequest =
-  | { mode: "manager"; initialTab?: ManagerTab }
+  | { mode: "manager"; initialTab?: ManagerTab; targetStructId?: string }
+  | { mode: "create-ext-object"; selectedObjects?: Array<{ selectType: string; id: string }> }
   | { mode: "register"; selectedObjects: Array<{ selectType: string; id: string }> }
   | { mode: "batch-tags"; selectedObjects: Array<{ selectType: string; id: string }> }
 
@@ -405,6 +418,20 @@ export function openStructManagerModal(initialTab: ManagerTab = "structs") {
   if (!isFeatureEnabledSync("struct-manager", true)) return
   ensureAppMounted()
   openModalHandler?.({ mode: "manager", initialTab })
+}
+
+export function openExtensionObjectEditor(structId: string) {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
+  ensureAppMounted()
+  openModalHandler?.({ mode: "manager", initialTab: "structs", targetStructId: structId })
+}
+
+export function openExtensionObjectCreator(
+  selectedObjects: Array<{ selectType: string; id: string }> = []
+) {
+  if (!isFeatureEnabledSync("struct-manager", true)) return
+  ensureAppMounted()
+  openModalHandler?.({ mode: "create-ext-object", selectedObjects })
 }
 
 export function openStructRegisterFromSelection(
@@ -457,6 +484,8 @@ export async function quickGroupFromSelection(
         id: "schema_group",
         name: "그룹",
         description: "토큰들을 묶어서 이동시킬 수 있습니다.",
+        builtinKind: "group",
+        autoDeleteWhenEmpty: true,
         defaultSyncMovement: true,
         fields: [
           {
@@ -544,9 +573,11 @@ export async function quickGroupFromSelection(
     const newStruct: BoardStructInstance = {
       id: genId("struct"),
       schemaId: groupSchema.id,
+      kind: "group",
       name: `${groupSchema.name} ${sameSchemaCount + 1}`,
       parts,
       syncMovement: groupSchema.defaultSyncMovement !== false,
+      autoDeleteWhenEmpty: true,
       updatedAt: Date.now()
     }
 
@@ -882,11 +913,15 @@ function StructManagerApp() {
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
 
-  // Manager 탭 선택 및 스키마별 필터 상태
+  // Manager 탭 선택 및 확장 오브젝트 필터/생성 상태
   const [selectedStructId, setSelectedStructId] = useState<string>("")
   const [selectedSchemaId, setSelectedSchemaId] = useState<string>("")
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("")
   const [schemaFilterId, setSchemaFilterId] = useState<string>("ALL")
+  const [extKindFilter, setExtKindFilter] = useState<"ALL" | ExtensionObjectKind>("ALL")
+  const [extSearchQuery, setExtSearchQuery] = useState<string>("")
+  const [isCreatingExtObject, setIsCreatingExtObject] = useState<boolean>(false)
+  const [creatorPreselectedTokens, setCreatorPreselectedTokens] = useState<BoardToken[]>([])
 
   // Stage 2: 컨테이너 레이아웃 에디터 펼침 상태
   const [expandedSchemaLayoutKeys, setExpandedSchemaLayoutKeys] = useState<Record<string, boolean>>({})
@@ -1037,13 +1072,33 @@ function StructManagerApp() {
 
       const res = await refreshFromBoard()
       if (!res) return
-      const { loadedStore, tokensList } = res
+      const { loadedStore, tokensList, fullTokensList } = res
 
-      if (req.mode === "register") {
+      if (req.mode === "create-ext-object") {
+        const selectedIdSet = new Set((req.selectedObjects || []).map((o) => o.id).filter(Boolean))
+        const matchedTokens = fullTokensList.filter((t) => selectedIdSet.has(t.id))
+        setCreatorPreselectedTokens(matchedTokens)
+        setIsCreatingExtObject(true)
+        setViewMode("manager")
+        setActiveTab("structs")
+        if (loadedStore.schemas.length > 0) {
+          setSelectedSchemaId((prev) =>
+            loadedStore.schemas.some((s) => s.id === prev) ? prev : loadedStore.schemas[0].id
+          )
+        }
+        const loadedTemplates = loadedStore.templates || []
+        if (loadedTemplates.length > 0) {
+          setSelectedTemplateId((prev) =>
+            loadedTemplates.some((t) => t.id === prev) ? prev : loadedTemplates[0].id
+          )
+        }
+      } else if (req.mode === "register") {
+        setIsCreatingExtObject(false)
         regConfirmedTransfersRef.current.clear()
         const selectedIdSet = new Set(req.selectedObjects.map((o) => o.id))
         const matchedTokens = tokensList.filter((t) => selectedIdSet.has(t.id))
-        const defaultSchema = loadedStore.schemas[0]
+        const customSchemasOnly = loadedStore.schemas.filter((s) => !isBuiltinLockedSchemaId(s.id))
+        const defaultSchema = customSchemasOnly[0] || loadedStore.schemas[0]
 
         const charToken = matchedTokens.find((t) => t.type === "roomCharacter")
         const suggestedName =
@@ -1070,13 +1125,19 @@ function StructManagerApp() {
         }
         setViewMode("register")
       } else if (req.mode === "batch-tags") {
+        setIsCreatingExtObject(false)
         setBatchSelectedObjects(req.selectedObjects)
         setBatchTagInput("")
         setViewMode("batch-tags")
       } else {
+        setIsCreatingExtObject(false)
+        setCreatorPreselectedTokens([])
         setViewMode("manager")
         setActiveTab(req.initialTab || "structs")
-        if (loadedStore.structs.length > 0) {
+        if (req.targetStructId && loadedStore.structs.some((s) => s.id === req.targetStructId)) {
+          setSelectedStructId(req.targetStructId)
+          setExtKindFilter("ALL")
+        } else if (loadedStore.structs.length > 0) {
           setSelectedStructId((prev) =>
             loadedStore.structs.some((s) => s.id === prev) ? prev : loadedStore.structs[0].id
           )
@@ -1102,6 +1163,21 @@ function StructManagerApp() {
       openModalHandler = null
     }
   }, [refreshFromBoard])
+
+  // 보드에서 토큰 삭제 등으로 빈 확장 오브젝트가 자동 정리되었을 때 모달 상태 동기화
+  useEffect(() => {
+    if (!isOpen) return
+    const onWindowMsg = (ev: MessageEvent) => {
+      if (ev.source !== window) return
+      if (ev.data?.source === "MBH_MAIN_EVENT" && ev.data?.type === "mbh:structs-auto-changed") {
+        void refreshFromBoard()
+      }
+    }
+    window.addEventListener("message", onWindowMsg)
+    return () => {
+      window.removeEventListener("message", onWindowMsg)
+    }
+  }, [isOpen, refreshFromBoard])
 
   // 보드 픽커 모드 이벤트 리스너 (호버링 하이라이트 + 클릭 확정 + ESC 취소)
   useEffect(() => {
@@ -1487,7 +1563,348 @@ function StructManagerApp() {
     })
   }
 
+  const hasUnsavedChanges = useMemo(() => {
+    if (!savedStoreRef.current) return false
+    return JSON.stringify(savedStoreRef.current) !== JSON.stringify(storeData)
+  }, [storeData])
+
+  const handleTransferAndBindTokens = (
+    structId: string,
+    fieldKey: string,
+    tokensToBind: BoardToken[],
+    mode: "append" | "replace"
+  ) => {
+    if (tokensToBind.length === 0) return
+
+    const conflicts = tokensToBind
+      .map((tk) => ({ tk, owner: tokenOwnerMap.get(tk.id) }))
+      .filter((x) => x.owner && x.owner.struct.id !== structId)
+
+    if (conflicts.length > 0) {
+      const names = Array.from(new Set(conflicts.map((c) => `'${c.owner!.struct.name}'`))).join(", ")
+      const ok = confirm(
+        `선택한 토큰 중 ${conflicts.length}개가 이미 다른 오브젝트(${names})에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 현재 오브젝트로 이전하시겠습니까?`
+      )
+      if (!ok) return
+    }
+
+    const claimedIds = new Set(tokensToBind.map((t) => t.id))
+    setStoreData((prev) => {
+      const targetSt = prev.structs.find((s) => s.id === structId)
+      if (!targetSt) return prev
+      const targetSc = prev.schemas.find((sc) => sc.id === targetSt.schemaId) || null
+      const fieldDef = targetSc?.fields.find((f) => f.key === fieldKey)
+      const isMulti = fieldDef ? !!fieldDef.multiple : mode === "append"
+
+      const strippedOtherStructs = stripTokenIdsFromStructs(
+        prev.structs.filter((s) => s.id !== structId),
+        prev.schemas,
+        claimedIds
+      )
+
+      const updatedTarget: BoardStructInstance = (() => {
+        const nextParts: Record<string, BoardStructPartValue> = { ...(targetSt.parts || {}) }
+        // 동일 오브젝트 내 다른 슬롯에서 중복 제거
+        for (const [k, val] of Object.entries(nextParts)) {
+          if (k === fieldKey && mode === "append") continue
+          const f = targetSc?.fields.find((fd) => fd.key === k)
+          if (f && (f.targetType || "token") !== "token") continue
+          const filtered = normalizePartRefs(val).filter((r) => !r.tokenId || !claimedIds.has(r.tokenId))
+          nextParts[k] = packPartValue(filtered, f ? !!f.multiple : Array.isArray(val))
+        }
+
+        if (mode === "append" && isMulti) {
+          const existing = normalizePartRefs(nextParts[fieldKey])
+          const existingIds = new Set(existing.map((r) => r.tokenId).filter(Boolean))
+          const appended = [
+            ...existing,
+            ...tokensToBind.filter((t) => !existingIds.has(t.id)).map(toPartRef)
+          ]
+          nextParts[fieldKey] = appended
+        } else {
+          nextParts[fieldKey] = isMulti
+            ? tokensToBind.map(toPartRef)
+            : tokensToBind[0]
+              ? toPartRef(tokensToBind[0])
+              : null
+        }
+
+        return {
+          ...targetSt,
+          parts: nextParts,
+          updatedAt: Date.now()
+        }
+      })()
+
+      const otherMap = new Map(strippedOtherStructs.map((s) => [s.id, s]))
+      const nextStructs = prev.structs
+        .map((s) => (s.id === structId ? updatedTarget : otherMap.get(s.id)))
+        .filter((s): s is BoardStructInstance => !!s)
+
+      const next = { ...prev, structs: nextStructs }
+      void syncResolvedDraft(next)
+      return next
+    })
+  }
+
+  const handleDeleteExtensionObject = async (
+    structId: string,
+    mode: "unlink_only" | "delete_tokens"
+  ) => {
+    const target = storeData.structs.find((s) => s.id === structId)
+    if (!target) return
+
+    const confirmMsg =
+      mode === "delete_tokens"
+        ? `'${target.name}' 오브젝트와 소속된 보드 토큰들을 모두 삭제하시겠습니까?\n(삭제된 보드 토큰은 되돌리기 어렵습니다.)`
+        : `'${target.name}' 오브젝트 연결을 해제하시겠습니까?\n(보드 위의 토큰들은 삭제되지 않고 그대로 유지됩니다.)`
+
+    if (!confirm(confirmMsg)) return
+
+    setIsSaving(true)
+    try {
+      // 미저장 초안이 있는 경우 먼저 다른 구조체의 초안을 보존하기 위해 현재 스토어 기준으로 삭제 실행
+      const res = await ccf.structs.deleteStructWithMode(structId, mode)
+      const refreshed = await refreshFromBoard()
+      const remaining = refreshed?.loadedStore.structs || []
+      setSelectedStructId(remaining[0]?.id || "")
+      if (mode === "delete_tokens") {
+        showToast(
+          `🗑️ '${target.name}' 및 소속 보드 토큰 ${res.deletedTokenCount}개를 삭제했습니다.`
+        )
+      } else {
+        showToast(`🔓 '${target.name}' 연결을 해제했습니다. (보드 토큰 유지)`)
+      }
+    } catch (err: any) {
+      console.error("[MBH ExtObj] 삭제 실패:", err)
+      showToast(`❗ 삭제 실패: ${err?.message || "알 수 없는 오류"}`)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleQuickCreateGroup = async (params: {
+    name: string
+    tokens: BoardToken[]
+    syncMovement: boolean
+    persistent: boolean
+  }) => {
+    const conflicts = params.tokens
+      .map((tk) => ({ tk, owner: tokenOwnerMap.get(tk.id) }))
+      .filter((x) => !!x.owner)
+
+    if (conflicts.length > 0) {
+      const names = Array.from(new Set(conflicts.map((c) => `'${c.owner!.struct.name}'`))).join(", ")
+      const ok = confirm(
+        `선택한 토큰 중 ${conflicts.length}개가 이미 다른 오브젝트(${names})에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 새 그룹으로 묶으시겠습니까?`
+      )
+      if (!ok) return
+    }
+
+    const claimedIds = new Set(params.tokens.map((t) => t.id))
+    const strippedStructs = stripTokenIdsFromStructs(
+      storeData.structs,
+      storeData.schemas,
+      claimedIds
+    ).filter((st) => {
+      const sc = storeData.schemas.find((x) => x.id === st.schemaId)
+      if (!resolveEffectiveAutoDelete(st, sc)) return true
+      return Object.values(st.parts || {}).some((val) => normalizePartRefs(val).length > 0)
+    })
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: BUILTIN_GROUP_SCHEMA_ID,
+      kind: "group",
+      name: params.name,
+      parts: {
+        tokens: params.tokens.map(toPartRef)
+      },
+      syncMovement: params.syncMovement,
+      persistent: params.persistent ? true : undefined,
+      autoDeleteWhenEmpty: true,
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      structs: [...strippedStructs, newStruct]
+    }
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    await persistStore(
+      nextData,
+      `🔗 '${newStruct.name}' 그룹이 생성되었습니다. (토큰 ${params.tokens.length}개)`
+    )
+  }
+
+  const handleQuickCreateContainer = async (params: {
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    autoArrangeOnDrop: boolean
+    offsetTop: number
+  }) => {
+    let targetRef: BoardStructPartRef | null = null
+    let claimedId: string | null = null
+
+    if (params.panelToken) {
+      const conflict = tokenOwnerMap.get(params.panelToken.id)
+      if (conflict) {
+        const ok = confirm(
+          `'${tokenDisplayName(params.panelToken)}' 패널은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 이 컨테이너의 기준 패널로 사용하시겠습니까?`
+        )
+        if (!ok) return
+      }
+      targetRef = toPartRef(params.panelToken)
+      claimedId = params.panelToken.id
+    } else if (params.spawnNewPanel) {
+      setIsSaving(true)
+      try {
+        const sp = params.spawnNewPanel
+        if (sp.type === "roomItem") {
+          const itemPayload = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 0,
+            angle: 0,
+            memo: params.name,
+            locked: true,
+            freezed: true,
+            visible: true,
+            closed: false,
+            active: true
+          }
+          const createdId = await ccf.tokens.create("roomItem", itemPayload)
+          if (!createdId) throw new Error("스크린 패널 생성에 실패했습니다.")
+          await ccf.tokens.patchBulk([{ id: createdId, _type: "roomItem", data: itemPayload }])
+          targetRef = {
+            tokenId: createdId,
+            tokenType: "roomItem",
+            lastLabel: params.name
+          }
+        } else {
+          const markerPayload = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 0,
+            angle: 0,
+            text: params.name,
+            locked: true,
+            freezed: true
+          }
+          const createdId = await ccf.tokens.create("roomMarker", markerPayload)
+          if (!createdId) throw new Error("마커 패널 생성에 실패했습니다.")
+          await ccf.tokens.patchBulk([{ id: createdId, _type: "roomMarker", data: markerPayload }])
+          targetRef = {
+            tokenId: createdId,
+            tokenType: "roomMarker",
+            lastLabel: params.name
+          }
+        }
+      } catch (err: any) {
+        setIsSaving(false)
+        console.error("[MBH ExtObj] 컨테이너 패널 소환 실패:", err)
+        showToast(`❗ 패널 소환 실패: ${err?.message || "알 수 없는 오류"}`)
+        return
+      }
+    }
+
+    if (!targetRef) {
+      setIsSaving(false)
+      showToast("❗ 컨테이너 기준 패널을 지정해주세요.")
+      return
+    }
+
+    const strippedStructs = claimedId
+      ? stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId]))
+      : storeData.structs
+
+    const overrides: Record<string, ContainerLayoutConfig> | undefined =
+      params.offsetTop > 0 ? { panel: { offsetTop: params.offsetTop } } : undefined
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: BUILTIN_CONTAINER_SCHEMA_ID,
+      kind: "container",
+      name: params.name,
+      parts: {
+        panel: targetRef
+      },
+      syncMovement: true,
+      autoDeleteWhenEmpty: true,
+      autoArrangeOnDrop: params.autoArrangeOnDrop,
+      ...(overrides ? { containerLayoutOverrides: overrides } : {}),
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      structs: [...strippedStructs, newStruct]
+    }
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    await persistStore(nextData, `📥 '${newStruct.name}' 스냅 트레이가 생성되었습니다.`)
+  }
+
+  const handleQuickCreateCustomStruct = (params: {
+    schemaId: string
+    name: string
+    preselectedTokens: BoardToken[]
+  }) => {
+    const targetSchema = storeData.schemas.find((s) => s.id === params.schemaId)
+    if (!targetSchema) {
+      showToast("❗ 선택한 커스텀 스키마를 찾을 수 없습니다.")
+      return
+    }
+    const mappedParts =
+      params.preselectedTokens.length > 0
+        ? autoMapTokensToSchema(
+            params.preselectedTokens,
+            targetSchema,
+            storeData.structs,
+            storeData.schemas
+          )
+        : {}
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId: targetSchema.id,
+      kind: "custom",
+      name: params.name,
+      parts: mappedParts,
+      syncMovement: !!targetSchema.defaultSyncMovement,
+      updatedAt: Date.now()
+    }
+    const next = { ...storeData, structs: [...storeData.structs, newStruct] }
+    setStoreData(next)
+    void syncResolvedDraft(next)
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    showToast(
+      `⚙️ '${newStruct.name}' 초안이 생성되었습니다. 파츠를 확인한 뒤 [변경사항 저장]을 눌러주세요.`
+    )
+  }
+
   const handleCreateStruct = (preferredSchemaId?: string) => {
+    if (!preferredSchemaId) {
+      setCreatorPreselectedTokens([])
+      setIsCreatingExtObject(true)
+      return
+    }
     const targetSchema =
       (preferredSchemaId && storeData.schemas.find((s) => s.id === preferredSchemaId)) ||
       (schemaFilterId !== "ALL" && storeData.schemas.find((s) => s.id === schemaFilterId)) ||
@@ -1499,14 +1916,19 @@ function StructManagerApp() {
       return
     }
     const sameSchemaCount = storeData.structs.filter((s) => s.schemaId === targetSchema.id).length
+    const kind = targetSchema.builtinKind || "custom"
     const newStruct: BoardStructInstance = {
       id: genId("struct"),
       schemaId: targetSchema.id,
+      kind,
       name: `${targetSchema.name} ${sameSchemaCount + 1}`,
       parts: {},
       syncMovement: !!targetSchema.defaultSyncMovement,
+      ...(kind === "container" ? { autoArrangeOnDrop: true, autoDeleteWhenEmpty: true } : {}),
+      ...(kind === "group" ? { autoDeleteWhenEmpty: true } : {}),
       updatedAt: Date.now()
     }
+    setIsCreatingExtObject(false)
     setStoreData((prev) => ({ ...prev, structs: [...prev.structs, newStruct] }))
     setSelectedStructId(newStruct.id)
   }
@@ -1584,7 +2006,7 @@ function StructManagerApp() {
 
   const handleDeleteSchema = async (schemaId: string) => {
     if (isLockedSchema(schemaId)) {
-      showToast("❗ 기본 '그룹' 스키마는 삭제할 수 없습니다.")
+      showToast("❗ 기본 제공 확장 오브젝트 스키마('그룹', '컨테이너')는 삭제할 수 없습니다.")
       return
     }
     const targetSchema = storeData.schemas.find((s) => s.id === schemaId)
@@ -2338,10 +2760,10 @@ function StructManagerApp() {
               <span dangerouslySetInnerHTML={{ __html: PUZZLE_SVG }} style={{ display: "flex" }} />
               <span>
                 {viewMode === "register"
-                  ? "선택한 토큰으로 구조체 등록"
+                  ? "선택한 토큰으로 커스텀 구조체 등록"
                   : viewMode === "batch-tags"
                     ? "선택한 토큰 태그 일괄 추가 / 제거"
-                    : "보드 구조체 관리"}
+                    : "확장 오브젝트 & 보드 관리"}
               </span>
             </div>
 
@@ -2351,25 +2773,34 @@ function StructManagerApp() {
                   className={`mb-st-tab ${activeTab === "structs" ? "active" : ""}`}
                   onClick={() => setActiveTab("structs")}
                 >
-                  구조체 ({storeData.structs.length})
-                </button>
-                <button
-                  className={`mb-st-tab ${activeTab === "schemas" ? "active" : ""}`}
-                  onClick={() => setActiveTab("schemas")}
-                >
-                  스키마 정의 ({storeData.schemas.length})
+                  🧩 확장 오브젝트 ({storeData.structs.length})
                 </button>
                 <button
                   className={`mb-st-tab ${activeTab === "templates" ? "active" : ""}`}
-                  onClick={() => setActiveTab("templates")}
+                  onClick={() => {
+                    setIsCreatingExtObject(false)
+                    setActiveTab("templates")
+                  }}
                 >
-                  템플릿 ({templatesList.length})
+                  📦 템플릿 ({templatesList.length})
                 </button>
                 <button
                   className={`mb-st-tab ${activeTab === "tags" ? "active" : ""}`}
-                  onClick={() => setActiveTab("tags")}
+                  onClick={() => {
+                    setIsCreatingExtObject(false)
+                    setActiveTab("tags")
+                  }}
                 >
-                  태그 관리 ({allTagNames.length})
+                  🏷️ 태그 관리 ({allTagNames.length})
+                </button>
+                <button
+                  className={`mb-st-tab ${activeTab === "schemas" ? "active" : ""}`}
+                  onClick={() => {
+                    setIsCreatingExtObject(false)
+                    setActiveTab("schemas")
+                  }}
+                >
+                  ⚙️ 커스텀 스키마 ({storeData.schemas.filter((s) => !isLockedSchema(s.id)).length})
                 </button>
               </div>
             )}
@@ -2866,227 +3297,580 @@ function StructManagerApp() {
             </div>
           </div>
         ) : viewMode === "manager" && activeTab === "structs" ? (
-          /* ── 탭 1: 구조체 관리 (스키마별 필터 및 그룹화 지원) ── */
+          /* ── 탭 1: 확장 오브젝트 관리 (종류별 전용 편집기 + 카탈로그 생성기) ── */
           <div className="mb-st-body">
             <div className="mb-st-sidebar">
-              <div style={{ display: "flex", gap: "6px" }}>
-                <select
-                  className="mb-st-select"
-                  style={{ flex: 1, fontSize: "12px", padding: "6px 8px" }}
-                  value={schemaFilterId}
-                  onChange={(e) => setSchemaFilterId(e.target.value)}
-                  title="스키마별 필터"
-                >
-                  <option value="ALL">전체 스키마 ({storeData.structs.length})</option>
-                  {storeData.schemas.map((sc) => {
-                    const cnt = storeData.structs.filter((s) => s.schemaId === sc.id).length
-                    return (
-                      <option key={sc.id} value={sc.id}>
-                        {sc.name} ({cnt})
-                      </option>
-                    )
-                  })}
-                </select>
-                <button
-                  className="mb-st-btn mb-st-btn-primary"
-                  style={{ padding: "6px 10px", whiteSpace: "nowrap" }}
-                  onClick={() => handleCreateStruct()}
-                >
-                  + 추가
-                </button>
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-primary"
+                style={{
+                  width: "100%",
+                  justifyContent: "center",
+                  padding: "8px 10px",
+                  fontWeight: 700,
+                  fontSize: "12.5px"
+                }}
+                onClick={() => {
+                  setCreatorPreselectedTokens([])
+                  setIsCreatingExtObject(true)
+                }}
+              >
+                + 새 확장 오브젝트 만들기
+              </button>
+
+              {/* 종류별 빠른 필터 칩 */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                {(
+                  [
+                    { key: "ALL", label: `전체 (${storeData.structs.length})` },
+                    {
+                      key: "group",
+                      label: `🔗 그룹 (${
+                        storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "group"
+                        }).length
+                      })`
+                    },
+                    {
+                      key: "container",
+                      label: `📥 트레이 (${
+                        storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "container"
+                        }).length
+                      })`
+                    },
+                    {
+                      key: "custom",
+                      label: `⚙️ 커스텀 (${
+                        storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "custom"
+                        }).length
+                      })`
+                    }
+                  ] as Array<{ key: "ALL" | ExtensionObjectKind; label: string }>
+                ).map((chip) => {
+                  const active = extKindFilter === chip.key
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className="mb-st-btn"
+                      style={{
+                        padding: "3px 8px",
+                        fontSize: "11px",
+                        background: active ? "rgba(59,130,246,.22)" : "rgba(255,255,255,.03)",
+                        borderColor: active ? "#60a5fa" : "rgba(255,255,255,.1)",
+                        color: active ? "#bfdbfe" : "#94a3b8"
+                      }}
+                      onClick={() => setExtKindFilter(chip.key)}
+                    >
+                      {chip.label}
+                    </button>
+                  )
+                })}
               </div>
 
+              {storeData.structs.length > 0 && (
+                <input
+                  className="mb-st-input"
+                  style={{ width: "100%", padding: "5px 8px", fontSize: "11.5px" }}
+                  value={extSearchQuery}
+                  onChange={(e) => setExtSearchQuery(e.target.value)}
+                  placeholder="🔍 오브젝트 이름 검색..."
+                />
+              )}
+
               {storeData.structs.length === 0 && (
-                <div style={{ fontSize: "12px", color: "#64748b", padding: "8px 4px", lineHeight: 1.5 }}>
-                  등록된 구조체가 없습니다.
+                <div
+                  style={{
+                    fontSize: "12px",
+                    color: "#94a3b8",
+                    padding: "10px 8px",
+                    lineHeight: 1.55,
+                    borderRadius: "8px",
+                    background: "rgba(255,255,255,.02)",
+                    border: "1px dashed rgba(255,255,255,.1)"
+                  }}
+                >
+                  등록된 확장 오브젝트가 없습니다.
                   <br />
-                  보드에서 토큰들을 드래그 선택 후 우클릭 → <b>구조체로 등록</b>으로 쉽게 추가할 수 있습니다.
+                  위 <b>+ 새 확장 오브젝트 만들기</b>를 누르거나 보드에서 토큰을 우클릭해 바로 만들 수 있습니다.
                 </div>
               )}
 
-              {/* 스키마별 그룹화된 구조체 목록 */}
-              {storeData.schemas
-                .filter((sc) => schemaFilterId === "ALL" || sc.id === schemaFilterId)
-                .map((sc) => {
-                  const groupStructs = storeData.structs.filter((st) => st.schemaId === sc.id)
-                  return (
-                    <div
-                      key={sc.id}
-                      style={{ display: "flex", flexDirection: "column", gap: "5px" }}
-                    >
-                      <div className="mb-st-group-header">
-                        <span>
-                          {sc.name} ({groupStructs.length})
-                        </span>
-                        <button
-                          style={{
-                            background: "rgba(59,130,246,.18)",
-                            border: "1px solid rgba(59,130,246,.4)",
-                            color: "#93c5fd",
-                            borderRadius: "4px",
-                            fontSize: "11px",
-                            padding: "1px 6px",
-                            cursor: "pointer"
-                          }}
-                          title={`'${sc.name}' 스키마로 새 구조체 생성`}
-                          onClick={() => handleCreateStruct(sc.id)}
-                        >
-                          + 생성
-                        </button>
-                      </div>
+              {/* 확장 오브젝트 카드 목록 */}
+              {(() => {
+                const q = extSearchQuery.trim().toLowerCase()
+                const filteredStructs = storeData.structs.filter((st) => {
+                  const sc = storeData.schemas.find((x) => x.id === st.schemaId)
+                  const kind = resolveStructKind(st, sc)
+                  if (extKindFilter !== "ALL" && kind !== extKindFilter) return false
+                  if (q && !st.name.toLowerCase().includes(q)) return false
+                  return true
+                })
 
-                      {groupStructs.length === 0 ? (
-                        <div style={{ fontSize: "11px", color: "#64748b", padding: "3px 6px" }}>
-                          소속된 구조체 없음
-                        </div>
-                      ) : (
-                        groupStructs.map((st) => {
-                          const resolved = resolvedMap[st.id]
-                          const totalFields = sc.fields.length
-                          const boundCount = sc.fields.filter(
-                            (f) => normalizePartRefs(st.parts?.[f.key]).length > 0
-                          ).length
-                          const offsceneCount = resolved
-                            ? Object.values(resolved.parts).filter((p) => p.status === "offscene")
-                              .length
-                            : 0
-                          return (
-                            <button
-                              key={st.id}
-                              className={`mb-st-list-item ${st.id === selectedStructId ? "active" : ""
-                                }`}
-                              onClick={() => setSelectedStructId(st.id)}
-                            >
-                              <div style={{ fontWeight: 700, fontSize: "13px" }}>{st.name}</div>
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "6px",
-                                  fontSize: "11px",
-                                  color: "#94a3b8"
-                                }}
-                              >
-                                <span>
-                                  파츠 {boundCount}/{totalFields}
-                                </span>
-                                {st.syncMovement && (
-                                  <span
-                                    className="mb-st-badge"
-                                    style={{
-                                      color: "#34d399",
-                                      background: "rgba(52,211,153,.14)",
-                                      border: "1px solid rgba(52,211,153,.35)"
-                                    }}
-                                  >
-                                    🔗 일괄 이동
-                                  </span>
-                                )}
-                                {offsceneCount > 0 && (
-                                  <span className="mb-st-badge mb-st-badge-warn">
-                                    장면 외 {offsceneCount}
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                          )
-                        })
-                      )}
+                if (storeData.structs.length > 0 && filteredStructs.length === 0) {
+                  return (
+                    <div style={{ fontSize: "11.5px", color: "#64748b", padding: "6px 4px" }}>
+                      조건에 맞는 오브젝트가 없습니다.
                     </div>
                   )
-                })}
+                }
+
+                return filteredStructs.map((st) => {
+                  const sc = storeData.schemas.find((x) => x.id === st.schemaId) || null
+                  const kind = resolveStructKind(st, sc)
+                  const meta = EXTENSION_OBJECT_META_MAP[kind] || EXTENSION_OBJECT_META_MAP.custom
+                  const resolved = resolvedMap[st.id]
+                  const memberTokens = getStructMemberTokens(st)
+                  const offsceneCount = resolved
+                    ? Object.values(resolved.parts).filter((p) => p.status === "offscene").length
+                    : 0
+                  const isActiveItem = !isCreatingExtObject && st.id === selectedStructId
+
+                  return (
+                    <div
+                      key={st.id}
+                      className={`mb-st-list-item ${isActiveItem ? "active" : ""}`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => {
+                        setIsCreatingExtObject(false)
+                        setSelectedStructId(st.id)
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "6px"
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            minWidth: 0
+                          }}
+                        >
+                          <span style={{ fontSize: "13.5px", flexShrink: 0 }}>{meta.icon}</span>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              fontSize: "13px",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {st.name}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{ display: "flex", gap: "3px", flexShrink: 0 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {memberTokens.length > 0 && (
+                            <button
+                              type="button"
+                              className="mb-st-btn"
+                              style={{ padding: "1px 5px", fontSize: "10.5px" }}
+                              title="보드에서 소속 토큰 선택하기"
+                              onClick={() =>
+                                void handleBulkManipulateTokens(memberTokens, "select", true)
+                              }
+                            >
+                              🎯
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mb-st-btn"
+                            style={{
+                              padding: "1px 5px",
+                              fontSize: "10.5px",
+                              color: "#fde68a",
+                              borderColor: "rgba(251,191,36,.35)"
+                            }}
+                            title="보드 토큰은 남기고 오브젝트 연결만 해제"
+                            disabled={isSaving}
+                            onClick={() => void handleDeleteExtensionObject(st.id, "unlink_only")}
+                          >
+                            🔓
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "5px",
+                          fontSize: "10.5px",
+                          color: "#94a3b8"
+                        }}
+                      >
+                        <span
+                          className="mb-st-badge"
+                          style={{
+                            color: meta.color,
+                            background: `${meta.color}18`,
+                            border: `1px solid ${meta.color}44`,
+                            fontSize: "10px",
+                            padding: "1px 5px"
+                          }}
+                        >
+                          {kind === "custom" && sc ? sc.name : meta.shortLabel}
+                        </span>
+                        <span>토큰 {memberTokens.length}개</span>
+                        {st.syncMovement && (
+                          <span style={{ color: "#34d399" }} title="연동 이동 켜짐">
+                            🔗이동
+                          </span>
+                        )}
+                        {kind === "container" && st.autoArrangeOnDrop !== false && (
+                          <span style={{ color: "#fbbf24" }} title="드롭 시 자동 스냅 켜짐">
+                            ⚡자동스냅
+                          </span>
+                        )}
+                        {st.persistent && (
+                          <span style={{ color: "#93c5fd" }} title="장면 전환 시에도 영구 유지">
+                            📌영구
+                          </span>
+                        )}
+                        {offsceneCount > 0 && (
+                          <span className="mb-st-badge mb-st-badge-warn">장면 외 {offsceneCount}</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })
+              })()}
             </div>
 
             <div className="mb-st-main">
-              {!selectedStruct ? (
-                <div style={{ color: "#64748b", fontSize: "13px", margin: "auto" }}>
-                  왼쪽에서 구조체를 선택하거나 새 구조체를 만들어주세요.
+              {hasUnsavedChanges && !isCreatingExtObject && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    background: "rgba(250,204,21,.1)",
+                    border: "1px solid rgba(250,204,21,.4)",
+                    fontSize: "12px",
+                    color: "#fef08a"
+                  }}
+                >
+                  <span>
+                    ⚠️ <b>저장되지 않은 변경사항</b>이 있습니다. 보드 동기화에 반영하려면 저장해주세요.
+                  </span>
+                  <button
+                    type="button"
+                    className="mb-st-btn mb-st-btn-primary"
+                    style={{ padding: "4px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
+                    disabled={isSaving}
+                    onClick={() =>
+                      void persistStore(
+                        storeData,
+                        "✅ 확장 오브젝트 설정이 저장되었습니다."
+                      )
+                    }
+                  >
+                    {isSaving ? "저장 중..." : "💾 지금 저장"}
+                  </button>
                 </div>
-              ) : (
-                <>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 1fr auto",
-                      gap: "10px",
-                      alignItems: "end"
+              )}
+
+              {isCreatingExtObject ? (
+                <CreateObjectCatalog
+                  preselectedTokens={creatorPreselectedTokens}
+                  allTokensWithHidden={allTokensWithHidden}
+                  schemas={storeData.schemas}
+                  existingStructs={storeData.structs}
+                  isSaving={isSaving}
+                  onCancel={() => {
+                    setIsCreatingExtObject(false)
+                    setCreatorPreselectedTokens([])
+                  }}
+                  onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
+                  onCreateGroup={handleQuickCreateGroup}
+                  onCreateContainer={handleQuickCreateContainer}
+                  onCreateCustomStruct={handleQuickCreateCustomStruct}
+                  onOpenCustomSchemaTab={() => {
+                    setIsCreatingExtObject(false)
+                    setActiveTab("schemas")
+                  }}
+                />
+              ) : !selectedStruct ? (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: "10px",
+                    color: "#94a3b8",
+                    fontSize: "13px",
+                    margin: "auto",
+                    textAlign: "center"
+                  }}
+                >
+                  <div>왼쪽 목록에서 확장 오브젝트를 선택하거나 새로 만들어보세요.</div>
+                  <button
+                    type="button"
+                    className="mb-st-btn mb-st-btn-primary"
+                    onClick={() => {
+                      setCreatorPreselectedTokens([])
+                      setIsCreatingExtObject(true)
                     }}
                   >
-                    <div>
-                      <label
-                        style={{
-                          display: "block",
-                          fontSize: "12px",
-                          color: "#94a3b8",
-                          marginBottom: "5px"
-                        }}
-                      >
-                        구조체 이름
-                      </label>
-                      <input
-                        className="mb-st-input"
-                        style={{ width: "100%" }}
-                        value={selectedStruct.name}
-                        onChange={(e) =>
-                          updateStructDraft(selectedStruct.id, (s) => ({
-                            ...s,
-                            name: e.target.value,
-                            updatedAt: Date.now()
-                          }))
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label
-                        style={{
-                          display: "block",
-                          fontSize: "12px",
-                          color: "#94a3b8",
-                          marginBottom: "5px"
-                        }}
-                      >
-                        스키마
-                      </label>
-                      <select
-                        className="mb-st-select"
-                        style={{ width: "100%" }}
-                        value={selectedStruct.schemaId}
-                        onChange={(e) =>
-                          updateStructDraft(
-                            selectedStruct.id,
-                            (s) => ({
+                    🧩 + 새 확장 오브젝트 만들기
+                  </button>
+                </div>
+              ) : (() => {
+                const activeObjSchema =
+                  storeData.schemas.find((sc) => sc.id === selectedStruct.schemaId) || null
+                const activeObjKind = resolveStructKind(selectedStruct, activeObjSchema)
+                const SpecializedEditor = SPECIALIZED_OBJECT_EDITORS[activeObjKind]
+
+                if (SpecializedEditor) {
+                  return (
+                    <SpecializedEditor
+                      struct={selectedStruct}
+                      schema={activeObjSchema}
+                      resolved={resolvedMap[selectedStruct.id]}
+                      storeData={storeData}
+                      allTokens={allTokens}
+                      allTokensWithHidden={allTokensWithHidden}
+                      tokenOwnerMap={tokenOwnerMap}
+                      isSaving={isSaving}
+                      arrangingKey={arrangingKey}
+                      onUpdateDraft={(updater, reResolve) =>
+                        updateStructDraft(selectedStruct.id, updater, reResolve)
+                      }
+                      onTransferAndBindTokens={(fieldKey, tks, mode) =>
+                        handleTransferAndBindTokens(selectedStruct.id, fieldKey, tks, mode)
+                      }
+                      onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
+                      onArrangeContainer={(field, itemIndex) =>
+                        handleArrangeContainer(selectedStruct, field, itemIndex)
+                      }
+                      onBulkManipulate={handleBulkManipulateTokens}
+                      onSaveAsTemplate={() => handleSaveStructAsTemplate(selectedStruct)}
+                      onAddStructTags={(rawInput) =>
+                        handleAddStructTags(selectedStruct.id, rawInput)
+                      }
+                      onRemoveStructTag={(tag) => handleRemoveStructTag(selectedStruct.id, tag)}
+                      onDeleteObject={(mode) =>
+                        handleDeleteExtensionObject(selectedStruct.id, mode)
+                      }
+                    />
+                  )
+                }
+
+                const customEffectiveAutoDelete = resolveEffectiveAutoDelete(
+                  selectedStruct,
+                  activeObjSchema
+                )
+                const customMemberCount = getStructMemberTokens(selectedStruct).length
+
+                return (
+                  <>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr auto",
+                        gap: "10px",
+                        alignItems: "end"
+                      }}
+                    >
+                      <div>
+                        <label
+                          style={{
+                            display: "block",
+                            fontSize: "12px",
+                            color: "#94a3b8",
+                            marginBottom: "5px"
+                          }}
+                        >
+                          오브젝트 이름
+                        </label>
+                        <input
+                          className="mb-st-input"
+                          style={{ width: "100%" }}
+                          value={selectedStruct.name}
+                          onChange={(e) =>
+                            updateStructDraft(selectedStruct.id, (s) => ({
                               ...s,
-                              schemaId: e.target.value,
+                              name: e.target.value,
                               updatedAt: Date.now()
-                            }),
-                            true
-                          )
-                        }
-                      >
-                        {storeData.schemas.map((sc) => (
-                          <option key={sc.id} value={sc.id}>
-                            {sc.name}
-                          </option>
-                        ))}
-                      </select>
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          style={{
+                            display: "block",
+                            fontSize: "12px",
+                            color: "#94a3b8",
+                            marginBottom: "5px"
+                          }}
+                        >
+                          커스텀 스키마
+                        </label>
+                        <select
+                          className="mb-st-select"
+                          style={{ width: "100%" }}
+                          value={selectedStruct.schemaId}
+                          onChange={(e) => {
+                            const nextSc = storeData.schemas.find((x) => x.id === e.target.value)
+                            updateStructDraft(
+                              selectedStruct.id,
+                              (s) => ({
+                                ...s,
+                                schemaId: e.target.value,
+                                kind: nextSc?.builtinKind || "custom",
+                                updatedAt: Date.now()
+                              }),
+                              true
+                            )
+                          }}
+                        >
+                          {storeData.schemas.map((sc) => (
+                            <option key={sc.id} value={sc.id}>
+                              {sc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <button
+                          className="mb-st-btn mb-st-btn-pick"
+                          disabled={isSaving}
+                          onClick={() => void handleSaveStructAsTemplate(selectedStruct)}
+                          title="현재 구조체의 토큰 배치를 상대 좌표 템플릿으로 저장합니다."
+                        >
+                          📦 템플릿으로 저장
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
+                          disabled={isSaving}
+                          onClick={() =>
+                            void handleDeleteExtensionObject(selectedStruct.id, "unlink_only")
+                          }
+                          title="보드 위의 토큰은 남기고 구조체 연결만 해제합니다."
+                        >
+                          🔓 연결 해제
+                        </button>
+                        {customMemberCount > 0 && (
+                          <button
+                            className="mb-st-btn mb-st-btn-danger"
+                            disabled={isSaving}
+                            onClick={() =>
+                              void handleDeleteExtensionObject(selectedStruct.id, "delete_tokens")
+                            }
+                            title="구조체와 소속 보드 토큰을 함께 삭제합니다."
+                          >
+                            🗑️ 토큰까지 삭제
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
-                      <button
-                        className="mb-st-btn mb-st-btn-pick"
-                        disabled={isSaving}
-                        onClick={() => void handleSaveStructAsTemplate(selectedStruct)}
-                        title="현재 구조체의 토큰 배치를 상대 좌표 템플릿으로 저장합니다."
+
+                    {/* 커스텀 구조체 수명주기 및 연동 이동 설정 */}
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px"
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "8px",
+                          padding: "8px 10px",
+                          borderRadius: "8px",
+                          cursor: "pointer",
+                          background: customEffectiveAutoDelete
+                            ? "rgba(56,189,248,.08)"
+                            : "rgba(255,255,255,.02)",
+                          border: customEffectiveAutoDelete
+                            ? "1px solid rgba(56,189,248,.3)"
+                            : "1px solid rgba(255,255,255,.08)"
+                        }}
                       >
-                        📦 템플릿으로 저장
-                      </button>
-                      <button
-                        className="mb-st-btn mb-st-btn-danger"
-                        onClick={() => handleDeleteStruct(selectedStruct.id)}
+                        <input
+                          type="checkbox"
+                          style={{ marginTop: "2px" }}
+                          checked={customEffectiveAutoDelete}
+                          onChange={(e) =>
+                            updateStructDraft(selectedStruct.id, (s) => ({
+                              ...s,
+                              autoDeleteWhenEmpty: e.target.checked,
+                              updatedAt: Date.now()
+                            }))
+                          }
+                        />
+                        <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "#e5e7eb" }}>
+                            🧹 소속 요소 전멸 시 자동 정리
+                          </span>
+                          <span style={{ fontSize: "10.5px", color: "#94a3b8" }}>
+                            연결된 모든 토큰이 삭제되면 구조체도 자동으로 지웁니다.
+                          </span>
+                        </div>
+                      </label>
+
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "8px",
+                          padding: "8px 10px",
+                          borderRadius: "8px",
+                          cursor: "pointer",
+                          background: selectedStruct.persistent
+                            ? "rgba(245,158,11,.08)"
+                            : "rgba(255,255,255,.02)",
+                          border: selectedStruct.persistent
+                            ? "1px solid rgba(245,158,11,.32)"
+                            : "1px solid rgba(255,255,255,.08)"
+                        }}
                       >
-                        삭제
-                      </button>
+                        <input
+                          type="checkbox"
+                          style={{ marginTop: "2px" }}
+                          checked={!!selectedStruct.persistent}
+                          onChange={(e) =>
+                            updateStructDraft(selectedStruct.id, (s) => ({
+                              ...s,
+                              persistent: e.target.checked ? true : undefined,
+                              updatedAt: Date.now()
+                            }))
+                          }
+                        />
+                        <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "#e5e7eb" }}>
+                            📌 장면 전환 시 영구 유지 (마커 전용 보호)
+                          </span>
+                          <span style={{ fontSize: "10.5px", color: "#94a3b8" }}>
+                            마커만으로 구성된 구조체를 장면 전환 후에도 유지합니다.
+                          </span>
+                        </div>
+                      </label>
                     </div>
-                  </div>
 
                   {/* 구조체 전체 연동 이동 플래그 */}
                   <div
@@ -4022,8 +4806,9 @@ function StructManagerApp() {
                       )
                     })
                   })()}
-                </>
-              )}
+                  </>
+                )
+              })()}
             </div>
           </div>
         ) : viewMode === "manager" && activeTab === "schemas" ? (
@@ -4088,7 +4873,7 @@ function StructManagerApp() {
                         lineHeight: 1.45
                       }}
                     >
-                      🔒 <b>&apos;그룹&apos;</b>은 우클릭 <b>그룹으로 묶기</b>에 사용되는 고정 기본 스키마입니다. 내부 구성이나 옵션을 수정하거나 삭제할 수 없습니다.
+                      🔒 <b>&apos;{selectedSchema.name}&apos;</b>은 내장 확장 오브젝트 전용 기본 스키마입니다. 개별 오브젝트의 상세 설정은 <b>[🧩 확장 오브젝트]</b> 탭의 전용 편집 화면에서 인스턴스별로 자유롭게 변경할 수 있습니다.
                     </div>
                   )}
 
@@ -4194,6 +4979,44 @@ function StructManagerApp() {
                       <b>🔗 이 스키마로 생성 시 단체 이동 기본 활성화</b>{" "}
                       <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
                         (개별 구조체에서 언제든 켜거나 끌 수 있습니다)
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "8px 11px",
+                      borderRadius: "8px",
+                      cursor: schemaLocked ? "not-allowed" : "pointer",
+                      opacity: schemaLocked ? 0.72 : 1,
+                      background: selectedSchema.autoDeleteWhenEmpty
+                        ? "rgba(56,189,248,.09)"
+                        : "rgba(255,255,255,.03)",
+                      border: selectedSchema.autoDeleteWhenEmpty
+                        ? "1px solid rgba(56,189,248,.35)"
+                        : "1px solid rgba(255,255,255,.08)",
+                      fontSize: "12.5px",
+                      color: "#e5e7eb"
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={schemaLocked}
+                      checked={!!selectedSchema.autoDeleteWhenEmpty}
+                      onChange={(e) =>
+                        updateSchemaDraft(selectedSchema.id, (sc) => ({
+                          ...sc,
+                          autoDeleteWhenEmpty: e.target.checked
+                        }))
+                      }
+                    />
+                    <span>
+                      <b>🧹 소속 파츠가 모두 보드에서 삭제되면 구조체도 자동 삭제</b>{" "}
+                      <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                        (빈 유령 구조체가 남지 않도록 자동 정리 · 개별 오브젝트에서 변경 가능)
                       </span>
                     </span>
                   </label>
@@ -6343,15 +7166,27 @@ function StructManagerApp() {
                 </button>
                 <button
                   className="mb-st-btn mb-st-btn-primary"
+                  style={
+                    hasUnsavedChanges
+                      ? {
+                          boxShadow: "0 0 0 2px rgba(250,204,21,.55)",
+                          borderColor: "#facc15"
+                        }
+                      : undefined
+                  }
                   disabled={isSaving}
                   onClick={() =>
                     persistStore(
                       storeData,
-                      "✅ 구조체 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
+                      "✅ 확장 오브젝트 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
                     )
                   }
                 >
-                  {isSaving ? "저장 중..." : "시나리오 텍스트에 저장"}
+                  {isSaving
+                    ? "저장 중..."
+                    : hasUnsavedChanges
+                      ? "💾 변경사항 저장 (미저장)"
+                      : "시나리오 텍스트에 저장"}
                 </button>
               </>
             )}
@@ -6454,8 +7289,8 @@ function injectHeaderButton() {
   btn.className =
     siblingIconBtn?.className ||
     "MuiButtonBase-root MuiIconButton-root MuiIconButton-colorInherit MuiIconButton-sizeMedium"
-  btn.setAttribute("aria-label", "구조체 관리")
-  btn.title = "구조체 관리"
+  btn.setAttribute("aria-label", "확장 오브젝트 관리")
+  btn.title = "확장 오브젝트 & 보드 관리"
   btn.innerHTML = PUZZLE_SVG
   btn.style.color = "inherit"
 

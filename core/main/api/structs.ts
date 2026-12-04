@@ -8,6 +8,13 @@ import {
   mergeContainerLayoutConfig,
   roundGridCoord
 } from "~utils/container-layout"
+import {
+  BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_GROUP_SCHEMA_ID,
+  EXTENSION_OBJECT_META_MAP,
+  resolveEffectiveAutoDelete,
+  resolveStructKind
+} from "~utils/extension-objects"
 import { findItemIdFromDom } from "~utils/main/token"
 import {
   addTagsToText,
@@ -45,6 +52,7 @@ import type {
   StructTemplatePartSpec,
   StructTemplateTokenSnapshot,
   TagQueryOptions,
+  TokenOwnerObjectHit,
   TokenTagUpdateOp
 } from "~utils/types"
 
@@ -54,7 +62,8 @@ import { notes } from "./notes"
 import { tokens } from "./tokens"
 
 export const STRUCT_NOTE_NAME = "#MBH_STRUCTS"
-export const DEFAULT_GROUP_SCHEMA_ID = "schema_group"
+export const DEFAULT_GROUP_SCHEMA_ID = BUILTIN_GROUP_SCHEMA_ID
+export const DEFAULT_CONTAINER_SCHEMA_ID = BUILTIN_CONTAINER_SCHEMA_ID
 const GRID_PX = 24
 
 export function createDefaultGroupSchema(): BoardStructSchema {
@@ -62,7 +71,9 @@ export function createDefaultGroupSchema(): BoardStructSchema {
     id: DEFAULT_GROUP_SCHEMA_ID,
     name: "그룹",
     description: "어떠한 토큰이든 자유롭게 묶어 함께 이동하는 기본 그룹 스키마",
+    builtinKind: "group",
     defaultSyncMovement: true,
+    autoDeleteWhenEmpty: true,
     fields: [
       {
         key: "tokens",
@@ -75,12 +86,250 @@ export function createDefaultGroupSchema(): BoardStructSchema {
   }
 }
 
-const DEFAULT_SCHEMAS: BoardStructSchema[] = [createDefaultGroupSchema()]
+export function createDefaultContainerSchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_CONTAINER_SCHEMA_ID,
+    name: "컨테이너 (스냅 트레이)",
+    description: "기준 패널 위에 토큰을 놓으면 격자 규칙에 따라 자동 정렬하는 스냅 트레이 내장 스키마",
+    builtinKind: "container",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "트레이 기준 패널",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker", "roomCharacter", "roomDeck", "roomDice"],
+        isContainer: true,
+        containerTargetType: "token",
+        autoArrangeOnDrop: true,
+        multiple: false
+      }
+    ]
+  }
+}
+
+const DEFAULT_SCHEMAS: BoardStructSchema[] = [
+  createDefaultGroupSchema(),
+  createDefaultContainerSchema()
+]
+
+export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructSchema[] {
+  const map = new Map<string, BoardStructSchema>()
+  for (const sc of schemas || []) {
+    if (sc && sc.id) map.set(sc.id, sc)
+  }
+  const builtins = [createDefaultGroupSchema(), createDefaultContainerSchema()]
+  const head: BoardStructSchema[] = []
+  for (const b of builtins) {
+    head.push(b)
+    map.delete(b.id)
+  }
+  return [...head, ...Array.from(map.values())]
+}
 
 export function normalizePartRefs(val: BoardStructPartValue | undefined): BoardStructPartRef[] {
   if (!val) return []
   const arr = Array.isArray(val) ? val : [val]
   return arr.filter((r): r is BoardStructPartRef => !!r && !!(r.tokenId || r.structId))
+}
+
+/**
+ * 지정된 구조체 ID들을 삭제하고, 다른 구조체의 targetType === "struct" 필드 내 댕글링 포인터를
+ * 순환 참조 없이 연쇄 정리(Cascade)합니다.
+ */
+export function purgeDeletedStructsAndRefs(
+  storeData: BoardStructStoreData,
+  initialDeleteIds: Iterable<string>
+): {
+  nextStore: BoardStructStoreData
+  deletedIds: string[]
+  tagCleanupOps: TokenTagUpdateOp[]
+} {
+  const visitedDeleted = new Set<string>()
+  const queue: string[] = []
+  for (const id of initialDeleteIds) {
+    if (id && !visitedDeleted.has(id)) {
+      visitedDeleted.add(id)
+      queue.push(id)
+    }
+  }
+
+  if (queue.length === 0) {
+    return { nextStore: storeData, deletedIds: [], tagCleanupOps: [] }
+  }
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    schemaById.set(sc.id, sc)
+  }
+
+  const hadRefsBefore = new Set<string>()
+  for (const st of storeData.structs || []) {
+    const hasAny = Object.values(st.parts || {}).some(
+      (val) => normalizePartRefs(val).length > 0
+    )
+    if (hasAny) hadRefsBefore.add(st.id)
+  }
+
+  let workingStructs = (storeData.structs || []).map((st) => ({
+    ...st,
+    parts: { ...(st.parts || {}) }
+  }))
+
+  while (queue.length > 0) {
+    queue.length = 0
+    const surviving = workingStructs.filter((st) => !visitedDeleted.has(st.id))
+
+    for (const st of surviving) {
+      const schema = schemaById.get(st.schemaId) || null
+      let refRemoved = false
+
+      for (const [key, val] of Object.entries(st.parts || {})) {
+        const field = schema?.fields.find((f) => f.key === key)
+        if (field && (field.targetType || "token") !== "struct") continue
+
+        const refs = normalizePartRefs(val)
+        if (!refs.some((r) => !!r.structId)) continue
+
+        const filtered = refs.filter((r) => !r.structId || !visitedDeleted.has(r.structId))
+        if (filtered.length !== refs.length) {
+          refRemoved = true
+          const isMultiple = field ? !!field.multiple : Array.isArray(val)
+          st.parts[key] = isMultiple ? filtered : filtered[0] || null
+        }
+      }
+
+      if (refRemoved) {
+        st.updatedAt = Date.now()
+        const remainingCount = Object.values(st.parts || {}).reduce(
+          (sum, v) => sum + normalizePartRefs(v).length,
+          0
+        )
+        if (
+          remainingCount === 0 &&
+          hadRefsBefore.has(st.id) &&
+          !st.persistent &&
+          resolveEffectiveAutoDelete(st, schema) &&
+          !visitedDeleted.has(st.id)
+        ) {
+          visitedDeleted.add(st.id)
+          queue.push(st.id)
+        }
+      }
+    }
+
+    workingStructs = surviving
+  }
+
+  // 삭제된 구조체들이 소유하던 태그를 계산 (생존 오브젝트가 동일 태그를 여전히 부여 중이면 유지)
+  const collectTagsByToken = (list: BoardStructInstance[]): Map<string, Set<string>> => {
+    const map = new Map<string, Set<string>>()
+    for (const st of list) {
+      const tags = (st.tags || []).map(normalizeTagName).filter(Boolean)
+      if (tags.length === 0) continue
+      const schema = schemaById.get(st.schemaId)
+      const fields = schema ? schema.fields : []
+      for (const f of fields) {
+        if ((f.targetType || "token") !== "token") continue
+        for (const r of normalizePartRefs(st.parts?.[f.key])) {
+          if (!r.tokenId) continue
+          let set = map.get(r.tokenId)
+          if (!set) {
+            set = new Set<string>()
+            map.set(r.tokenId, set)
+          }
+          for (const tg of tags) set.add(tg)
+        }
+      }
+    }
+    return map
+  }
+
+  const prevTagMap = collectTagsByToken(storeData.structs || [])
+  const nextTagMap = collectTagsByToken(workingStructs)
+  const tagCleanupOps: TokenTagUpdateOp[] = []
+
+  for (const [tokenId, prevSet] of prevTagMap.entries()) {
+    const nextSet = nextTagMap.get(tokenId) || new Set<string>()
+    const tagsToRemove: string[] = []
+    for (const tg of prevSet) {
+      if (!nextSet.has(tg)) tagsToRemove.push(tg)
+    }
+    if (tagsToRemove.length > 0) {
+      tagCleanupOps.push({ tokenId, tagsToRemove })
+    }
+  }
+
+  return {
+    nextStore: {
+      ...storeData,
+      structs: workingStructs
+    },
+    deletedIds: Array.from(visitedDeleted),
+    tagCleanupOps
+  }
+}
+
+/**
+ * 현재 방 Redux 엔티티 사전(rawTokenIds: 숨김 토큰도 포함된 실제 생존 문서 ID 집합)을 기준으로
+ * 모든 소속 요소를 잃은 autoDeleteWhenEmpty 대상 구조체 ID 목록을 산출합니다.
+ * - persistent === true 인 순수 roomMarker 오브젝트는 장면 전환 보호를 위해 삭제 대상에서 제외합니다.
+ */
+export function collectEmptyAutoDeleteStructIds(
+  storeData: BoardStructStoreData,
+  existingRawTokenIds: Set<string>
+): string[] {
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    schemaById.set(sc.id, sc)
+  }
+  const existingStructIds = new Set<string>((storeData.structs || []).map((s) => s.id))
+  const emptyIds: string[] = []
+
+  for (const st of storeData.structs || []) {
+    const schema = schemaById.get(st.schemaId) || null
+    if (!resolveEffectiveAutoDelete(st, schema)) continue
+
+    const allRefs: BoardStructPartRef[] = []
+    if (schema) {
+      for (const f of schema.fields) {
+        allRefs.push(...normalizePartRefs(st.parts?.[f.key]))
+      }
+    } else {
+      for (const val of Object.values(st.parts || {})) {
+        allRefs.push(...normalizePartRefs(val))
+      }
+    }
+
+    // 애초에 바인딩된 요소가 0개인 빈 초안 구조체는 자동 삭제하지 않음
+    if (allRefs.length === 0) continue
+
+    const tokenRefs = allRefs.filter((r) => !!r.tokenId)
+    const structRefs = allRefs.filter((r) => !!r.structId)
+
+    // 마커만으로 구성된 오브젝트인데 persistent(영구 보존)가 켜져 있으면 장면 전환으로 마커가 사라져도 보존
+    const isMarkerOnly =
+      tokenRefs.length > 0 &&
+      structRefs.length === 0 &&
+      tokenRefs.every((r) => r.tokenType === "roomMarker")
+    if (isMarkerOnly && st.persistent === true) {
+      continue
+    }
+
+    const hasAnyAliveToken = tokenRefs.some(
+      (r) => !!r.tokenId && existingRawTokenIds.has(r.tokenId)
+    )
+    const hasAnyAliveStruct = structRefs.some(
+      (r) => !!r.structId && existingStructIds.has(r.structId)
+    )
+
+    if (!hasAnyAliveToken && !hasAnyAliveStruct) {
+      emptyIds.push(st.id)
+    }
+  }
+
+  return emptyIds
 }
 
 function createDefaultStore(): BoardStructStoreData {
@@ -355,10 +604,11 @@ export const structs = {
       const parsed = JSON.parse(stripped) as Partial<BoardStructStoreData>
       return {
         version: typeof parsed.version === "number" ? parsed.version : 1,
-        schemas:
+        schemas: ensureBuiltinSchemas(
           Array.isArray(parsed.schemas) && parsed.schemas.length > 0
             ? parsed.schemas
-            : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
+            : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS))
+        ),
         structs: Array.isArray(parsed.structs) ? parsed.structs : [],
         registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : [],
         templates: Array.isArray(parsed.templates) ? parsed.templates : []
@@ -486,12 +736,14 @@ export const structs = {
     for (const st of storeData.structs) {
       const schema = schemaById.get(st.schemaId) || null
       if (!schema) continue
+      const kind = resolveStructKind(st, schema)
+      const isAttach = !!EXTENSION_OBJECT_META_MAP[kind]?.isAttachment
       for (const field of schema.fields) {
         if ((field.targetType || "token") !== "token") continue
         const refs = normalizePartRefs(st.parts?.[field.key])
         for (const r of refs) {
           if (!r.tokenId) continue
-          if (!tokenOwnerMap.has(r.tokenId)) {
+          if (!isAttach && !tokenOwnerMap.has(r.tokenId)) {
             tokenOwnerMap.set(r.tokenId, { struct: st, schema, field })
           }
           if (field.isContainer) {
@@ -503,10 +755,13 @@ export const structs = {
 
     const computeChildrenForContainer = (
       containerToken: BoardToken,
-      field: StructFieldDef
+      field: StructFieldDef,
+      st: BoardStructInstance
     ): BoardToken[] => {
+      const effectiveAllowed =
+        st.allowedChildTypes !== undefined ? st.allowedChildTypes : field.allowedTypes
       const allowedSet =
-        field.allowedTypes !== undefined ? new Set<BoardTokenType>(field.allowedTypes) : null
+        effectiveAllowed !== undefined ? new Set<BoardTokenType>(effectiveAllowed) : null
       return visibleTokens
         .filter((cand) => {
           if (cand.id === containerToken.id) return false
@@ -608,7 +863,9 @@ export const structs = {
               continue
             }
 
-            const children = field.isContainer ? computeChildrenForContainer(liveToken, field) : []
+            const children = field.isContainer
+              ? computeChildrenForContainer(liveToken, field, st)
+              : []
             const childStructs = field.isContainer ? computeChildStructs(children, field) : []
             resolvedItems.push({
               status: "active",
@@ -1440,6 +1697,87 @@ export const structs = {
       structId: newStruct.id,
       createdTokenIds,
       linkedTokenIds
+    }
+  },
+
+  /**
+   * 특정 보드 토큰(item / marker / character / deck / dice)을 소유하거나 부착 중인 확장 오브젝트 목록을 반환합니다.
+   */
+  findOwnerObjectsOfToken: (tokenId: string): TokenOwnerObjectHit[] => {
+    if (!tokenId) return []
+    const storeData = structs.loadStore()
+    const schemaById = new Map<string, BoardStructSchema>()
+    for (const sc of storeData.schemas || []) {
+      schemaById.set(sc.id, sc)
+    }
+
+    const hits: TokenOwnerObjectHit[] = []
+    for (const st of storeData.structs || []) {
+      const schema = schemaById.get(st.schemaId) || null
+      const kind = resolveStructKind(st, schema)
+      const fields = schema ? schema.fields : []
+      for (const field of fields) {
+        if ((field.targetType || "token") !== "token") continue
+        const refs = normalizePartRefs(st.parts?.[field.key])
+        if (refs.some((r) => r.tokenId === tokenId)) {
+          hits.push({
+            structId: st.id,
+            name: st.name,
+            kind,
+            schemaId: st.schemaId,
+            fieldKey: field.key,
+            isContainer: !!field.isContainer
+          })
+          break
+        }
+      }
+    }
+    return hits
+  },
+
+  /**
+   * 확장 오브젝트를 삭제(연결만 해제 또는 소속 토큰까지 함께 삭제)하고 댕글링 포인터 및 구조체 태그를 정리합니다.
+   */
+  deleteStructWithMode: async (
+    structId: string,
+    mode: "unlink_only" | "delete_tokens" = "unlink_only"
+  ): Promise<{ deletedStructIds: string[]; deletedTokenCount: number }> => {
+    const storeData = structs.loadStore()
+    const target = storeData.structs.find((s) => s.id === structId)
+    if (!target) {
+      return { deletedStructIds: [], deletedTokenCount: 0 }
+    }
+
+    const ownedTokenIds = structs.getStructOwnedTokenIds(structId, storeData)
+    const { nextStore, deletedIds, tagCleanupOps } = purgeDeletedStructsAndRefs(storeData, [
+      structId
+    ])
+
+    await structs.saveStore(nextStore)
+
+    let deletedTokenCount = 0
+    if (mode === "delete_tokens" && ownedTokenIds.length > 0) {
+      for (const tid of ownedTokenIds) {
+        const raw = tokens.getById(tid)
+        if (!raw) continue
+        try {
+          if (raw._type === "roomCharacter") {
+            await characters.delete(tid)
+          } else {
+            await tokens.delete(tid)
+          }
+          deletedTokenCount++
+        } catch (err) {
+          console.warn(`[MBH Structs] 소속 토큰 삭제 실패(${tid}):`, err)
+        }
+      }
+    } else if (tagCleanupOps.length > 0) {
+      await structs.updateTokensTags(tagCleanupOps)
+    }
+
+    return {
+      deletedStructIds: deletedIds,
+      deletedTokenCount
     }
   },
 
