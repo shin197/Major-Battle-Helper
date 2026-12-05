@@ -365,7 +365,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 checked={groupSyncMove}
                 onChange={(e) => setGroupSyncMove(e.target.checked)}
               />
-              <span>{"\u{1F517}"} 연동 이동</span>
+              <span>{"\u{1F6D7}"} 연동 이동</span>
             </label>
           </div>
 
@@ -665,12 +665,12 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   spawnNewPanel:
                     containerSourceMode === "spawn_new"
                       ? {
-                          type: newPanelType,
-                          width: newPanelW,
-                          height: newPanelH,
-                          x: newPanelX,
-                          y: newPanelY
-                        }
+                        type: newPanelType,
+                        width: newPanelW,
+                        height: newPanelH,
+                        x: newPanelX,
+                        y: newPanelY
+                      }
                       : undefined,
                   autoArrangeOnDrop: true,
                   offsetTop: containerOffsetTop
@@ -893,12 +893,12 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   spawnNewSticker:
                     overlaySourceMode === "spawn_new"
                       ? {
-                          type: overlaySpawnType,
-                          width: overlaySpawnW,
-                          height: overlaySpawnH,
-                          x: overlaySpawnX,
-                          y: overlaySpawnY
-                        }
+                        type: overlaySpawnType,
+                        width: overlaySpawnW,
+                        height: overlaySpawnH,
+                        x: overlaySpawnX,
+                        y: overlaySpawnY
+                      }
                       : undefined,
                   targetTagFilter: parseTagInputList(overlayTagFilterInput),
                   targetLabelFilter: overlayLabelFilter.trim(),
@@ -1099,11 +1099,11 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   spawnNewPanel:
                     ftSourceMode === "spawn_new"
                       ? {
-                          width: ftSpawnW,
-                          height: ftSpawnH,
-                          x: ftSpawnX,
-                          y: ftSpawnY
-                        }
+                        width: ftSpawnW,
+                        height: ftSpawnH,
+                        x: ftSpawnX,
+                        y: ftSpawnY
+                      }
                       : undefined,
                   initialText: ftInitialText,
                   editableByAnyone: ftEditableByAnyone

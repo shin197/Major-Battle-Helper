@@ -168,7 +168,7 @@ export function GroupEditorPanel(props: SpecializedObjectEditorProps) {
               }))
             }
           />
-          <span>{"\u{1F517}"} 연동 이동</span>
+          <span>{"\u{1F6D7}"} 연동 이동</span>
         </label>
 
         <button

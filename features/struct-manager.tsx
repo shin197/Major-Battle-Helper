@@ -563,7 +563,7 @@ export async function quickGroupFromSelection(
                 )
               }
               await ccf.structs.saveStore(updatedData)
-              showToast(`\u{1F517} '${existingGroup.name}'의 단체 이동을 활성화했습니다.`)
+              showToast(`\u{1F6D7} '${existingGroup.name}'의 단체 이동을 활성화했습니다.`)
             } else {
               showToast(`\u{2139}\u{FE0F} 이미 '${existingGroup.name}' 그룹으로 묶여 있습니다.`)
             }
@@ -615,7 +615,7 @@ export async function quickGroupFromSelection(
 
     await ccf.structs.saveStore(nextData)
     showToast(
-      `\u{1F517} '${newStruct.name}' 그룹으로 묶었습니다. (토큰 ${matchedTokens.length}개)`
+      `\u{1F6D7} '${newStruct.name}' 그룹으로 묶었습니다. (토큰 ${matchedTokens.length}개)`
     )
   } catch (err: any) {
     console.error("[MBH Structs] 그룹으로 묶기 실패:", err)
@@ -1910,7 +1910,7 @@ function StructManagerApp() {
     setSelectedStructId(newStruct.id)
     await persistStore(
       nextData,
-      `\u{1F517} '${newStruct.name}' 그룹이 생성되었습니다. (토큰 ${params.tokens.length}개)`
+      `\u{1F6D7} '${newStruct.name}' 그룹이 생성되었습니다. (토큰 ${params.tokens.length}개)`
     )
   }
 
@@ -2180,7 +2180,7 @@ function StructManagerApp() {
     setIsCreatingExtObject(false)
     setCreatorPreselectedTokens([])
     setSelectedStructId(newStruct.id)
-    await persistStore(nextData, `\u{2728} '${newStruct.name}' 스티커가 생성되었습니다.`)
+    await persistStore(nextData, `\u{1F516} '${newStruct.name}' 스티커가 생성되었습니다.`)
   }
 
   const handleQuickCreateFloatingText = async (params: {
@@ -3468,7 +3468,7 @@ function StructManagerApp() {
                     onChange={(e) => setRegSyncMovement(e.target.checked)}
                   />
                   <span>
-                    <b>{"\u{1F517}"} 구조체 전체 연동 이동</b>{" "}
+                    <b>{"\u{1F6D7}"} 구조체 전체 연동 이동</b>{" "}
                     <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
                       — 소속 토큰 중 하나를 이동하면(다른 플레이어 포함) 전체가 함께 이동합니다.
                     </span>
@@ -3791,7 +3791,7 @@ function StructManagerApp() {
                       { key: "ALL", label: `전체 (${storeData.structs.length})` },
                       {
                         key: "group",
-                        label: `\u{1F517} 그룹 (${storeData.structs.filter((s) => {
+                        label: `\u{1F6D7} 그룹 (${storeData.structs.filter((s) => {
                           const sc = storeData.schemas.find((x) => x.id === s.schemaId)
                           return resolveStructKind(s, sc) === "group"
                         }).length

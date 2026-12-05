@@ -147,7 +147,6 @@ export const notes = {
       const docRef = await fsTools.addDoc(fsTools.collection(db, "rooms", roomId, "notes"), {
         name: trimmedName,
         text,
-        secret: options?.secret ?? true,
         owner: uid,
         createdAt: now,
         updatedAt: now

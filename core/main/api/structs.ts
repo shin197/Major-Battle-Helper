@@ -809,7 +809,6 @@ export const structs = {
       await fsTools.addDoc(fsTools.collection(db, "rooms", roomId, "notes"), {
         name: STRUCT_NOTE_NAME,
         text: payloadText,
-        secret: true,
         owner: uid,
         createdAt: Date.now(),
         updatedAt: Date.now()

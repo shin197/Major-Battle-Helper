@@ -323,8 +323,8 @@ function migrateLegacyV1Scoreboard(rawSb: any): ScoreboardState {
   const sharedSet = new Set<string>(
     Array.isArray(rawSb.sharedStatuses)
       ? rawSb.sharedStatuses
-          .map((s: any) => String(s?.label || "").trim())
-          .filter(Boolean)
+        .map((s: any) => String(s?.label || "").trim())
+        .filter(Boolean)
       : []
   )
 
@@ -345,8 +345,8 @@ function migrateLegacyV1Scoreboard(rawSb: any): ScoreboardState {
       const modeSpecific = new Set<string>(
         Array.isArray(m?.statuses)
           ? m.statuses
-              .map((s: any) => String(s?.label || "").trim())
-              .filter(Boolean)
+            .map((s: any) => String(s?.label || "").trim())
+            .filter(Boolean)
           : []
       )
 
@@ -409,9 +409,9 @@ function normalizeCombatQueueItem(raw: any): CombatQueueItem | null {
   const createdAt = toFiniteNumber(raw.createdAt, Date.now())
   const targetNames = Array.isArray(raw.targetNames)
     ? raw.targetNames
-        .filter((t: unknown): t is string => typeof t === "string")
-        .map((t: string) => t.trim())
-        .filter(Boolean)
+      .filter((t: unknown): t is string => typeof t === "string")
+      .map((t: string) => t.trim())
+      .filter(Boolean)
     : []
 
   if (raw.kind === "effect") {
@@ -441,9 +441,9 @@ function normalizeCombatQueueItem(raw: any): CombatQueueItem | null {
     )
     const damageTags = Array.isArray(raw.damageTags)
       ? raw.damageTags
-          .filter((t: unknown): t is string => typeof t === "string")
-          .map((t: string) => t.trim())
-          .filter(Boolean)
+        .filter((t: unknown): t is string => typeof t === "string")
+        .map((t: string) => t.trim())
+        .filter(Boolean)
       : []
 
     return {
@@ -514,7 +514,7 @@ function normalizeCombatState(rawCombat: any): CombatState {
     currentFaction,
     currentUnitId:
       typeof rawCombat.currentUnitId === "string" &&
-      rawCombat.currentUnitId.trim()
+        rawCombat.currentUnitId.trim()
         ? rawCombat.currentUnitId.trim()
         : null,
     unitStates,
@@ -536,13 +536,13 @@ export function normalizeMajorRoomState(
   const normalizedCombat = normalizeCombatState(raw.combat)
   const favoriteBuffs = Array.isArray(raw.favoriteBuffs)
     ? Array.from(
-        new Set(
-          raw.favoriteBuffs
-            .filter((item: unknown): item is string => typeof item === "string")
-            .map((s: string) => s.trim())
-            .filter(Boolean)
-        )
+      new Set(
+        raw.favoriteBuffs
+          .filter((item: unknown): item is string => typeof item === "string")
+          .map((s: string) => s.trim())
+          .filter(Boolean)
       )
+    )
     : []
 
   // 구버전(sharedStatuses 존재 및 variables 부재) 자동 마이그레이션
@@ -720,7 +720,7 @@ export async function loadMajorRoomState(options?: {
 
 function enqueueOperation<T>(task: () => Promise<T>): Promise<T> {
   const next = operationQueue.then(task, task)
-  operationQueue = next.catch(() => {})
+  operationQueue = next.catch(() => { })
   return next
 }
 
@@ -732,7 +732,7 @@ async function writeMajorStateNoteNow(state: MajorRoomState): Promise<void> {
     updatedAt: Date.now()
   })
   const payloadText = JSON.stringify(normalized, null, 2)
-  await ccf.notes.upsert(MAJOR_STATE_NOTE_NAME, payloadText, { secret: true })
+  await ccf.notes.upsert(MAJOR_STATE_NOTE_NAME, payloadText)
   cachedState = cloneJson(normalized)
 }
 
@@ -908,5 +908,5 @@ export function registerMajorRoomStateUndoHook(): void {
     }
   })
 
-  void loadMajorRoomState().catch(() => {})
+  void loadMajorRoomState().catch(() => { })
 }

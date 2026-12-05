@@ -324,7 +324,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
         if (primary.isContainer) {
           items.push(
-            createBtn("\u{2728} 내부 토큰 정렬", async () => {
+            createBtn("\u{1F9F2} 내부 토큰 정렬", async () => {
               try {
                 const res = await ccf.structs.arrangeContainer(primary.structId, primary.fieldKey)
                 if (res.arrangedCount === 0 && res.overflowCount === 0) {
@@ -332,7 +332,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
                 } else {
                   const overflowText = res.overflowCount > 0 ? ` · 초과 ${res.overflowCount}개` : ""
                   showToast(
-                    `\u{2728} ${res.arrangedCount}개 토큰 정렬 완료 (${res.quantizedAngle}°)${overflowText}`
+                    `\u{1F9F2} ${res.arrangedCount}개 토큰 정렬 완료 (${res.quantizedAngle}°)${overflowText}`
                   )
                 }
               } catch (err: any) {
@@ -431,7 +431,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
             },
             {
               kind: "item",
-              label: "\u{2728} 스티커",
+              label: "\u{1F516} 스티커",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
             }
           ]
@@ -459,7 +459,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
             },
             {
               kind: "item",
-              label: "\u{2728} 스티커",
+              label: "\u{1F516} 스티커",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
             }
           ]
@@ -688,7 +688,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
     if (canGroup) {
       ul.append(
-        createBtn("\u{1F517} 그룹으로 묶기", async () => {
+        createBtn("\u{1F6D7} 그룹으로 묶기", async () => {
           await quickGroupFromSelection(selectedObjects)
         })
       )

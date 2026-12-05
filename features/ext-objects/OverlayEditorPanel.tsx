@@ -109,18 +109,18 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
               ...(s.parts || {}),
               target: tgt
                 ? {
-                    tokenId: tgt.id,
-                    tokenType: tgt.type,
-                    lastLabel: tokenDisplayName(tgt),
-                    lastImageUrl: tgt.imageUrl
-                  }
+                  tokenId: tgt.id,
+                  tokenType: tgt.type,
+                  lastLabel: tokenDisplayName(tgt),
+                  lastImageUrl: tgt.imageUrl
+                }
                 : { tokenId: nextTargetId, tokenType: stickerType }
             },
             updatedAt: Date.now()
           }),
           true
         )
-        showToast(`\u{2728} '${tgt ? tokenDisplayName(tgt) : "타겟"}'에 부착했습니다.`)
+        showToast(`\u{1F516} '${tgt ? tokenDisplayName(tgt) : "타겟"}'에 부착했습니다.`)
       } else {
         onUpdateDraft(
           (s) => ({
