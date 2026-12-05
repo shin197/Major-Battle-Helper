@@ -395,9 +395,9 @@ const MODAL_CSS = `
 .mb-st-close{background:none;border:none;color:#9ca3af;font-size:20px;cursor:pointer;padding:2px 6px;border-radius:6px}
 .mb-st-close:hover{background:rgba(255,255,255,.08);color:#fff}
 .mb-st-body{flex:1;display:flex;min-height:0;min-width:0;overflow:hidden}
-.mb-st-sidebar{width:265px;flex-shrink:0;background:#14171e;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;padding:12px;gap:8px;overflow-y:auto;overflow-x:hidden}
+.mb-st-sidebar{width:265px;flex-shrink:0;background:#14171e;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;padding:12px;gap:8px;overflow-y:scroll;overflow-x:hidden}
 .mb-st-main{flex:1;min-width:0;padding:16px 20px;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:14px}
-.mb-st-list-item{display:flex;flex-direction:column;gap:3px;padding:9px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);cursor:pointer;text-align:left;color:#e5e7eb;width:100%;max-width:100%;min-width:0;overflow:hidden}
+.mb-st-list-item{display:flex;flex-direction:column;gap:3px;padding:9px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);cursor:pointer;text-align:left;color:#e5e7eb;width:100%;max-width:100%;min-width:0}
 .mb-st-list-item:hover{background:rgba(255,255,255,.06)}
 .mb-st-list-item.active{background:rgba(59,130,246,.16);border-color:rgba(59,130,246,.5)}
 .mb-st-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:7px 12px;border-radius:7px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid rgba(255,255,255,.12);background:#252a35;color:#e5e7eb;transition:background .15s;flex-shrink:0}
@@ -2016,9 +2016,9 @@ function StructManagerApp() {
 
     const strippedStructs = claimedId
       ? filterSurvivingStructsAfterStrip(
-          stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
-          storeData.schemas
-        )
+        stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+        storeData.schemas
+      )
       : storeData.structs
 
     const overrides: Record<string, ContainerLayoutConfig> | undefined =
@@ -2148,9 +2148,9 @@ function StructManagerApp() {
 
     const strippedStructs = claimedId
       ? filterSurvivingStructsAfterStrip(
-          stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
-          storeData.schemas
-        )
+        stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+        storeData.schemas
+      )
       : storeData.structs
 
     const newStruct: BoardStructInstance = {
@@ -2286,9 +2286,9 @@ function StructManagerApp() {
 
     const strippedStructs = claimedId
       ? filterSurvivingStructsAfterStrip(
-          stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
-          storeData.schemas
-        )
+        stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+        storeData.schemas
+      )
       : storeData.structs
 
     const newStruct: BoardStructInstance = {
@@ -3218,1152 +3218,3339 @@ function StructManagerApp() {
         style={{ display: pickerTarget || isImagePicking ? "none" : "flex" }}
         onClick={(e) => e.target === e.currentTarget && setIsOpen(false)}
       >
-      <div id="mb-struct-dialog">
-        {/* Header */}
-        <div className="mb-st-header">
-          <div style={{ display: "flex", alignItems: "center" }}>
-            <div className="mb-st-title">
-              <span dangerouslySetInnerHTML={{ __html: PUZZLE_SVG }} style={{ display: "flex" }} />
-              <span>
-                {viewMode === "register"
-                  ? "선택한 토큰으로 커스텀 구조체 등록"
-                  : viewMode === "batch-tags"
-                    ? "선택한 토큰 태그 일괄 추가 / 제거"
-                    : "확장 오브젝트 & 보드 관리"}
-              </span>
-            </div>
-
-            {viewMode === "manager" && (
-              <div className="mb-st-tabs">
-                <button
-                  className={`mb-st-tab ${activeTab === "structs" ? "active" : ""}`}
-                  onClick={() => setActiveTab("structs")}
-                >
-                  {"\u{1F9E9}"} 확장 오브젝트 ({storeData.structs.length})
-                </button>
-                <button
-                  className={`mb-st-tab ${activeTab === "templates" ? "active" : ""}`}
-                  onClick={() => {
-                    setIsCreatingExtObject(false)
-                    setActiveTab("templates")
-                  }}
-                >
-                  {"\u{1F4E6}"} 템플릿 ({templatesList.length})
-                </button>
-                <button
-                  className={`mb-st-tab ${activeTab === "tags" ? "active" : ""}`}
-                  onClick={() => {
-                    setIsCreatingExtObject(false)
-                    setActiveTab("tags")
-                  }}
-                >
-                  {"\u{1F3F7}\u{FE0F}"} 태그 관리 ({allTagNames.length})
-                </button>
-                <button
-                  className={`mb-st-tab ${activeTab === "schemas" ? "active" : ""}`}
-                  onClick={() => {
-                    setIsCreatingExtObject(false)
-                    setActiveTab("schemas")
-                  }}
-                >
-                  {"\u{2699}\u{FE0F}"} 커스텀 스키마 ({storeData.schemas.filter((s) => !isLockedSchema(s.id)).length})
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button className="mb-st-close" onClick={() => setIsOpen(false)} title="닫기">
-            ×
-          </button>
-        </div>
-
-        {/* Body */}
-        {viewMode === "register" ? (
-          <div className="mb-st-body">
-            {/* 왼쪽: 선택된 토큰 목록 (드래그 가능 카드) */}
-            <div className="mb-st-sidebar" style={{ width: "270px" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8", marginBottom: "2px" }}>
-                선택된 토큰 ({regTokens.length}개)
-              </div>
-              <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>
-                카드를 드래그해 오른쪽 슬롯에 놓으세요.
-              </div>
-              {regTokens.length === 0 ? (
-                <div style={{ fontSize: "12px", color: "#64748b" }}>
-                  선택된 토큰 정보를 불러오지 못했습니다.
-                </div>
-              ) : (
-                regTokens.map((t) => {
-                  const assignedField = activeRegSchema?.fields.find((f) =>
-                    normalizePartRefs(regParts[f.key]).some((r) => r.tokenId === t.id)
-                  )
-                  const isDragging = dragState?.active && dragState.token.id === t.id
-                  return (
-                    <div
-                      key={t.id}
-                      draggable={false}
-                      onPointerDown={(e) => {
-                        if (e.button !== 0) return
-                        e.preventDefault()
-                        e.stopPropagation()
-                        const initial: PointerDragState = {
-                          token: t,
-                          startX: e.clientX,
-                          startY: e.clientY,
-                          x: e.clientX,
-                          y: e.clientY,
-                          active: false
-                        }
-                        dragStateRef.current = initial
-                        setDragState(initial)
-                      }}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 9px",
-                        borderRadius: "8px",
-                        cursor: isDragging ? "grabbing" : "grab",
-                        userSelect: "none",
-                        touchAction: "none",
-                        opacity: isDragging ? 0.45 : 1,
-                        background: assignedField
-                          ? "rgba(59,130,246,.12)"
-                          : "rgba(255,255,255,.04)",
-                        border: assignedField
-                          ? "1px solid rgba(59,130,246,.45)"
-                          : "1px solid rgba(255,255,255,.09)",
-                        transition: "opacity .12s, background .12s, border-color .12s"
-                      }}
-                    >
-                      <span style={{ color: "#64748b", fontSize: "13px" }}>⋮⋮</span>
-                      {t.imageUrl ? (
-                        <img className="mb-st-thumb" src={t.imageUrl} alt="" draggable={false} />
-                      ) : (
-                        <div className="mb-st-thumb" />
-                      )}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: "12.5px",
-                            fontWeight: 600,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap"
-                          }}
-                        >
-                          {tokenDisplayName(t)}
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            marginTop: "3px",
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <span
-                            className="mb-st-badge"
-                            style={{ color: TOKEN_TYPE_COLORS[t.type] }}
-                          >
-                            {TOKEN_TYPE_LABELS[t.type]}
-                          </span>
-                          {(() => {
-                            const existingOwner = tokenOwnerMap.get(t.id)
-                            if (!existingOwner) return null
-                            return (
-                              <span
-                                className="mb-st-badge mb-st-badge-warn"
-                                title={`이미 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.`}
-                              >
-                                소속: {existingOwner.struct.name}
-                              </span>
-                            )
-                          })()}
-                          {assignedField && (
-                            <span
-                              className="mb-st-badge"
-                              style={{ background: "rgba(59,130,246,.25)", color: "#bfdbfe" }}
-                            >
-                              → {assignedField.label}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })
-              )}
-            </div>
-
-            {/* 오른쪽: 스키마 선택 및 드롭 슬롯 매핑 */}
-            <div className="mb-st-main">
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "5px" }}>
-                    구조체 이름
-                  </label>
-                  <input
-                    className="mb-st-input"
-                    style={{ width: "100%" }}
-                    value={regName}
-                    onChange={(e) => setRegName(e.target.value)}
-                    placeholder="예: 메튜"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "5px" }}>
-                    적용할 스키마
-                  </label>
-                  <select
-                    className="mb-st-select"
-                    style={{ width: "100%" }}
-                    value={regSchemaId}
-                    onChange={(e) => {
-                      const nextId = e.target.value
-                      setRegSchemaId(nextId)
-                      const sc = storeData.schemas.find((s) => s.id === nextId)
-                      if (sc) {
-                        setRegSyncMovement(!!sc.defaultSyncMovement)
-                        setRegParts(
-                          autoMapTokensToSchema(
-                            regTokens,
-                            sc,
-                            storeData.structs,
-                            storeData.schemas
-                          )
-                        )
-                      }
-                    }}
-                  >
-                    {storeData.schemas.map((sc) => (
-                      <option key={sc.id} value={sc.id}>
-                        {sc.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  padding: "8px 11px",
-                  borderRadius: "8px",
-                  cursor: "pointer",
-                  background: regSyncMovement ? "rgba(52,211,153,.09)" : "rgba(255,255,255,.03)",
-                  border: regSyncMovement
-                    ? "1px solid rgba(52,211,153,.35)"
-                    : "1px solid rgba(255,255,255,.08)",
-                  fontSize: "12.5px",
-                  color: "#e5e7eb"
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={regSyncMovement}
-                  onChange={(e) => setRegSyncMovement(e.target.checked)}
-                />
+        <div id="mb-struct-dialog">
+          {/* Header */}
+          <div className="mb-st-header">
+            <div style={{ display: "flex", alignItems: "center" }}>
+              <div className="mb-st-title">
+                <span dangerouslySetInnerHTML={{ __html: PUZZLE_SVG }} style={{ display: "flex" }} />
                 <span>
-                  <b>{"\u{1F517}"} 구조체 전체 연동 이동</b>{" "}
-                  <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
-                    — 소속 토큰 중 하나를 이동하면(다른 플레이어 포함) 전체가 함께 이동합니다.
-                  </span>
+                  {viewMode === "register"
+                    ? "선택한 토큰으로 커스텀 구조체 등록"
+                    : viewMode === "batch-tags"
+                      ? "선택한 토큰 태그 일괄 추가 / 제거"
+                      : "확장 오브젝트 & 보드 관리"}
                 </span>
-              </label>
-
-              <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#cbd5e1", marginTop: "4px" }}>
-                파츠별 슬롯 (왼쪽 토큰 카드를 드래그하여 슬롯에 놓거나 구조체를 선택하세요)
               </div>
 
-              {activeRegSchema?.fields.map((field) => {
-                const targetType = field.targetType || "token"
-                const currentRefs = normalizePartRefs(regParts[field.key])
-                const isDragOver = targetType === "token" && dragOverFieldKey === field.key
-
-                // 구조체 참조 필드인 경우 후보 구조체 목록
-                const eligibleStructs =
-                  targetType === "struct"
-                    ? storeData.structs.filter(
-                      (st) => !field.targetSchemaId || st.schemaId === field.targetSchemaId
-                    )
-                    : []
-
-                return (
-                  <div
-                    key={field.key}
-                    data-mb-drop-slot={targetType === "token" ? field.key : undefined}
-                    className="mb-st-card"
-                    style={{
-                      border: isDragOver
-                        ? "2px dashed #38bdf8"
-                        : "1px solid rgba(255,255,255,.08)",
-                      background: isDragOver ? "rgba(56,189,248,.14)" : "#20242e",
-                      transition: "border-color .12s, background .12s"
+              {viewMode === "manager" && (
+                <div className="mb-st-tabs">
+                  <button
+                    className={`mb-st-tab ${activeTab === "structs" ? "active" : ""}`}
+                    onClick={() => setActiveTab("structs")}
+                  >
+                    {"\u{1F9E9}"} 확장 오브젝트 ({storeData.structs.length})
+                  </button>
+                  <button
+                    className={`mb-st-tab ${activeTab === "templates" ? "active" : ""}`}
+                    onClick={() => {
+                      setIsCreatingExtObject(false)
+                      setActiveTab("templates")
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px"
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                        <span style={{ fontWeight: 700, fontSize: "13.5px" }}>{field.label}</span>
-                        {targetType === "struct" ? (
-                          <span className="mb-st-badge" style={{ color: "#c084fc" }}>
-                            구조체 참조
-                          </span>
-                        ) : (
-                          field.isContainer && (
-                            <span className="mb-st-badge" style={{ color: "#86efac" }}>
-                              컨테이너
-                            </span>
-                          )
-                        )}
-                        {field.multiple && (
-                          <span className="mb-st-badge" style={{ color: "#38bdf8" }}>
-                            다중 파츠 ({currentRefs.length}개)
-                          </span>
-                        )}
-                      </div>
-
-                      {targetType === "token" && (
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          <button
-                            className="mb-st-btn mb-st-btn-pick"
-                            onClick={() =>
-                              setPickerTarget({
-                                label: `[${regName || "새 구조체"}]의 "${field.label}"`,
-                                onPick: (picked) => {
-                                  assignRegTokenToField(field.key, picked)
-                                  if (!regTokens.some((rt) => rt.id === picked.id)) {
-                                    setRegTokens((prev) => [...prev, picked])
-                                  }
-                                }
-                              })
-                            }
-                          >
-                            {"\u{1F3AF}"} {field.multiple ? "보드에서 추가" : "보드에서 선택"}
-                          </button>
-                          {currentRefs.length > 0 && (
-                            <button
-                              className="mb-st-btn"
-                              onClick={() =>
-                                setRegParts((prev) => ({
-                                  ...prev,
-                                  [field.key]: field.multiple ? [] : null
-                                }))
-                              }
-                            >
-                              비우기
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {targetType === "struct" ? (
-                      /* 구조체 참조 선택 UI */
-                      field.multiple ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                          <select
-                            className="mb-st-select"
-                            value=""
-                            onChange={(e) => {
-                              const pickedId = e.target.value
-                              if (!pickedId) return
-                              const targetSt = storeData.structs.find((s) => s.id === pickedId)
-                              if (!targetSt) return
-                              setRegParts((prev) => {
-                                const cur = normalizePartRefs(prev[field.key])
-                                if (cur.some((r) => r.structId === pickedId)) return prev
-                                return {
-                                  ...prev,
-                                  [field.key]: [...cur, toStructPartRef(targetSt)]
-                                }
-                              })
-                            }}
-                          >
-                            <option value="">+ 구조체 추가 선택...</option>
-                            {eligibleStructs
-                              .filter((st) => !currentRefs.some((r) => r.structId === st.id))
-                              .map((st) => {
-                                const sc = storeData.schemas.find((s) => s.id === st.schemaId)
-                                return (
-                                  <option key={st.id} value={st.id}>
-                                    [{sc?.name || "스키마"}] {st.name}
-                                  </option>
-                                )
-                              })}
-                          </select>
-                          {currentRefs.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                              {currentRefs.map((r) => {
-                                const st = storeData.structs.find((s) => s.id === r.structId)
-                                return (
-                                  <span
-                                    key={r.structId}
-                                    className="mb-st-badge"
-                                    style={{
-                                      padding: "4px 9px",
-                                      gap: "6px",
-                                      background: "rgba(192,132,252,.16)",
-                                      color: "#e9d5ff",
-                                      border: "1px solid rgba(192,132,252,.4)"
-                                    }}
-                                  >
-                                    <span>{"\u{1F9E9}"} {st?.name || r.lastLabel || r.structId}</span>
-                                    <button
-                                      style={{
-                                        background: "none",
-                                        border: "none",
-                                        color: "#fca5a5",
-                                        cursor: "pointer",
-                                        padding: 0,
-                                        fontSize: "12px"
-                                      }}
-                                      onClick={() =>
-                                        setRegParts((prev) => ({
-                                          ...prev,
-                                          [field.key]: normalizePartRefs(prev[field.key]).filter(
-                                            (x) => x.structId !== r.structId
-                                          )
-                                        }))
-                                      }
-                                    >
-                                      ×
-                                    </button>
-                                  </span>
-                                )
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <select
-                          className="mb-st-select"
-                          value={currentRefs[0]?.structId || ""}
-                          onChange={(e) => {
-                            const pickedId = e.target.value
-                            const targetSt = storeData.structs.find((s) => s.id === pickedId)
-                            setRegParts((prev) => ({
-                              ...prev,
-                              [field.key]: targetSt ? toStructPartRef(targetSt) : null
-                            }))
-                          }}
-                        >
-                          <option value="">-- 연결할 구조체 선택 --</option>
-                          {eligibleStructs.map((st) => {
-                            const sc = storeData.schemas.find((s) => s.id === st.schemaId)
-                            return (
-                              <option key={st.id} value={st.id}>
-                                [{sc?.name || "스키마"}] {st.name}
-                              </option>
-                            )
-                          })}
-                        </select>
-                      )
-                    ) : /* 보드 토큰 드롭 슬롯 영역 */
-                      currentRefs.length > 0 ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                          {currentRefs.map((ref, rIdx) => {
-                            const tk =
-                              regTokens.find((t) => t.id === ref.tokenId) ||
-                              allTokens.find((t) => t.id === ref.tokenId) ||
-                              null
-                            return (
-                              <div
-                                key={ref.tokenId || rIdx}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "10px",
-                                  padding: "7px 10px",
-                                  borderRadius: "7px",
-                                  background: "rgba(15,23,42,.55)",
-                                  border: "1px solid rgba(59,130,246,.35)"
-                                }}
-                              >
-                                {tk?.imageUrl ? (
-                                  <img
-                                    className="mb-st-thumb"
-                                    src={tk.imageUrl}
-                                    alt=""
-                                    draggable={false}
-                                  />
-                                ) : (
-                                  <div className="mb-st-thumb" />
-                                )}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                    {tk && (
-                                      <span
-                                        className="mb-st-badge"
-                                        style={{ color: TOKEN_TYPE_COLORS[tk.type] }}
-                                      >
-                                        {TOKEN_TYPE_LABELS[tk.type]}
-                                      </span>
-                                    )}
-                                    <span style={{ fontWeight: 600, fontSize: "13px" }}>
-                                      {tk ? tokenDisplayName(tk) : ref.lastLabel || ref.tokenId}
-                                    </span>
-                                  </div>
-                                </div>
-                                {field.multiple && (
-                                  <button
-                                    className="mb-st-btn"
-                                    style={{ padding: "3px 8px", fontSize: "11px" }}
-                                    onClick={() =>
-                                      setRegParts((prev) => ({
-                                        ...prev,
-                                        [field.key]: normalizePartRefs(prev[field.key]).filter(
-                                          (x) => x.tokenId !== ref.tokenId
-                                        )
-                                      }))
-                                    }
-                                  >
-                                    제거
-                                  </button>
-                                )}
-                              </div>
-                            )
-                          })}
-                          <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                            {field.multiple
-                              ? "다른 카드를 이곳에 드롭하면 목록에 추가됩니다."
-                              : "다른 카드를 이곳에 드롭하면 교체됩니다."}
-                          </div>
-                        </div>
-                      ) : (
-                        <div
-                          style={{
-                            padding: "12px",
-                            borderRadius: "7px",
-                            border: "1.5px dashed rgba(255,255,255,.15)",
-                            background: "rgba(15,23,42,.35)",
-                            textAlign: "center",
-                            fontSize: "12px",
-                            color: isDragOver ? "#7dd3fc" : "#64748b"
-                          }}
-                        >
-                          {isDragOver
-                            ? "여기에 놓아 슬롯에 지정"
-                            : "왼쪽의 토큰 카드를 이곳으로 드래그해서 놓으세요"}
-                        </div>
-                      )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        ) : viewMode === "manager" && activeTab === "structs" ? (
-          /* ── 탭 1: 확장 오브젝트 관리 (종류별 전용 편집기 + 카탈로그 생성기) ── */
-          <div className="mb-st-body">
-            <div className="mb-st-sidebar">
-              <button
-                type="button"
-                className="mb-st-btn mb-st-btn-primary"
-                style={{
-                  width: "100%",
-                  justifyContent: "center",
-                  padding: "8px 10px",
-                  fontWeight: 700,
-                  fontSize: "12.5px"
-                }}
-                onClick={() => {
-                  setCreatorPreselectedTokens([])
-                  setIsCreatingExtObject(true)
-                }}
-              >
-                + 새 확장 오브젝트 만들기
-              </button>
-
-              {/* 종류별 빠른 필터 칩 */}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
-                {(
-                  [
-                    { key: "ALL", label: `전체 (${storeData.structs.length})` },
-                    {
-                      key: "group",
-                      label: `\u{1F517} 그룹 (${storeData.structs.filter((s) => {
-                        const sc = storeData.schemas.find((x) => x.id === s.schemaId)
-                        return resolveStructKind(s, sc) === "group"
-                      }).length
-                        })`
-                    },
-                    {
-                      key: "container",
-                      label: `\u{1F4E5} 트레이 (${storeData.structs.filter((s) => {
-                        const sc = storeData.schemas.find((x) => x.id === s.schemaId)
-                        return resolveStructKind(s, sc) === "container"
-                      }).length
-                        })`
-                    },
-                    {
-                      key: "overlay",
-                      label: `\u{2728} 스티커 (${storeData.structs.filter((s) => {
-                        const sc = storeData.schemas.find((x) => x.id === s.schemaId)
-                        return resolveStructKind(s, sc) === "overlay"
-                      }).length
-                        })`
-                    },
-                    {
-                      key: "floating_text",
-                      label: `\u{1F4AC} 라벨 (${storeData.structs.filter((s) => {
-                        const sc = storeData.schemas.find((x) => x.id === s.schemaId)
-                        return resolveStructKind(s, sc) === "floating_text"
-                      }).length
-                        })`
-                    },
-                    {
-                      key: "custom",
-                      label: `\u{2699}\u{FE0F} 커스텀 (${storeData.structs.filter((s) => {
-                        const sc = storeData.schemas.find((x) => x.id === s.schemaId)
-                        return resolveStructKind(s, sc) === "custom"
-                      }).length
-                        })`
-                    }
-                  ] as Array<{ key: "ALL" | ExtensionObjectKind; label: string }>
-                ).map((chip) => {
-                  const active = extKindFilter === chip.key
-                  return (
-                    <button
-                      key={chip.key}
-                      type="button"
-                      className="mb-st-btn"
-                      style={{
-                        padding: "3px 8px",
-                        fontSize: "11px",
-                        background: active ? "rgba(59,130,246,.22)" : "rgba(255,255,255,.03)",
-                        borderColor: active ? "#60a5fa" : "rgba(255,255,255,.1)",
-                        color: active ? "#bfdbfe" : "#94a3b8"
-                      }}
-                      onClick={() => setExtKindFilter(chip.key)}
-                    >
-                      {chip.label}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {storeData.structs.length > 0 && (
-                <input
-                  className="mb-st-input"
-                  style={{ width: "100%", padding: "5px 8px", fontSize: "11.5px" }}
-                  value={extSearchQuery}
-                  onChange={(e) => setExtSearchQuery(e.target.value)}
-                  placeholder="오브젝트 이름 검색..."
-                />
-              )}
-
-              {storeData.structs.length === 0 && (
-                <div
-                  style={{
-                    fontSize: "12px",
-                    color: "#94a3b8",
-                    padding: "10px 8px",
-                    lineHeight: 1.55,
-                    borderRadius: "8px",
-                    background: "rgba(255,255,255,.02)",
-                    border: "1px dashed rgba(255,255,255,.1)"
-                  }}
-                >
-                  등록된 확장 오브젝트가 없습니다.
-                  <br />
-                  위 <b>+ 새 확장 오브젝트 만들기</b>를 누르거나 보드에서 토큰을 우클릭해 바로 만들 수 있습니다.
+                    {"\u{1F4E6}"} 템플릿 ({templatesList.length})
+                  </button>
+                  <button
+                    className={`mb-st-tab ${activeTab === "tags" ? "active" : ""}`}
+                    onClick={() => {
+                      setIsCreatingExtObject(false)
+                      setActiveTab("tags")
+                    }}
+                  >
+                    {"\u{1F3F7}\u{FE0F}"} 태그 관리 ({allTagNames.length})
+                  </button>
+                  <button
+                    className={`mb-st-tab ${activeTab === "schemas" ? "active" : ""}`}
+                    onClick={() => {
+                      setIsCreatingExtObject(false)
+                      setActiveTab("schemas")
+                    }}
+                  >
+                    {"\u{2699}\u{FE0F}"} 커스텀 스키마 ({storeData.schemas.filter((s) => !isLockedSchema(s.id)).length})
+                  </button>
                 </div>
               )}
+            </div>
 
-              {/* 확장 오브젝트 카드 목록 */}
-              {(() => {
-                const q = extSearchQuery.trim().toLowerCase()
-                const filteredStructs = storeData.structs.filter((st) => {
-                  const sc = storeData.schemas.find((x) => x.id === st.schemaId)
-                  const kind = resolveStructKind(st, sc)
-                  if (extKindFilter !== "ALL" && kind !== extKindFilter) return false
-                  if (q && !st.name.toLowerCase().includes(q)) return false
-                  return true
-                })
+            <button className="mb-st-close" onClick={() => setIsOpen(false)} title="닫기">
+              ×
+            </button>
+          </div>
 
-                if (storeData.structs.length > 0 && filteredStructs.length === 0) {
-                  return (
-                    <div style={{ fontSize: "11.5px", color: "#64748b", padding: "6px 4px" }}>
-                      조건에 맞는 오브젝트가 없습니다.
-                    </div>
-                  )
-                }
-
-                return filteredStructs.map((st) => {
-                  const sc = storeData.schemas.find((x) => x.id === st.schemaId) || null
-                  const kind = resolveStructKind(st, sc)
-                  const meta = EXTENSION_OBJECT_META_MAP[kind] || EXTENSION_OBJECT_META_MAP.custom
-                  const resolved = resolvedMap[st.id]
-                  const memberTokens = getStructMemberTokens(st)
-                  const offsceneCount = resolved
-                    ? Object.values(resolved.parts).filter((p) => p.status === "offscene").length
-                    : 0
-                  const isActiveItem = !isCreatingExtObject && st.id === selectedStructId
-
-                  return (
-                    <div
-                      key={st.id}
-                      className={`mb-st-list-item ${isActiveItem ? "active" : ""}`}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        setIsCreatingExtObject(false)
-                        setSelectedStructId(st.id)
-                      }}
-                    >
+          {/* Body */}
+          {viewMode === "register" ? (
+            <div className="mb-st-body">
+              {/* 왼쪽: 선택된 토큰 목록 (드래그 가능 카드) */}
+              <div className="mb-st-sidebar" style={{ width: "270px" }}>
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8", marginBottom: "2px" }}>
+                  선택된 토큰 ({regTokens.length}개)
+                </div>
+                <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>
+                  카드를 드래그해 오른쪽 슬롯에 놓으세요.
+                </div>
+                {regTokens.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#64748b" }}>
+                    선택된 토큰 정보를 불러오지 못했습니다.
+                  </div>
+                ) : (
+                  regTokens.map((t) => {
+                    const assignedField = activeRegSchema?.fields.find((f) =>
+                      normalizePartRefs(regParts[f.key]).some((r) => r.tokenId === t.id)
+                    )
+                    const isDragging = dragState?.active && dragState.token.id === t.id
+                    return (
                       <div
+                        key={t.id}
+                        draggable={false}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const initial: PointerDragState = {
+                            token: t,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            x: e.clientX,
+                            y: e.clientY,
+                            active: false
+                          }
+                          dragStateRef.current = initial
+                          setDragState(initial)
+                        }}
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "6px"
+                          gap: "8px",
+                          padding: "8px 9px",
+                          borderRadius: "8px",
+                          cursor: isDragging ? "grabbing" : "grab",
+                          userSelect: "none",
+                          touchAction: "none",
+                          opacity: isDragging ? 0.45 : 1,
+                          background: assignedField
+                            ? "rgba(59,130,246,.12)"
+                            : "rgba(255,255,255,.04)",
+                          border: assignedField
+                            ? "1px solid rgba(59,130,246,.45)"
+                            : "1px solid rgba(255,255,255,.09)",
+                          transition: "opacity .12s, background .12s, border-color .12s"
                         }}
                       >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "5px",
-                            minWidth: 0
-                          }}
-                        >
-                          <span style={{ fontSize: "13.5px", flexShrink: 0 }}>{meta.icon}</span>
-                          <span
+                        <span style={{ color: "#64748b", fontSize: "13px" }}>⋮⋮</span>
+                        {t.imageUrl ? (
+                          <img className="mb-st-thumb" src={t.imageUrl} alt="" draggable={false} />
+                        ) : (
+                          <div className="mb-st-thumb" />
+                        )}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
                             style={{
-                              fontWeight: 700,
-                              fontSize: "13px",
+                              fontSize: "12.5px",
+                              fontWeight: 600,
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap"
                             }}
                           >
-                            {st.name}
-                          </span>
-                        </div>
-
-                        <div
-                          style={{ display: "flex", gap: "3px", flexShrink: 0 }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {memberTokens.length > 0 && (
-                            <button
-                              type="button"
-                              className="mb-st-btn"
-                              style={{ padding: "1px 5px", fontSize: "10.5px" }}
-                              title="보드에서 소속 토큰 선택하기"
-                              onClick={() =>
-                                void handleBulkManipulateTokens(memberTokens, "select", true)
-                              }
-                            >
-                              {"\u{1F3AF}"}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="mb-st-btn"
+                            {tokenDisplayName(t)}
+                          </div>
+                          <div
                             style={{
-                              padding: "1px 6px",
-                              fontSize: "10.5px",
-                              color: "#fde68a",
-                              borderColor: "rgba(251,191,36,.35)"
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              marginTop: "3px",
+                              flexWrap: "wrap"
                             }}
-                            title="보드 토큰은 남기고 오브젝트 연결 해제"
-                            disabled={isSaving}
-                            onClick={() => void handleDeleteExtensionObject(st.id, "unlink_only")}
                           >
-                            해제
-                          </button>
+                            <span
+                              className="mb-st-badge"
+                              style={{ color: TOKEN_TYPE_COLORS[t.type] }}
+                            >
+                              {TOKEN_TYPE_LABELS[t.type]}
+                            </span>
+                            {(() => {
+                              const existingOwner = tokenOwnerMap.get(t.id)
+                              if (!existingOwner) return null
+                              return (
+                                <span
+                                  className="mb-st-badge mb-st-badge-warn"
+                                  title={`이미 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.`}
+                                >
+                                  소속: {existingOwner.struct.name}
+                                </span>
+                              )
+                            })()}
+                            {assignedField && (
+                              <span
+                                className="mb-st-badge"
+                                style={{ background: "rgba(59,130,246,.25)", color: "#bfdbfe" }}
+                              >
+                                → {assignedField.label}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
+                    )
+                  })
+                )}
+              </div>
 
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: "5px",
-                          fontSize: "10.5px",
-                          color: "#94a3b8"
-                        }}
-                      >
-                        <span
-                          className="mb-st-badge"
-                          style={{
-                            color: meta.color,
-                            background: `${meta.color}18`,
-                            border: `1px solid ${meta.color}44`,
-                            fontSize: "10px",
-                            padding: "1px 5px"
-                          }}
-                        >
-                          {kind === "custom" && sc ? sc.name : meta.shortLabel}
-                        </span>
-                        <span>토큰 {memberTokens.length}개</span>
-                        {st.syncMovement && (
-                          <span style={{ color: "#34d399" }} title="연동 이동 켜짐">
-                            {"\u{1F517}"}이동
-                          </span>
-                        )}
-                        {kind === "container" && st.autoArrangeOnDrop !== false && (
-                          <span style={{ color: "#fbbf24" }} title="드롭 시 자동 스냅 켜짐">
-                            {"\u{26A1}"}자동스냅
-                          </span>
-                        )}
-                        {kind === "floating_text" &&
-                          resolveFloatingTextExtConfig(st.extConfig).editableByAnyone && (
-                            <span
-                              style={{ color: "#7dd3fc" }}
-                              title="모두가 편집가능 (clickAction.message 첫 줄 동기화)"
-                            >
-                              {"\u{1F310}"}모두편집
-                            </span>
-                          )}
-                        {offsceneCount > 0 && (
-                          <span className="mb-st-badge mb-st-badge-warn">장면 외 {offsceneCount}</span>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })
-              })()}
-            </div>
-
-            <div className="mb-st-main">
-              {hasUnsavedChanges && !isCreatingExtObject && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "10px",
-                    padding: "8px 12px",
-                    borderRadius: "8px",
-                    background: "rgba(250,204,21,.1)",
-                    border: "1px solid rgba(250,204,21,.4)",
-                    fontSize: "12px",
-                    color: "#fef08a"
-                  }}
-                >
-                  <span>
-                    {"\u{26A0}\u{FE0F}"} <b>저장되지 않은 변경사항</b>이 있습니다. 보드 동기화에 반영하려면 저장해주세요.
-                  </span>
-                  <button
-                    type="button"
-                    className="mb-st-btn mb-st-btn-primary"
-                    style={{ padding: "4px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
-                    disabled={isSaving}
-                    onClick={() =>
-                      void persistStore(
-                        storeData,
-                        "\u{2705} 확장 오브젝트 설정이 저장되었습니다."
-                      )
-                    }
-                  >
-                    {isSaving ? "저장 중..." : "\u{1F4BE} 지금 저장"}
-                  </button>
-                </div>
-              )}
-
-              {isCreatingExtObject ? (
-                <CreateObjectCatalog
-                  preselectedTokens={creatorPreselectedTokens}
-                  allTokensWithHidden={allTokensWithHidden}
-                  schemas={storeData.schemas}
-                  existingStructs={storeData.structs}
-                  isSaving={isSaving}
-                  onCancel={() => {
-                    setIsCreatingExtObject(false)
-                    setCreatorPreselectedTokens([])
-                  }}
-                  onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
-                  onCreateGroup={handleQuickCreateGroup}
-                  onCreateContainer={handleQuickCreateContainer}
-                  onCreateOverlay={handleQuickCreateOverlay}
-                  onCreateFloatingText={handleQuickCreateFloatingText}
-                  onCreateCustomStruct={handleQuickCreateCustomStruct}
-                  onOpenCustomSchemaTab={() => {
-                    setIsCreatingExtObject(false)
-                    setActiveTab("schemas")
-                  }}
-                />
-              ) : !selectedStruct ? (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: "10px",
-                    color: "#94a3b8",
-                    fontSize: "13px",
-                    margin: "auto",
-                    textAlign: "center"
-                  }}
-                >
-                  <div>왼쪽 목록에서 확장 오브젝트를 선택하거나 새로 만들어보세요.</div>
-                  <button
-                    type="button"
-                    className="mb-st-btn mb-st-btn-primary"
-                    onClick={() => {
-                      setCreatorPreselectedTokens([])
-                      setIsCreatingExtObject(true)
-                    }}
-                  >
-                    {"\u{1F9E9}"} + 새 확장 오브젝트 만들기
-                  </button>
-                </div>
-              ) : (() => {
-                const activeObjSchema =
-                  storeData.schemas.find((sc) => sc.id === selectedStruct.schemaId) || null
-                const activeObjKind = resolveStructKind(selectedStruct, activeObjSchema)
-                const SpecializedEditor = SPECIALIZED_OBJECT_EDITORS[activeObjKind]
-
-                if (SpecializedEditor) {
-                  return (
-                    <SpecializedEditor
-                      struct={selectedStruct}
-                      schema={activeObjSchema}
-                      resolved={resolvedMap[selectedStruct.id]}
-                      storeData={storeData}
-                      allTokens={allTokens}
-                      allTokensWithHidden={allTokensWithHidden}
-                      tokenOwnerMap={tokenOwnerMap}
-                      isSaving={isSaving}
-                      arrangingKey={arrangingKey}
-                      onUpdateDraft={(updater, reResolve) =>
-                        updateStructDraft(selectedStruct.id, updater, reResolve)
-                      }
-                      onTransferAndBindTokens={(fieldKey, tks, mode) =>
-                        handleTransferAndBindTokens(selectedStruct.id, fieldKey, tks, mode)
-                      }
-                      onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
-                      onArrangeContainer={(field, itemIndex) =>
-                        handleArrangeContainer(selectedStruct, field, itemIndex)
-                      }
-                      onBulkManipulate={handleBulkManipulateTokens}
-                      onSaveAsTemplate={() => handleSaveStructAsTemplate(selectedStruct)}
-                      onAddStructTags={(rawInput) =>
-                        handleAddStructTags(selectedStruct.id, rawInput)
-                      }
-                      onRemoveStructTag={(tag) => handleRemoveStructTag(selectedStruct.id, tag)}
-                      onDeleteObject={(mode) =>
-                        handleDeleteExtensionObject(selectedStruct.id, mode)
-                      }
+              {/* 오른쪽: 스키마 선택 및 드롭 슬롯 매핑 */}
+              <div className="mb-st-main">
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "5px" }}>
+                      구조체 이름
+                    </label>
+                    <input
+                      className="mb-st-input"
+                      style={{ width: "100%" }}
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      placeholder="예: 메튜"
                     />
-                  )
-                }
-
-                const customEffectiveAutoDelete = resolveEffectiveAutoDelete(
-                  selectedStruct,
-                  activeObjSchema
-                )
-                const customMemberCount = getStructMemberTokens(selectedStruct).length
-
-                return (
-                  <>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr auto",
-                        gap: "10px",
-                        alignItems: "end"
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "5px" }}>
+                      적용할 스키마
+                    </label>
+                    <select
+                      className="mb-st-select"
+                      style={{ width: "100%" }}
+                      value={regSchemaId}
+                      onChange={(e) => {
+                        const nextId = e.target.value
+                        setRegSchemaId(nextId)
+                        const sc = storeData.schemas.find((s) => s.id === nextId)
+                        if (sc) {
+                          setRegSyncMovement(!!sc.defaultSyncMovement)
+                          setRegParts(
+                            autoMapTokensToSchema(
+                              regTokens,
+                              sc,
+                              storeData.structs,
+                              storeData.schemas
+                            )
+                          )
+                        }
                       }}
                     >
-                      <div>
-                        <label
-                          style={{
-                            display: "block",
-                            fontSize: "12px",
-                            color: "#94a3b8",
-                            marginBottom: "5px"
-                          }}
-                        >
-                          오브젝트 이름
-                        </label>
-                        <input
-                          className="mb-st-input"
-                          style={{ width: "100%" }}
-                          value={selectedStruct.name}
-                          onChange={(e) =>
-                            updateStructDraft(selectedStruct.id, (s) => ({
-                              ...s,
-                              name: e.target.value,
-                              updatedAt: Date.now()
-                            }))
-                          }
-                        />
-                      </div>
-                      <div>
-                        <label
-                          style={{
-                            display: "block",
-                            fontSize: "12px",
-                            color: "#94a3b8",
-                            marginBottom: "5px"
-                          }}
-                        >
-                          커스텀 스키마
-                        </label>
-                        <select
-                          className="mb-st-select"
-                          style={{ width: "100%" }}
-                          value={selectedStruct.schemaId}
-                          onChange={(e) => {
-                            const nextSc = storeData.schemas.find((x) => x.id === e.target.value)
-                            updateStructDraft(
-                              selectedStruct.id,
-                              (s) => ({
-                                ...s,
-                                schemaId: e.target.value,
-                                kind: nextSc?.builtinKind || "custom",
-                                updatedAt: Date.now()
-                              }),
-                              true
-                            )
-                          }}
-                        >
-                          {customSchemasOnly.map((sc) => (
-                            <option key={sc.id} value={sc.id}>
-                              {sc.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                        <button
-                          className="mb-st-btn mb-st-btn-pick"
-                          disabled={isSaving}
-                          onClick={() => void handleSaveStructAsTemplate(selectedStruct)}
-                        >
-                          {"\u{1F4E6}"} 템플릿 저장
-                        </button>
-                        <button
-                          className="mb-st-btn"
-                          style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
-                          disabled={isSaving}
-                          onClick={() =>
-                            void handleDeleteExtensionObject(selectedStruct.id, "unlink_only")
-                          }
-                        >
-                          {"\u{1F513}"} 연결 해제
-                        </button>
-                      </div>
-                    </div>
+                      {storeData.schemas.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-                    {/* 커스텀 구조체 옵션 */}
-                    <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "7px",
-                          padding: "7px 11px",
-                          borderRadius: "8px",
-                          cursor: "pointer",
-                          fontSize: "12.5px",
-                          background: selectedStruct.syncMovement
-                            ? "rgba(52,211,153,.1)"
-                            : "rgba(255,255,255,.03)",
-                          border: selectedStruct.syncMovement
-                            ? "1px solid rgba(52,211,153,.35)"
-                            : "1px solid rgba(255,255,255,.08)"
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={!!selectedStruct.syncMovement}
-                          onChange={(e) =>
-                            updateStructDraft(selectedStruct.id, (s) => ({
-                              ...s,
-                              syncMovement: e.target.checked,
-                              updatedAt: Date.now()
-                            }))
-                          }
-                        />
-                        <span>{"\u{1F517}"} 연동 이동</span>
-                      </label>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    cursor: "pointer",
+                    background: regSyncMovement ? "rgba(52,211,153,.09)" : "rgba(255,255,255,.03)",
+                    border: regSyncMovement
+                      ? "1px solid rgba(52,211,153,.35)"
+                      : "1px solid rgba(255,255,255,.08)",
+                    fontSize: "12.5px",
+                    color: "#e5e7eb"
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={regSyncMovement}
+                    onChange={(e) => setRegSyncMovement(e.target.checked)}
+                  />
+                  <span>
+                    <b>{"\u{1F517}"} 구조체 전체 연동 이동</b>{" "}
+                    <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                      — 소속 토큰 중 하나를 이동하면(다른 플레이어 포함) 전체가 함께 이동합니다.
+                    </span>
+                  </span>
+                </label>
 
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "7px",
-                          padding: "7px 11px",
-                          borderRadius: "8px",
-                          cursor: "pointer",
-                          fontSize: "12.5px",
-                          background: customEffectiveAutoDelete
-                            ? "rgba(56,189,248,.1)"
-                            : "rgba(255,255,255,.03)",
-                          border: customEffectiveAutoDelete
-                            ? "1px solid rgba(56,189,248,.3)"
-                            : "1px solid rgba(255,255,255,.08)"
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={customEffectiveAutoDelete}
-                          onChange={(e) =>
-                            updateStructDraft(selectedStruct.id, (s) => ({
-                              ...s,
-                              autoDeleteWhenEmpty: e.target.checked,
-                              updatedAt: Date.now()
-                            }))
-                          }
-                        />
-                        <span>소속 토큰 모두 삭제 시 자동 정리</span>
-                      </label>
-                    </div>
+                <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#cbd5e1", marginTop: "4px" }}>
+                  파츠별 슬롯 (왼쪽 토큰 카드를 드래그하여 슬롯에 놓거나 구조체를 선택하세요)
+                </div>
 
-                    {/* 구조체 태그 관리 (직접 소속 파츠 단방향 자동 동기화) */}
-                    <div className="mb-st-card" style={{ padding: "10px 12px" }}>
+                {activeRegSchema?.fields.map((field) => {
+                  const targetType = field.targetType || "token"
+                  const currentRefs = normalizePartRefs(regParts[field.key])
+                  const isDragOver = targetType === "token" && dragOverFieldKey === field.key
+
+                  // 구조체 참조 필드인 경우 후보 구조체 목록
+                  const eligibleStructs =
+                    targetType === "struct"
+                      ? storeData.structs.filter(
+                        (st) => !field.targetSchemaId || st.schemaId === field.targetSchemaId
+                      )
+                      : []
+
+                  return (
+                    <div
+                      key={field.key}
+                      data-mb-drop-slot={targetType === "token" ? field.key : undefined}
+                      className="mb-st-card"
+                      style={{
+                        border: isDragOver
+                          ? "2px dashed #38bdf8"
+                          : "1px solid rgba(255,255,255,.08)",
+                        background: isDragOver ? "rgba(56,189,248,.14)" : "#20242e",
+                        transition: "border-color .12s, background .12s"
+                      }}
+                    >
                       <div
                         style={{
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
+                          gap: "8px"
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: 700, fontSize: "13.5px" }}>{field.label}</span>
+                          {targetType === "struct" ? (
+                            <span className="mb-st-badge" style={{ color: "#c084fc" }}>
+                              구조체 참조
+                            </span>
+                          ) : (
+                            field.isContainer && (
+                              <span className="mb-st-badge" style={{ color: "#86efac" }}>
+                                컨테이너
+                              </span>
+                            )
+                          )}
+                          {field.multiple && (
+                            <span className="mb-st-badge" style={{ color: "#38bdf8" }}>
+                              다중 파츠 ({currentRefs.length}개)
+                            </span>
+                          )}
+                        </div>
+
+                        {targetType === "token" && (
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <button
+                              className="mb-st-btn mb-st-btn-pick"
+                              onClick={() =>
+                                setPickerTarget({
+                                  label: `[${regName || "새 구조체"}]의 "${field.label}"`,
+                                  onPick: (picked) => {
+                                    assignRegTokenToField(field.key, picked)
+                                    if (!regTokens.some((rt) => rt.id === picked.id)) {
+                                      setRegTokens((prev) => [...prev, picked])
+                                    }
+                                  }
+                                })
+                              }
+                            >
+                              {"\u{1F3AF}"} {field.multiple ? "보드에서 추가" : "보드에서 선택"}
+                            </button>
+                            {currentRefs.length > 0 && (
+                              <button
+                                className="mb-st-btn"
+                                onClick={() =>
+                                  setRegParts((prev) => ({
+                                    ...prev,
+                                    [field.key]: field.multiple ? [] : null
+                                  }))
+                                }
+                              >
+                                비우기
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {targetType === "struct" ? (
+                        /* 구조체 참조 선택 UI */
+                        field.multiple ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                            <select
+                              className="mb-st-select"
+                              value=""
+                              onChange={(e) => {
+                                const pickedId = e.target.value
+                                if (!pickedId) return
+                                const targetSt = storeData.structs.find((s) => s.id === pickedId)
+                                if (!targetSt) return
+                                setRegParts((prev) => {
+                                  const cur = normalizePartRefs(prev[field.key])
+                                  if (cur.some((r) => r.structId === pickedId)) return prev
+                                  return {
+                                    ...prev,
+                                    [field.key]: [...cur, toStructPartRef(targetSt)]
+                                  }
+                                })
+                              }}
+                            >
+                              <option value="">+ 구조체 추가 선택...</option>
+                              {eligibleStructs
+                                .filter((st) => !currentRefs.some((r) => r.structId === st.id))
+                                .map((st) => {
+                                  const sc = storeData.schemas.find((s) => s.id === st.schemaId)
+                                  return (
+                                    <option key={st.id} value={st.id}>
+                                      [{sc?.name || "스키마"}] {st.name}
+                                    </option>
+                                  )
+                                })}
+                            </select>
+                            {currentRefs.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                                {currentRefs.map((r) => {
+                                  const st = storeData.structs.find((s) => s.id === r.structId)
+                                  return (
+                                    <span
+                                      key={r.structId}
+                                      className="mb-st-badge"
+                                      style={{
+                                        padding: "4px 9px",
+                                        gap: "6px",
+                                        background: "rgba(192,132,252,.16)",
+                                        color: "#e9d5ff",
+                                        border: "1px solid rgba(192,132,252,.4)"
+                                      }}
+                                    >
+                                      <span>{"\u{1F9E9}"} {st?.name || r.lastLabel || r.structId}</span>
+                                      <button
+                                        style={{
+                                          background: "none",
+                                          border: "none",
+                                          color: "#fca5a5",
+                                          cursor: "pointer",
+                                          padding: 0,
+                                          fontSize: "12px"
+                                        }}
+                                        onClick={() =>
+                                          setRegParts((prev) => ({
+                                            ...prev,
+                                            [field.key]: normalizePartRefs(prev[field.key]).filter(
+                                              (x) => x.structId !== r.structId
+                                            )
+                                          }))
+                                        }
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <select
+                            className="mb-st-select"
+                            value={currentRefs[0]?.structId || ""}
+                            onChange={(e) => {
+                              const pickedId = e.target.value
+                              const targetSt = storeData.structs.find((s) => s.id === pickedId)
+                              setRegParts((prev) => ({
+                                ...prev,
+                                [field.key]: targetSt ? toStructPartRef(targetSt) : null
+                              }))
+                            }}
+                          >
+                            <option value="">-- 연결할 구조체 선택 --</option>
+                            {eligibleStructs.map((st) => {
+                              const sc = storeData.schemas.find((s) => s.id === st.schemaId)
+                              return (
+                                <option key={st.id} value={st.id}>
+                                  [{sc?.name || "스키마"}] {st.name}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        )
+                      ) : /* 보드 토큰 드롭 슬롯 영역 */
+                        currentRefs.length > 0 ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                            {currentRefs.map((ref, rIdx) => {
+                              const tk =
+                                regTokens.find((t) => t.id === ref.tokenId) ||
+                                allTokens.find((t) => t.id === ref.tokenId) ||
+                                null
+                              return (
+                                <div
+                                  key={ref.tokenId || rIdx}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "10px",
+                                    padding: "7px 10px",
+                                    borderRadius: "7px",
+                                    background: "rgba(15,23,42,.55)",
+                                    border: "1px solid rgba(59,130,246,.35)"
+                                  }}
+                                >
+                                  {tk?.imageUrl ? (
+                                    <img
+                                      className="mb-st-thumb"
+                                      src={tk.imageUrl}
+                                      alt=""
+                                      draggable={false}
+                                    />
+                                  ) : (
+                                    <div className="mb-st-thumb" />
+                                  )}
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                      {tk && (
+                                        <span
+                                          className="mb-st-badge"
+                                          style={{ color: TOKEN_TYPE_COLORS[tk.type] }}
+                                        >
+                                          {TOKEN_TYPE_LABELS[tk.type]}
+                                        </span>
+                                      )}
+                                      <span style={{ fontWeight: 600, fontSize: "13px" }}>
+                                        {tk ? tokenDisplayName(tk) : ref.lastLabel || ref.tokenId}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {field.multiple && (
+                                    <button
+                                      className="mb-st-btn"
+                                      style={{ padding: "3px 8px", fontSize: "11px" }}
+                                      onClick={() =>
+                                        setRegParts((prev) => ({
+                                          ...prev,
+                                          [field.key]: normalizePartRefs(prev[field.key]).filter(
+                                            (x) => x.tokenId !== ref.tokenId
+                                          )
+                                        }))
+                                      }
+                                    >
+                                      제거
+                                    </button>
+                                  )}
+                                </div>
+                              )
+                            })}
+                            <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                              {field.multiple
+                                ? "다른 카드를 이곳에 드롭하면 목록에 추가됩니다."
+                                : "다른 카드를 이곳에 드롭하면 교체됩니다."}
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              padding: "12px",
+                              borderRadius: "7px",
+                              border: "1.5px dashed rgba(255,255,255,.15)",
+                              background: "rgba(15,23,42,.35)",
+                              textAlign: "center",
+                              fontSize: "12px",
+                              color: isDragOver ? "#7dd3fc" : "#64748b"
+                            }}
+                          >
+                            {isDragOver
+                              ? "여기에 놓아 슬롯에 지정"
+                              : "왼쪽의 토큰 카드를 이곳으로 드래그해서 놓으세요"}
+                          </div>
+                        )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : viewMode === "manager" && activeTab === "structs" ? (
+            /* ── 탭 1: 확장 오브젝트 관리 (종류별 전용 편집기 + 카탈로그 생성기) ── */
+            <div className="mb-st-body">
+              <div className="mb-st-sidebar">
+                <button
+                  type="button"
+                  className="mb-st-btn mb-st-btn-primary"
+                  style={{
+                    width: "100%",
+                    justifyContent: "center",
+                    padding: "8px 10px",
+                    fontWeight: 700,
+                    fontSize: "12.5px"
+                  }}
+                  onClick={() => {
+                    setCreatorPreselectedTokens([])
+                    setIsCreatingExtObject(true)
+                  }}
+                >
+                  + 새 확장 오브젝트 만들기
+                </button>
+
+                {/* 종류별 빠른 필터 칩 */}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                  {(
+                    [
+                      { key: "ALL", label: `전체 (${storeData.structs.length})` },
+                      {
+                        key: "group",
+                        label: `\u{1F517} 그룹 (${storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "group"
+                        }).length
+                          })`
+                      },
+                      {
+                        key: "container",
+                        label: `\u{1F4E5} 트레이 (${storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "container"
+                        }).length
+                          })`
+                      },
+                      {
+                        key: "overlay",
+                        label: `\u{2728} 스티커 (${storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "overlay"
+                        }).length
+                          })`
+                      },
+                      {
+                        key: "floating_text",
+                        label: `\u{1F4AC} 라벨 (${storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "floating_text"
+                        }).length
+                          })`
+                      },
+                      {
+                        key: "custom",
+                        label: `\u{2699}\u{FE0F} 커스텀 (${storeData.structs.filter((s) => {
+                          const sc = storeData.schemas.find((x) => x.id === s.schemaId)
+                          return resolveStructKind(s, sc) === "custom"
+                        }).length
+                          })`
+                      }
+                    ] as Array<{ key: "ALL" | ExtensionObjectKind; label: string }>
+                  ).map((chip) => {
+                    const active = extKindFilter === chip.key
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        className="mb-st-btn"
+                        style={{
+                          padding: "3px 8px",
+                          fontSize: "11px",
+                          background: active ? "rgba(59,130,246,.22)" : "rgba(255,255,255,.03)",
+                          borderColor: active ? "#60a5fa" : "rgba(255,255,255,.1)",
+                          color: active ? "#bfdbfe" : "#94a3b8"
+                        }}
+                        onClick={() => setExtKindFilter(chip.key)}
+                      >
+                        {chip.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {storeData.structs.length > 0 && (
+                  <input
+                    className="mb-st-input"
+                    style={{ width: "100%", padding: "5px 8px", fontSize: "11.5px" }}
+                    value={extSearchQuery}
+                    onChange={(e) => setExtSearchQuery(e.target.value)}
+                    placeholder="오브젝트 이름 검색..."
+                  />
+                )}
+
+                {storeData.structs.length === 0 && (
+                  <div
+                    style={{
+                      fontSize: "12px",
+                      color: "#94a3b8",
+                      padding: "10px 8px",
+                      lineHeight: 1.55,
+                      borderRadius: "8px",
+                      background: "rgba(255,255,255,.02)",
+                      border: "1px dashed rgba(255,255,255,.1)"
+                    }}
+                  >
+                    등록된 확장 오브젝트가 없습니다.
+                    <br />
+                    위 <b>+ 새 확장 오브젝트 만들기</b>를 누르거나 보드에서 토큰을 우클릭해 바로 만들 수 있습니다.
+                  </div>
+                )}
+
+                {/* 확장 오브젝트 카드 목록 */}
+                {(() => {
+                  const q = extSearchQuery.trim().toLowerCase()
+                  const filteredStructs = storeData.structs.filter((st) => {
+                    const sc = storeData.schemas.find((x) => x.id === st.schemaId)
+                    const kind = resolveStructKind(st, sc)
+                    if (extKindFilter !== "ALL" && kind !== extKindFilter) return false
+                    if (q && !st.name.toLowerCase().includes(q)) return false
+                    return true
+                  })
+
+                  if (storeData.structs.length > 0 && filteredStructs.length === 0) {
+                    return (
+                      <div style={{ fontSize: "11.5px", color: "#64748b", padding: "6px 4px" }}>
+                        조건에 맞는 오브젝트가 없습니다.
+                      </div>
+                    )
+                  }
+
+                  return filteredStructs.map((st) => {
+                    const sc = storeData.schemas.find((x) => x.id === st.schemaId) || null
+                    const kind = resolveStructKind(st, sc)
+                    const meta = EXTENSION_OBJECT_META_MAP[kind] || EXTENSION_OBJECT_META_MAP.custom
+                    const resolved = resolvedMap[st.id]
+                    const memberTokens = getStructMemberTokens(st)
+                    const offsceneCount = resolved
+                      ? Object.values(resolved.parts).filter((p) => p.status === "offscene").length
+                      : 0
+                    const isActiveItem = !isCreatingExtObject && st.id === selectedStructId
+
+                    return (
+                      <div
+                        key={st.id}
+                        className={`mb-st-list-item ${isActiveItem ? "active" : ""}`}
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setIsCreatingExtObject(false)
+                          setSelectedStructId(st.id)
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "6px"
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "5px",
+                              minWidth: 0
+                            }}
+                          >
+                            <span style={{ fontSize: "13.5px", flexShrink: 0 }}>{meta.icon}</span>
+                            <span
+                              style={{
+                                fontWeight: 700,
+                                fontSize: "13px",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap"
+                              }}
+                            >
+                              {st.name}
+                            </span>
+                          </div>
+
+                          <div
+                            style={{ display: "flex", gap: "3px", flexShrink: 0 }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {memberTokens.length > 0 && (
+                              <button
+                                type="button"
+                                className="mb-st-btn"
+                                style={{ padding: "1px 5px", fontSize: "10.5px" }}
+                                title="보드에서 소속 토큰 선택하기"
+                                onClick={() =>
+                                  void handleBulkManipulateTokens(memberTokens, "select", true)
+                                }
+                              >
+                                {"\u{1F3AF}"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="mb-st-btn"
+                              style={{
+                                padding: "1px 6px",
+                                fontSize: "10.5px",
+                                color: "#fde68a",
+                                borderColor: "rgba(251,191,36,.35)"
+                              }}
+                              title="보드 토큰은 남기고 오브젝트 연결 해제"
+                              disabled={isSaving}
+                              onClick={() => void handleDeleteExtensionObject(st.id, "unlink_only")}
+                            >
+                              해제
+                            </button>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: "5px",
+                            fontSize: "10.5px",
+                            color: "#94a3b8"
+                          }}
+                        >
+                          <span
+                            className="mb-st-badge"
+                            style={{
+                              color: meta.color,
+                              background: `${meta.color}18`,
+                              border: `1px solid ${meta.color}44`,
+                              fontSize: "10px",
+                              padding: "1px 5px"
+                            }}
+                          >
+                            {kind === "custom" && sc ? sc.name : meta.shortLabel}
+                          </span>
+                          <span>토큰 {memberTokens.length}개</span>
+                          {st.syncMovement && (
+                            <span style={{ color: "#34d399" }} title="연동 이동 켜짐">
+                              {"\u{1F517}"}이동
+                            </span>
+                          )}
+                          {kind === "container" && st.autoArrangeOnDrop !== false && (
+                            <span style={{ color: "#fbbf24" }} title="드롭 시 자동 스냅 켜짐">
+                              {"\u{1F9F2}"}자동스냅
+                            </span>
+                          )}
+                          {kind === "floating_text" &&
+                            resolveFloatingTextExtConfig(st.extConfig).editableByAnyone && (
+                              <span
+                                style={{ color: "#7dd3fc" }}
+                                title="모두가 편집가능 (clickAction.message 첫 줄 동기화)"
+                              >
+                                {"\u{1F310}"}모두편집
+                              </span>
+                            )}
+                          {offsceneCount > 0 && (
+                            <span className="mb-st-badge mb-st-badge-warn">장면 외 {offsceneCount}</span>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })
+                })()}
+              </div>
+
+              <div className="mb-st-main">
+                {hasUnsavedChanges && !isCreatingExtObject && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      padding: "8px 12px",
+                      borderRadius: "8px",
+                      background: "rgba(250,204,21,.1)",
+                      border: "1px solid rgba(250,204,21,.4)",
+                      fontSize: "12px",
+                      color: "#fef08a"
+                    }}
+                  >
+                    <span>
+                      {"\u{26A0}\u{FE0F}"} <b>저장되지 않은 변경사항</b>이 있습니다. 보드 동기화에 반영하려면 저장해주세요.
+                    </span>
+                    <button
+                      type="button"
+                      className="mb-st-btn mb-st-btn-primary"
+                      style={{ padding: "4px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
+                      disabled={isSaving}
+                      onClick={() =>
+                        void persistStore(
+                          storeData,
+                          "\u{2705} 확장 오브젝트 설정이 저장되었습니다."
+                        )
+                      }
+                    >
+                      {isSaving ? "저장 중..." : "\u{1F4BE} 지금 저장"}
+                    </button>
+                  </div>
+                )}
+
+                {isCreatingExtObject ? (
+                  <CreateObjectCatalog
+                    preselectedTokens={creatorPreselectedTokens}
+                    allTokensWithHidden={allTokensWithHidden}
+                    schemas={storeData.schemas}
+                    existingStructs={storeData.structs}
+                    isSaving={isSaving}
+                    onCancel={() => {
+                      setIsCreatingExtObject(false)
+                      setCreatorPreselectedTokens([])
+                    }}
+                    onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
+                    onCreateGroup={handleQuickCreateGroup}
+                    onCreateContainer={handleQuickCreateContainer}
+                    onCreateOverlay={handleQuickCreateOverlay}
+                    onCreateFloatingText={handleQuickCreateFloatingText}
+                    onCreateCustomStruct={handleQuickCreateCustomStruct}
+                    onOpenCustomSchemaTab={() => {
+                      setIsCreatingExtObject(false)
+                      setActiveTab("schemas")
+                    }}
+                  />
+                ) : !selectedStruct ? (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: "10px",
+                      color: "#94a3b8",
+                      fontSize: "13px",
+                      margin: "auto",
+                      textAlign: "center"
+                    }}
+                  >
+                    <div>왼쪽 목록에서 확장 오브젝트를 선택하거나 새로 만들어보세요.</div>
+                    <button
+                      type="button"
+                      className="mb-st-btn mb-st-btn-primary"
+                      onClick={() => {
+                        setCreatorPreselectedTokens([])
+                        setIsCreatingExtObject(true)
+                      }}
+                    >
+                      {"\u{1F9E9}"} + 새 확장 오브젝트 만들기
+                    </button>
+                  </div>
+                ) : (() => {
+                  const activeObjSchema =
+                    storeData.schemas.find((sc) => sc.id === selectedStruct.schemaId) || null
+                  const activeObjKind = resolveStructKind(selectedStruct, activeObjSchema)
+                  const SpecializedEditor = SPECIALIZED_OBJECT_EDITORS[activeObjKind]
+
+                  if (SpecializedEditor) {
+                    return (
+                      <SpecializedEditor
+                        struct={selectedStruct}
+                        schema={activeObjSchema}
+                        resolved={resolvedMap[selectedStruct.id]}
+                        storeData={storeData}
+                        allTokens={allTokens}
+                        allTokensWithHidden={allTokensWithHidden}
+                        tokenOwnerMap={tokenOwnerMap}
+                        isSaving={isSaving}
+                        arrangingKey={arrangingKey}
+                        onUpdateDraft={(updater, reResolve) =>
+                          updateStructDraft(selectedStruct.id, updater, reResolve)
+                        }
+                        onTransferAndBindTokens={(fieldKey, tks, mode) =>
+                          handleTransferAndBindTokens(selectedStruct.id, fieldKey, tks, mode)
+                        }
+                        onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
+                        onArrangeContainer={(field, itemIndex) =>
+                          handleArrangeContainer(selectedStruct, field, itemIndex)
+                        }
+                        onBulkManipulate={handleBulkManipulateTokens}
+                        onSaveAsTemplate={() => handleSaveStructAsTemplate(selectedStruct)}
+                        onAddStructTags={(rawInput) =>
+                          handleAddStructTags(selectedStruct.id, rawInput)
+                        }
+                        onRemoveStructTag={(tag) => handleRemoveStructTag(selectedStruct.id, tag)}
+                        onDeleteObject={(mode) =>
+                          handleDeleteExtensionObject(selectedStruct.id, mode)
+                        }
+                      />
+                    )
+                  }
+
+                  const customEffectiveAutoDelete = resolveEffectiveAutoDelete(
+                    selectedStruct,
+                    activeObjSchema
+                  )
+                  const customMemberCount = getStructMemberTokens(selectedStruct).length
+
+                  return (
+                    <>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "1fr 1fr auto",
+                          gap: "10px",
+                          alignItems: "end"
+                        }}
+                      >
+                        <div>
+                          <label
+                            style={{
+                              display: "block",
+                              fontSize: "12px",
+                              color: "#94a3b8",
+                              marginBottom: "5px"
+                            }}
+                          >
+                            오브젝트 이름
+                          </label>
+                          <input
+                            className="mb-st-input"
+                            style={{ width: "100%" }}
+                            value={selectedStruct.name}
+                            onChange={(e) =>
+                              updateStructDraft(selectedStruct.id, (s) => ({
+                                ...s,
+                                name: e.target.value,
+                                updatedAt: Date.now()
+                              }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label
+                            style={{
+                              display: "block",
+                              fontSize: "12px",
+                              color: "#94a3b8",
+                              marginBottom: "5px"
+                            }}
+                          >
+                            커스텀 스키마
+                          </label>
+                          <select
+                            className="mb-st-select"
+                            style={{ width: "100%" }}
+                            value={selectedStruct.schemaId}
+                            onChange={(e) => {
+                              const nextSc = storeData.schemas.find((x) => x.id === e.target.value)
+                              updateStructDraft(
+                                selectedStruct.id,
+                                (s) => ({
+                                  ...s,
+                                  schemaId: e.target.value,
+                                  kind: nextSc?.builtinKind || "custom",
+                                  updatedAt: Date.now()
+                                }),
+                                true
+                              )
+                            }}
+                          >
+                            {customSchemasOnly.map((sc) => (
+                              <option key={sc.id} value={sc.id}>
+                                {sc.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          <button
+                            className="mb-st-btn mb-st-btn-pick"
+                            disabled={isSaving}
+                            onClick={() => void handleSaveStructAsTemplate(selectedStruct)}
+                          >
+                            {"\u{1F4E6}"} 템플릿 저장
+                          </button>
+                          <button
+                            className="mb-st-btn"
+                            style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
+                            disabled={isSaving}
+                            onClick={() =>
+                              void handleDeleteExtensionObject(selectedStruct.id, "unlink_only")
+                            }
+                          >
+                            {"\u{1F513}"} 연결 해제
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 커스텀 구조체 옵션 */}
+                      <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+                        <label
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "7px",
+                            padding: "7px 11px",
+                            borderRadius: "8px",
+                            cursor: "pointer",
+                            fontSize: "12.5px",
+                            background: selectedStruct.syncMovement
+                              ? "rgba(52,211,153,.1)"
+                              : "rgba(255,255,255,.03)",
+                            border: selectedStruct.syncMovement
+                              ? "1px solid rgba(52,211,153,.35)"
+                              : "1px solid rgba(255,255,255,.08)"
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={!!selectedStruct.syncMovement}
+                            onChange={(e) =>
+                              updateStructDraft(selectedStruct.id, (s) => ({
+                                ...s,
+                                syncMovement: e.target.checked,
+                                updatedAt: Date.now()
+                              }))
+                            }
+                          />
+                          <span>{"\u{1F517}"} 연동 이동</span>
+                        </label>
+
+                        <label
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "7px",
+                            padding: "7px 11px",
+                            borderRadius: "8px",
+                            cursor: "pointer",
+                            fontSize: "12.5px",
+                            background: customEffectiveAutoDelete
+                              ? "rgba(56,189,248,.1)"
+                              : "rgba(255,255,255,.03)",
+                            border: customEffectiveAutoDelete
+                              ? "1px solid rgba(56,189,248,.3)"
+                              : "1px solid rgba(255,255,255,.08)"
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={customEffectiveAutoDelete}
+                            onChange={(e) =>
+                              updateStructDraft(selectedStruct.id, (s) => ({
+                                ...s,
+                                autoDeleteWhenEmpty: e.target.checked,
+                                updatedAt: Date.now()
+                              }))
+                            }
+                          />
+                          <span>소속 토큰 모두 삭제 시 자동 정리</span>
+                        </label>
+                      </div>
+
+                      {/* 구조체 태그 관리 (직접 소속 파츠 단방향 자동 동기화) */}
+                      <div className="mb-st-card" style={{ padding: "10px 12px" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                            flexWrap: "wrap"
+                          }}
+                        >
+                          <span style={{ fontSize: "13px", fontWeight: 700, color: "#93c5fd" }}>
+                            {"\u{1F3F7}\u{FE0F}"} 구조체 태그 (소속 파츠 자동 동기화)
+                          </span>
+                          <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                            추가·제거 시 직접 소속된 파츠(@tags/memo/text)에 즉시 반영됩니다.
+                          </span>
+                        </div>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", alignItems: "center" }}>
+                          {(selectedStruct.tags || []).length === 0 ? (
+                            <span style={{ fontSize: "11.5px", color: "#64748b" }}>
+                              부여된 구조체 태그가 없습니다.
+                            </span>
+                          ) : (
+                            (selectedStruct.tags || []).map((tg) => (
+                              <span
+                                key={tg}
+                                className="mb-st-badge"
+                                style={{
+                                  background: "rgba(56,189,248,.18)",
+                                  border: "1px solid rgba(56,189,248,.45)",
+                                  color: "#bae6fd",
+                                  gap: "5px"
+                                }}
+                              >
+                                <span>{tg}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRemoveStructTag(selectedStruct.id, tg)}
+                                  title={`구조체와 소속 파츠에서 '${tg}' 제거`}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    color: "#fca5a5",
+                                    cursor: "pointer",
+                                    padding: "0 2px",
+                                    fontSize: "12px",
+                                    lineHeight: 1
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                          <input
+                            className="mb-st-input"
+                            style={{ flex: 1, fontSize: "12px", padding: "5px 8px" }}
+                            value={structTagInput}
+                            onChange={(e) => setStructTagInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && structTagInput.trim()) {
+                                e.preventDefault()
+                                void handleAddStructTags(selectedStruct.id, structTagInput)
+                              }
+                            }}
+                            placeholder="#태그 추가 후 Enter (예: #아군, #보스)"
+                          />
+                          <button
+                            className="mb-st-btn mb-st-btn-primary"
+                            style={{ padding: "5px 10px", fontSize: "12px" }}
+                            disabled={isSaving || !structTagInput.trim()}
+                            onClick={() => void handleAddStructTags(selectedStruct.id, structTagInput)}
+                          >
+                            + 동기화 추가
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 파츠 목록 */}
+                      {(() => {
+                        const sc = storeData.schemas.find((s) => s.id === selectedStruct.schemaId)
+                        if (!sc) {
+                          return (
+                            <div style={{ color: "#f87171", fontSize: "13px" }}>
+                              연결된 스키마를 찾을 수 없습니다.
+                            </div>
+                          )
+                        }
+                        const resolved = resolvedMap[selectedStruct.id]
+                        return sc.fields.map((field) => {
+                          const targetType = field.targetType || "token"
+                          const refs = normalizePartRefs(selectedStruct.parts?.[field.key])
+                          const resolvedPart = resolved?.parts?.[field.key]
+
+                          // 구조체 참조 필드인 경우: 자기 자신 및 상위 참조(조상) 구조체를 드롭다운에서 제외
+                          const eligibleTargetStructs =
+                            targetType === "struct"
+                              ? storeData.structs.filter((st) => {
+                                if (forbiddenForSelectedStruct.has(st.id)) return false
+                                if (field.targetSchemaId && st.schemaId !== field.targetSchemaId) {
+                                  return false
+                                }
+                                return true
+                              })
+                              : []
+
+                          return (
+                            <div key={field.key} className="mb-st-card">
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: "8px"
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "6px",
+                                    flexWrap: "wrap"
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 700, fontSize: "13.5px" }}>
+                                    {field.label}
+                                  </span>
+                                  {targetType === "struct" ? (
+                                    <span className="mb-st-badge" style={{ color: "#c084fc" }}>
+                                      구조체 참조
+                                    </span>
+                                  ) : (
+                                    field.isContainer && (
+                                      <>
+                                        <span className="mb-st-badge" style={{ color: "#86efac" }}>
+                                          컨테이너
+                                        </span>
+                                        {field.containerTargetType === "struct" && (
+                                          <span className="mb-st-badge" style={{ color: "#c084fc" }}>
+                                            역추적:{" "}
+                                            {field.containerTargetSchemaId
+                                              ? storeData.schemas.find(
+                                                (s) => s.id === field.containerTargetSchemaId
+                                              )?.name || "지정 스키마"
+                                              : "전체 스키마"}
+                                          </span>
+                                        )}
+                                      </>
+                                    )
+                                  )}
+                                  {field.multiple && (
+                                    <span className="mb-st-badge" style={{ color: "#38bdf8" }}>
+                                      다중 파츠 ({refs.length}개)
+                                    </span>
+                                  )}
+                                </div>
+
+                                {targetType === "token" && (
+                                  <div style={{ display: "flex", gap: "6px" }}>
+                                    <button
+                                      className="mb-st-btn mb-st-btn-pick"
+                                      onClick={() =>
+                                        setPickerTarget({
+                                          label: `[${selectedStruct.name}]의 "${field.label}"`,
+                                          onPick: (picked) => {
+                                            const existingOwner = findTokenOwnerInList(
+                                              storeData.structs,
+                                              storeData.schemas,
+                                              picked.id
+                                            )
+                                            if (
+                                              existingOwner &&
+                                              existingOwner.struct.id !== selectedStruct.id
+                                            ) {
+                                              const ok = confirm(
+                                                `'${tokenDisplayName(picked)}' 토큰은 이미 구조체 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.\n\n기존 구조체에서 연결을 해제하고 '${selectedStruct.name}'의 '${field.label}'(으)로 소유권을 이전하시겠습니까?`
+                                              )
+                                              if (!ok) {
+                                                showToast("소유권 이전이 취소되었습니다.")
+                                                return
+                                              }
+                                            }
+
+                                            setStoreData((prev) => {
+                                              // 1:1 소유권 보장: 기존 소유 구조체 및 동일 구조체 내 다른 필드에서 먼저 제거
+                                              const stripped = stripTokenIdsFromStructs(
+                                                prev.structs,
+                                                prev.schemas,
+                                                new Set([picked.id])
+                                              )
+                                              const next: BoardStructStoreData = {
+                                                ...prev,
+                                                structs: stripped.map((s) => {
+                                                  if (s.id !== selectedStruct.id) return s
+                                                  const cur = normalizePartRefs(s.parts?.[field.key])
+                                                  const nextVal = field.multiple
+                                                    ? cur.some((r) => r.tokenId === picked.id)
+                                                      ? cur
+                                                      : [...cur, toPartRef(picked)]
+                                                    : toPartRef(picked)
+                                                  return {
+                                                    ...s,
+                                                    parts: { ...s.parts, [field.key]: nextVal },
+                                                    updatedAt: Date.now()
+                                                  }
+                                                })
+                                              }
+                                              void syncResolvedDraft(next)
+                                              return next
+                                            })
+                                            showToast(
+                                              existingOwner &&
+                                                existingOwner.struct.id !== selectedStruct.id
+                                                ? `\u{1F504} '${existingOwner.struct.name}' → '${selectedStruct.name}' (${field.label})로 소유권 이전됨`
+                                                : `\u{1F3AF} '${selectedStruct.name}' → ${field.label}에 '${tokenDisplayName(picked)}' 지정됨`
+                                            )
+                                          }
+                                        })
+                                      }
+                                    >
+                                      {"\u{1F3AF}"} {field.multiple ? "보드에서 추가" : "보드에서 선택"}
+                                    </button>
+                                    {refs.length > 0 && (
+                                      <button
+                                        className="mb-st-btn"
+                                        onClick={() =>
+                                          updateStructDraft(
+                                            selectedStruct.id,
+                                            (s) => ({
+                                              ...s,
+                                              parts: {
+                                                ...s.parts,
+                                                [field.key]: field.multiple ? [] : null
+                                              },
+                                              updatedAt: Date.now()
+                                            }),
+                                            true
+                                          )
+                                        }
+                                      >
+                                        {field.multiple ? "전체 해제" : "해제"}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* 구조체 참조 필드 렌더링 */}
+                              {targetType === "struct" ? (
+                                field.multiple ? (
+                                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                                    <select
+                                      className="mb-st-select"
+                                      value=""
+                                      onChange={(e) => {
+                                        const pickedId = e.target.value
+                                        if (!pickedId) return
+                                        const targetSt = storeData.structs.find(
+                                          (s) => s.id === pickedId
+                                        )
+                                        if (!targetSt) return
+                                        updateStructDraft(selectedStruct.id, (s) => {
+                                          const cur = normalizePartRefs(s.parts?.[field.key])
+                                          if (cur.some((r) => r.structId === pickedId)) return s
+                                          return {
+                                            ...s,
+                                            parts: {
+                                              ...s.parts,
+                                              [field.key]: [...cur, toStructPartRef(targetSt)]
+                                            },
+                                            updatedAt: Date.now()
+                                          }
+                                        })
+                                      }}
+                                    >
+                                      <option value="">
+                                        + 참조할 구조체 추가 (자기 자신 및 상위 참조 제외)...
+                                      </option>
+                                      {eligibleTargetStructs
+                                        .filter((st) => !refs.some((r) => r.structId === st.id))
+                                        .map((st) => {
+                                          const tSc = storeData.schemas.find(
+                                            (s) => s.id === st.schemaId
+                                          )
+                                          return (
+                                            <option key={st.id} value={st.id}>
+                                              [{tSc?.name || "스키마"}] {st.name}
+                                            </option>
+                                          )
+                                        })}
+                                    </select>
+
+                                    {refs.length === 0 ? (
+                                      <div style={{ fontSize: "12px", color: "#64748b" }}>
+                                        연결된 구조체가 없습니다.
+                                      </div>
+                                    ) : (
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                                        {refs.map((r) => {
+                                          const targetSt = storeData.structs.find(
+                                            (s) => s.id === r.structId
+                                          )
+                                          const tSc = storeData.schemas.find(
+                                            (s) => s.id === targetSt?.schemaId
+                                          )
+                                          return (
+                                            <div
+                                              key={r.structId}
+                                              style={{
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: "8px",
+                                                padding: "5px 10px",
+                                                borderRadius: "7px",
+                                                background: "rgba(192,132,252,.14)",
+                                                border: "1px solid rgba(192,132,252,.38)",
+                                                fontSize: "12.5px"
+                                              }}
+                                            >
+                                              <span
+                                                style={{ cursor: "pointer", fontWeight: 600 }}
+                                                title="클릭하여 해당 구조체로 이동"
+                                                onClick={() =>
+                                                  targetSt && setSelectedStructId(targetSt.id)
+                                                }
+                                              >
+                                                {"\u{1F9E9}"} {targetSt?.name || r.lastLabel || "삭제된 구조체"}
+                                                {tSc && (
+                                                  <span
+                                                    style={{
+                                                      color: "#c4b5fd",
+                                                      fontSize: "11px",
+                                                      marginLeft: "5px"
+                                                    }}
+                                                  >
+                                                    ({tSc.name})
+                                                  </span>
+                                                )}
+                                              </span>
+                                              <button
+                                                style={{
+                                                  background: "none",
+                                                  border: "none",
+                                                  color: "#fca5a5",
+                                                  cursor: "pointer",
+                                                  fontSize: "13px",
+                                                  padding: 0
+                                                }}
+                                                onClick={() =>
+                                                  updateStructDraft(selectedStruct.id, (s) => ({
+                                                    ...s,
+                                                    parts: {
+                                                      ...s.parts,
+                                                      [field.key]: normalizePartRefs(
+                                                        s.parts?.[field.key]
+                                                      ).filter((x) => x.structId !== r.structId)
+                                                    },
+                                                    updatedAt: Date.now()
+                                                  }))
+                                                }
+                                              >
+                                                ×
+                                              </button>
+                                            </div>
+                                          )
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                    <select
+                                      className="mb-st-select"
+                                      style={{ flex: 1 }}
+                                      value={refs[0]?.structId || ""}
+                                      onChange={(e) => {
+                                        const pickedId = e.target.value
+                                        const targetSt = storeData.structs.find(
+                                          (s) => s.id === pickedId
+                                        )
+                                        updateStructDraft(selectedStruct.id, (s) => ({
+                                          ...s,
+                                          parts: {
+                                            ...s.parts,
+                                            [field.key]: targetSt ? toStructPartRef(targetSt) : null
+                                          },
+                                          updatedAt: Date.now()
+                                        }))
+                                      }}
+                                    >
+                                      <option value="">
+                                        -- 참조할 구조체 선택 (자기 자신 및 상위 참조 제외) --
+                                      </option>
+                                      {eligibleTargetStructs.map((st) => {
+                                        const tSc = storeData.schemas.find((s) => s.id === st.schemaId)
+                                        return (
+                                          <option key={st.id} value={st.id}>
+                                            [{tSc?.name || "스키마"}] {st.name}
+                                          </option>
+                                        )
+                                      })}
+                                    </select>
+                                    {refs[0]?.structId && (
+                                      <button
+                                        className="mb-st-btn"
+                                        onClick={() => setSelectedStructId(refs[0].structId!)}
+                                      >
+                                        이동 →
+                                      </button>
+                                    )}
+                                  </div>
+                                )
+                              ) : /* 보드 토큰 필드 바인딩 상태 표시 (단일 & 다중 통합) */
+                                refs.length === 0 ||
+                                  (resolvedPart && resolvedPart.items.length === 0) ? (
+                                  <div style={{ fontSize: "12.5px", color: "#64748b" }}>
+                                    미지정 — 우측{" "}
+                                    <b>{field.multiple ? "보드에서 추가" : "보드에서 선택"}</b> 버튼을 눌러
+                                    토큰을 지정하세요.
+                                  </div>
+                                ) : (
+                                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                                    {(resolvedPart?.items || []).map((item, itemIdx) => {
+                                      const ref = item.ref
+                                      const liveToken = item.token
+                                      const isOffscene = item.status === "offscene" || !liveToken
+
+                                      return (
+                                        <div
+                                          key={ref.tokenId || itemIdx}
+                                          style={{
+                                            display: "flex",
+                                            flexDirection: "column",
+                                            gap: "6px",
+                                            padding: field.multiple ? "8px 10px" : "0",
+                                            borderRadius: field.multiple ? "7px" : "0",
+                                            background: field.multiple
+                                              ? "rgba(15,23,42,.4)"
+                                              : "transparent",
+                                            border: field.multiple
+                                              ? "1px solid rgba(255,255,255,.06)"
+                                              : "none"
+                                          }}
+                                        >
+                                          <div
+                                            style={{
+                                              display: "flex",
+                                              alignItems: "center",
+                                              justifyContent: "space-between",
+                                              gap: "10px"
+                                            }}
+                                          >
+                                            {isOffscene ? (
+                                              <div
+                                                style={{
+                                                  display: "flex",
+                                                  alignItems: "center",
+                                                  gap: "10px"
+                                                }}
+                                              >
+                                                {ref.lastImageUrl && (
+                                                  <img
+                                                    className="mb-st-thumb"
+                                                    src={ref.lastImageUrl}
+                                                    alt=""
+                                                    style={{ opacity: 0.5 }}
+                                                  />
+                                                )}
+                                                <div
+                                                  style={{
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "3px"
+                                                  }}
+                                                >
+                                                  <div
+                                                    style={{
+                                                      display: "flex",
+                                                      alignItems: "center",
+                                                      gap: "6px"
+                                                    }}
+                                                  >
+                                                    <span className="mb-st-badge mb-st-badge-warn">
+                                                      {"\u{26A0}"} 현재 장면에 없음
+                                                    </span>
+                                                    {ref.tokenType && (
+                                                      <span
+                                                        className="mb-st-badge"
+                                                        style={{
+                                                          color: TOKEN_TYPE_COLORS[ref.tokenType]
+                                                        }}
+                                                      >
+                                                        {TOKEN_TYPE_LABELS[ref.tokenType]}
+                                                      </span>
+                                                    )}
+                                                    <span style={{ fontSize: "13px", color: "#cbd5e1" }}>
+                                                      {ref.lastLabel || ref.tokenId}
+                                                    </span>
+                                                  </div>
+                                                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                                    장면 전환으로 숨겨진 마커 패널이거나 삭제된
+                                                    토큰입니다. (ID: {ref.tokenId?.slice(0, 12)})
+                                                  </div>
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              <div
+                                                style={{
+                                                  display: "flex",
+                                                  alignItems: "center",
+                                                  gap: "10px"
+                                                }}
+                                              >
+                                                {liveToken.imageUrl && (
+                                                  <img
+                                                    className="mb-st-thumb"
+                                                    src={liveToken.imageUrl}
+                                                    alt=""
+                                                  />
+                                                )}
+                                                <div
+                                                  style={{
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "2px"
+                                                  }}
+                                                >
+                                                  <div
+                                                    style={{
+                                                      display: "flex",
+                                                      alignItems: "center",
+                                                      gap: "6px"
+                                                    }}
+                                                  >
+                                                    <span
+                                                      className="mb-st-badge"
+                                                      style={{
+                                                        color: TOKEN_TYPE_COLORS[liveToken.type]
+                                                      }}
+                                                    >
+                                                      {TOKEN_TYPE_LABELS[liveToken.type]}
+                                                    </span>
+                                                    <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                                                      {tokenDisplayName(liveToken)}
+                                                    </span>
+                                                  </div>
+                                                  <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                                    위치 ({Math.round(liveToken.x)},{" "}
+                                                    {Math.round(liveToken.y)}) · 크기 {liveToken.width}×
+                                                    {liveToken.height}
+                                                  </span>
+                                                </div>
+                                              </div>
+                                            )}
+
+                                            {field.multiple && (
+                                              <button
+                                                className="mb-st-btn"
+                                                style={{ padding: "4px 8px", fontSize: "11px" }}
+                                                onClick={() =>
+                                                  updateStructDraft(
+                                                    selectedStruct.id,
+                                                    (s) => ({
+                                                      ...s,
+                                                      parts: {
+                                                        ...s.parts,
+                                                        [field.key]: normalizePartRefs(
+                                                          s.parts?.[field.key]
+                                                        ).filter((x) => x.tokenId !== ref.tokenId)
+                                                      },
+                                                      updatedAt: Date.now()
+                                                    }),
+                                                    true
+                                                  )
+                                                }
+                                              >
+                                                제거
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          {/* 컨테이너인 경우 자동 정렬/오버라이드 및 현재 위에 놓인 자식 요소 표시 */}
+                                          {field.isContainer && !isOffscene && (
+                                            <div
+                                              style={{
+                                                padding: "7px 10px",
+                                                borderRadius: "6px",
+                                                background: "rgba(15,23,42,.55)",
+                                                fontSize: "11.5px",
+                                                color: "#cbd5e1",
+                                                display: "flex",
+                                                flexDirection: "column",
+                                                gap: "6px"
+                                              }}
+                                            >
+                                              {(() => {
+                                                const overrideKey = `${selectedStruct.id}:${field.key}`
+                                                const instanceOverride =
+                                                  selectedStruct.containerLayoutOverrides?.[field.key]
+                                                const hasOverride = hasAnyLayoutConfig(instanceOverride)
+                                                const isOverrideOpen =
+                                                  !!expandedStructLayoutKeys[overrideKey]
+                                                const busyKey = `${selectedStruct.id}:${field.key}:${itemIdx}`
+                                                const isArranging = arrangingKey === busyKey
+                                                const effectiveLayout: ContainerLayoutConfig = {
+                                                  ...(field.containerLayout || {}),
+                                                  ...(instanceOverride || {})
+                                                }
+                                                return (
+                                                  <>
+                                                    <div
+                                                      style={{
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        justifyContent: "space-between",
+                                                        gap: "8px",
+                                                        flexWrap: "wrap",
+                                                        paddingBottom: "5px",
+                                                        borderBottom: "1px solid rgba(255,255,255,.06)"
+                                                      }}
+                                                    >
+                                                      <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                                        {"\u{1F4D0}"} 레이아웃:{" "}
+                                                        <span style={{ color: "#cbd5e1" }}>
+                                                          {formatContainerLayoutSummary(effectiveLayout)}
+                                                        </span>
+                                                        {hasOverride && (
+                                                          <span
+                                                            className="mb-st-badge"
+                                                            style={{
+                                                              marginLeft: "6px",
+                                                              fontSize: "10px",
+                                                              color: "#fcd34d",
+                                                              background: "rgba(245,158,11,.15)",
+                                                              border: "1px solid rgba(245,158,11,.35)"
+                                                            }}
+                                                          >
+                                                            오버라이드 적용
+                                                          </span>
+                                                        )}
+                                                      </span>
+                                                      <div style={{ display: "flex", gap: "5px" }}>
+                                                        <button
+                                                          type="button"
+                                                          className="mb-st-btn mb-st-btn-pick"
+                                                          style={{ padding: "3px 8px", fontSize: "11px" }}
+                                                          disabled={isArranging}
+                                                          onClick={() =>
+                                                            void handleArrangeContainer(
+                                                              selectedStruct,
+                                                              field,
+                                                              itemIdx
+                                                            )
+                                                          }
+                                                          title="컨테이너 내부 자식 토큰들을 여백·간격·90° 회전에 맞춰 자동 정렬합니다."
+                                                        >
+                                                          {isArranging ? "정렬 중..." : "\u{2728} 자동 정렬"}
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          className="mb-st-btn"
+                                                          style={{
+                                                            padding: "3px 8px",
+                                                            fontSize: "11px",
+                                                            borderColor: hasOverride
+                                                              ? "rgba(245,158,11,.45)"
+                                                              : undefined
+                                                          }}
+                                                          onClick={() =>
+                                                            setExpandedStructLayoutKeys((prev) => ({
+                                                              ...prev,
+                                                              [overrideKey]: !prev[overrideKey]
+                                                            }))
+                                                          }
+                                                        >
+                                                          {"\u{2699}"} 레이아웃 {isOverrideOpen ? "접기" : "오버라이드"}
+                                                        </button>
+                                                      </div>
+                                                    </div>
+
+                                                    {isOverrideOpen && (
+                                                      <ContainerLayoutEditor
+                                                        value={instanceOverride}
+                                                        fallback={field.containerLayout}
+                                                        onChange={(nextCfg) =>
+                                                          updateStructDraft(selectedStruct.id, (s) => {
+                                                            const nextOverrides = {
+                                                              ...(s.containerLayoutOverrides || {})
+                                                            }
+                                                            if (nextCfg) {
+                                                              nextOverrides[field.key] = nextCfg
+                                                            } else {
+                                                              delete nextOverrides[field.key]
+                                                            }
+                                                            return {
+                                                              ...s,
+                                                              containerLayoutOverrides:
+                                                                Object.keys(nextOverrides).length > 0
+                                                                  ? nextOverrides
+                                                                  : undefined,
+                                                              updatedAt: Date.now()
+                                                            }
+                                                          })
+                                                        }
+                                                        onReset={() =>
+                                                          updateStructDraft(selectedStruct.id, (s) => {
+                                                            const nextOverrides = {
+                                                              ...(s.containerLayoutOverrides || {})
+                                                            }
+                                                            delete nextOverrides[field.key]
+                                                            return {
+                                                              ...s,
+                                                              containerLayoutOverrides:
+                                                                Object.keys(nextOverrides).length > 0
+                                                                  ? nextOverrides
+                                                                  : undefined,
+                                                              updatedAt: Date.now()
+                                                            }
+                                                          })
+                                                        }
+                                                      />
+                                                    )}
+                                                  </>
+                                                )
+                                              })()}
+                                              {field.containerTargetType === "struct" ? (
+                                                <>
+                                                  <div
+                                                    style={{
+                                                      display: "flex",
+                                                      flexWrap: "wrap",
+                                                      gap: "6px",
+                                                      alignItems: "center"
+                                                    }}
+                                                  >
+                                                    <span style={{ color: "#c4b5fd", fontWeight: 600 }}>
+                                                      역추적된 구조체 ({item.childStructs.length}개):
+                                                    </span>
+                                                    {item.childStructs.length === 0 ? (
+                                                      <span style={{ color: "#64748b" }}>없음</span>
+                                                    ) : (
+                                                      item.childStructs.map((hit) => (
+                                                        <button
+                                                          key={hit.struct.id}
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setSelectedStructId(hit.struct.id)
+                                                          }
+                                                          title="클릭하여 해당 구조체로 이동"
+                                                          style={{
+                                                            display: "inline-flex",
+                                                            alignItems: "center",
+                                                            gap: "5px",
+                                                            padding: "3px 9px",
+                                                            borderRadius: "999px",
+                                                            background: "rgba(192,132,252,.18)",
+                                                            border: "1px solid rgba(192,132,252,.45)",
+                                                            color: "#e9d5ff",
+                                                            fontSize: "11.5px",
+                                                            fontWeight: 600,
+                                                            cursor: "pointer"
+                                                          }}
+                                                        >
+                                                          <span>{"\u{1F9E9}"} {hit.struct.name}</span>
+                                                          {hit.schema && (
+                                                            <span
+                                                              style={{
+                                                                color: "#c4b5fd",
+                                                                fontSize: "10.5px",
+                                                                fontWeight: 500
+                                                              }}
+                                                            >
+                                                              ({hit.schema.name})
+                                                            </span>
+                                                          )}
+                                                          <span
+                                                            style={{
+                                                              color: "#94a3b8",
+                                                              fontSize: "10.5px",
+                                                              fontWeight: 400
+                                                            }}
+                                                          >
+                                                            ·{" "}
+                                                            {hit.matchedTokens
+                                                              .map((mt) => tokenDisplayName(mt))
+                                                              .join(", ")}
+                                                          </span>
+                                                        </button>
+                                                      ))
+                                                    )}
+                                                  </div>
+                                                  {(() => {
+                                                    const matchedTokenIds = new Set<string>()
+                                                    for (const hit of item.childStructs) {
+                                                      for (const mt of hit.matchedTokens) {
+                                                        matchedTokenIds.add(mt.id)
+                                                      }
+                                                    }
+                                                    const unmatchedCount = item.children.filter(
+                                                      (ch) => !matchedTokenIds.has(ch.id)
+                                                    ).length
+                                                    if (unmatchedCount === 0) return null
+                                                    return (
+                                                      <div style={{ fontSize: "10.5px", color: "#64748b" }}>
+                                                        (구조체 미소속 또는 스키마 필터 제외 토큰{" "}
+                                                        {unmatchedCount}개 감지됨)
+                                                      </div>
+                                                    )
+                                                  })()}
+                                                </>
+                                              ) : (
+                                                <div
+                                                  style={{
+                                                    display: "flex",
+                                                    flexWrap: "wrap",
+                                                    gap: "6px",
+                                                    alignItems: "center"
+                                                  }}
+                                                >
+                                                  <span style={{ color: "#94a3b8" }}>
+                                                    위에 놓인 토큰 ({item.children.length}개):
+                                                  </span>
+                                                  {item.children.length === 0 ? (
+                                                    <span style={{ color: "#64748b" }}>없음</span>
+                                                  ) : (
+                                                    item.children.map((ch) => {
+                                                      const owner = tokenOwnerMap.get(ch.id)
+                                                      return (
+                                                        <span
+                                                          key={ch.id}
+                                                          className="mb-st-badge"
+                                                          style={{
+                                                            display: "inline-flex",
+                                                            alignItems: "center",
+                                                            gap: "5px",
+                                                            padding: "3px 8px"
+                                                          }}
+                                                        >
+                                                          {ch.imageUrl && (
+                                                            <img
+                                                              src={ch.imageUrl}
+                                                              alt=""
+                                                              style={{
+                                                                width: "18px",
+                                                                height: "18px",
+                                                                borderRadius: "4px",
+                                                                objectFit: "contain",
+                                                                background: "#0f1117"
+                                                              }}
+                                                            />
+                                                          )}
+                                                          <span>{tokenDisplayName(ch)}</span>
+                                                          {owner && (
+                                                            <span
+                                                              onClick={() =>
+                                                                setSelectedStructId(owner.struct.id)
+                                                              }
+                                                              title={`소속 구조체 '${owner.struct.name}'로 이동`}
+                                                              style={{
+                                                                color: "#c4b5fd",
+                                                                fontSize: "10.5px",
+                                                                cursor: "pointer",
+                                                                marginLeft: "2px"
+                                                              }}
+                                                            >
+                                                              ({"\u{1F9E9}"} {owner.struct.name})
+                                                            </span>
+                                                          )}
+                                                        </span>
+                                                      )
+                                                    })
+                                                  )}
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                )}
+                            </div>
+                          )
+                        })
+                      })()}
+                    </>
+                  )
+                })()}
+              </div>
+            </div>
+          ) : viewMode === "manager" && activeTab === "schemas" ? (
+            /* ── 탭 2: 커스텀 스키마 정의 (내장 고정 스키마는 목록 및 저장에서 제외) ── */
+            <div className="mb-st-body">
+              <div className="mb-st-sidebar">
+                <button className="mb-st-btn mb-st-btn-primary" onClick={handleCreateSchema}>
+                  + 새 커스텀 스키마
+                </button>
+                {customSchemasOnly.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#94a3b8", padding: "8px 4px", lineHeight: 1.5 }}>
+                    등록된 커스텀 스키마가 없습니다.
+                  </div>
+                ) : (
+                  customSchemasOnly.map((sc) => {
+                    const usedCount = storeData.structs.filter((s) => s.schemaId === sc.id).length
+                    return (
+                      <button
+                        key={sc.id}
+                        className={`mb-st-list-item ${sc.id === selectedSchema?.id ? "active" : ""}`}
+                        onClick={() => setSelectedSchemaId(sc.id)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              fontSize: "13.5px",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {sc.name}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                          필드 {sc.fields.length}개 · 사용 {usedCount}개
+                        </div>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+
+              <div className="mb-st-main">
+                {!selectedSchema ? (
+                  <div style={{ color: "#64748b", fontSize: "13px", margin: "auto" }}>
+                    왼쪽에서 [+ 새 커스텀 스키마]를 눌러 추가해주세요.
+                  </div>
+                ) : (() => {
+                  const schemaLocked = false
+                  return (
+                    <>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "1fr auto",
+                          gap: "10px",
+                          alignItems: "end"
+                        }}
+                      >
+                        <div>
+                          <label
+                            style={{
+                              display: "block",
+                              fontSize: "12px",
+                              color: "#94a3b8",
+                              marginBottom: "5px"
+                            }}
+                          >
+                            스키마 이름
+                          </label>
+                          <input
+                            className="mb-st-input"
+                            style={{ width: "100%" }}
+                            disabled={schemaLocked}
+                            value={selectedSchema.name}
+                            onChange={(e) =>
+                              updateSchemaDraft(selectedSchema.id, (sc) => ({
+                                ...sc,
+                                name: e.target.value
+                              }))
+                            }
+                          />
+                        </div>
+                        {!schemaLocked && (
+                          <button
+                            className="mb-st-btn mb-st-btn-danger"
+                            onClick={() => handleDeleteSchema(selectedSchema.id)}
+                          >
+                            스키마 삭제
+                          </button>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          style={{
+                            display: "block",
+                            fontSize: "12px",
+                            color: "#94a3b8",
+                            marginBottom: "5px"
+                          }}
+                        >
+                          설명 (선택)
+                        </label>
+                        <input
+                          className="mb-st-input"
+                          style={{ width: "100%" }}
+                          disabled={schemaLocked}
+                          value={selectedSchema.description || ""}
+                          onChange={(e) =>
+                            updateSchemaDraft(selectedSchema.id, (sc) => ({
+                              ...sc,
+                              description: e.target.value
+                            }))
+                          }
+                          placeholder="예: 어떠한 토큰이든 자유롭게 묶어 함께 이동하는 그룹"
+                        />
+                      </div>
+
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
                           gap: "8px",
+                          padding: "8px 11px",
+                          borderRadius: "8px",
+                          cursor: schemaLocked ? "not-allowed" : "pointer",
+                          opacity: schemaLocked ? 0.72 : 1,
+                          background: selectedSchema.defaultSyncMovement
+                            ? "rgba(52,211,153,.09)"
+                            : "rgba(255,255,255,.03)",
+                          border: selectedSchema.defaultSyncMovement
+                            ? "1px solid rgba(52,211,153,.35)"
+                            : "1px solid rgba(255,255,255,.08)",
+                          fontSize: "12.5px",
+                          color: "#e5e7eb"
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={schemaLocked}
+                          checked={!!selectedSchema.defaultSyncMovement}
+                          onChange={(e) =>
+                            updateSchemaDraft(selectedSchema.id, (sc) => ({
+                              ...sc,
+                              defaultSyncMovement: e.target.checked
+                            }))
+                          }
+                        />
+                        <span>
+                          <b>{"\u{1F517}"} 이 스키마로 생성 시 단체 이동 기본 활성화</b>{" "}
+                          <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                            (개별 구조체에서 언제든 켜거나 끌 수 있습니다)
+                          </span>
+                        </span>
+                      </label>
+
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          padding: "8px 11px",
+                          borderRadius: "8px",
+                          cursor: schemaLocked ? "not-allowed" : "pointer",
+                          opacity: schemaLocked ? 0.72 : 1,
+                          background: selectedSchema.autoDeleteWhenEmpty
+                            ? "rgba(56,189,248,.09)"
+                            : "rgba(255,255,255,.03)",
+                          border: selectedSchema.autoDeleteWhenEmpty
+                            ? "1px solid rgba(56,189,248,.35)"
+                            : "1px solid rgba(255,255,255,.08)",
+                          fontSize: "12.5px",
+                          color: "#e5e7eb"
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={schemaLocked}
+                          checked={!!selectedSchema.autoDeleteWhenEmpty}
+                          onChange={(e) =>
+                            updateSchemaDraft(selectedSchema.id, (sc) => ({
+                              ...sc,
+                              autoDeleteWhenEmpty: e.target.checked
+                            }))
+                          }
+                        />
+                        <span>
+                          <b>{"\u{1F9F9}"} 소속 파츠가 모두 보드에서 삭제되면 구조체도 자동 삭제</b>{" "}
+                          <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                            (빈 유령 구조체가 남지 않도록 자동 정리 · 개별 오브젝트에서 변경 가능)
+                          </span>
+                        </span>
+                      </label>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          marginTop: "4px"
+                        }}
+                      >
+                        <span style={{ fontSize: "13px", fontWeight: 700, color: "#cbd5e1" }}>
+                          {schemaLocked
+                            ? "구성 필드 (파츠) — 기본 그룹 스키마는 읽기 전용입니다"
+                            : "구성 필드 (파츠) 정의 — 편집 시 해당 스키마의 모든 구조체에 자동 반영됩니다"}
+                        </span>
+                        {!schemaLocked && (
+                          <button
+                            className="mb-st-btn"
+                            onClick={() =>
+                              updateSchemaDraft(selectedSchema.id, (sc) => ({
+                                ...sc,
+                                fields: [
+                                  ...sc.fields,
+                                  {
+                                    key: genId("field"),
+                                    label: `파츠 ${sc.fields.length + 1}`,
+                                    targetType: "token",
+                                    isContainer: false,
+                                    multiple: false
+                                  }
+                                ]
+                              }))
+                            }
+                          >
+                            + 필드 추가
+                          </button>
+                        )}
+                      </div>
+
+                      {selectedSchema.fields.map((field, idx) => {
+                        const targetType = field.targetType || "token"
+                        const patchField = (patch: Partial<StructFieldDef>, reResolve = false) => {
+                          if (schemaLocked) return
+                          updateSchemaDraft(
+                            selectedSchema.id,
+                            (sc) => ({
+                              ...sc,
+                              fields: sc.fields.map((f, i) => (i === idx ? { ...f, ...patch } : f))
+                            }),
+                            reResolve
+                          )
+                        }
+
+                        return (
+                          <div key={field.key || idx} className="mb-st-card">
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: schemaLocked ? "1.3fr 1fr" : "1.3fr 1fr auto",
+                                gap: "8px",
+                                alignItems: "end"
+                              }}
+                            >
+                              <div>
+                                <label
+                                  style={{
+                                    display: "block",
+                                    fontSize: "11px",
+                                    color: "#94a3b8",
+                                    marginBottom: "3px"
+                                  }}
+                                >
+                                  필드 이름
+                                </label>
+                                <input
+                                  className="mb-st-input"
+                                  style={{ width: "100%" }}
+                                  disabled={schemaLocked}
+                                  value={field.label}
+                                  onChange={(e) => patchField({ label: e.target.value })}
+                                  placeholder="예: 버프 슬롯, 지형 패널, 소속 진영"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  style={{
+                                    display: "block",
+                                    fontSize: "11px",
+                                    color: "#94a3b8",
+                                    marginBottom: "3px"
+                                  }}
+                                >
+                                  필드 종류 (토큰 | 구조체)
+                                </label>
+                                <select
+                                  className="mb-st-select"
+                                  style={{ width: "100%" }}
+                                  disabled={schemaLocked}
+                                  value={targetType}
+                                  onChange={(e) => {
+                                    const nextType = e.target.value as "token" | "struct"
+                                    patchField(
+                                      {
+                                        targetType: nextType,
+                                        isContainer: nextType === "token" ? field.isContainer : false
+                                      },
+                                      true
+                                    )
+                                  }}
+                                >
+                                  <option value="token">보드 토큰</option>
+                                  <option value="struct">구조체 참조</option>
+                                </select>
+                              </div>
+
+                              {!schemaLocked && (
+                                <button
+                                  className="mb-st-btn mb-st-btn-danger"
+                                  onClick={() =>
+                                    updateSchemaDraft(
+                                      selectedSchema.id,
+                                      (sc) => ({
+                                        ...sc,
+                                        fields: sc.fields.filter((_, i) => i !== idx)
+                                      }),
+                                      true
+                                    )
+                                  }
+                                >
+                                  삭제
+                                </button>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                gap: "14px",
+                                fontSize: "12px",
+                                marginTop: "2px",
+                                opacity: schemaLocked ? 0.72 : 1
+                              }}
+                            >
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  cursor: schemaLocked ? "not-allowed" : "pointer",
+                                  color: "#cbd5e1"
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={schemaLocked}
+                                  checked={!!field.multiple}
+                                  onChange={(e) => patchField({ multiple: e.target.checked }, true)}
+                                />
+                                <span>다중 파츠 허용 (여러 개 등록)</span>
+                              </label>
+
+                              {targetType === "token" ? (
+                                <label
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "5px",
+                                    cursor: schemaLocked ? "not-allowed" : "pointer",
+                                    color: "#cbd5e1"
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={schemaLocked}
+                                    checked={!!field.isContainer}
+                                    onChange={(e) =>
+                                      patchField(
+                                        {
+                                          isContainer: e.target.checked,
+                                          containerTargetType: e.target.checked
+                                            ? field.containerTargetType || "token"
+                                            : undefined
+                                        },
+                                        true
+                                      )
+                                    }
+                                  />
+                                  <span>컨테이너 슬롯 (위에 올려진 요소 자동 집계)</span>
+                                </label>
+                              ) : (
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                    marginLeft: "auto"
+                                  }}
+                                >
+                                  <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                                    허용할 구조체 스키마:
+                                  </span>
+                                  <select
+                                    className="mb-st-select"
+                                    style={{ fontSize: "12px", padding: "4px 8px" }}
+                                    disabled={schemaLocked}
+                                    value={field.targetSchemaId || ""}
+                                    onChange={(e) =>
+                                      patchField({ targetSchemaId: e.target.value || undefined }, true)
+                                    }
+                                  >
+                                    <option value="">모든 스키마 허용</option>
+                                    {storeData.schemas.map((sc) => (
+                                      <option key={sc.id} value={sc.id}>
+                                        {sc.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* 컨테이너 전용 옵션: 집계 대상(토큰 | 구조체 역추적), 스키마 필터, 감지 허용 보드 토큰 타입 */}
+                            {targetType === "token" && field.isContainer && (
+                              <div
+                                style={{
+                                  padding: "10px 12px",
+                                  borderRadius: "7px",
+                                  background: "rgba(15,23,42,.5)",
+                                  border: "1px solid rgba(134,239,172,.22)",
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: "8px",
+                                  fontSize: "12px"
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    flexWrap: "wrap",
+                                    alignItems: "center",
+                                    gap: "10px"
+                                  }}
+                                >
+                                  <span style={{ color: "#86efac", fontWeight: 700, fontSize: "11.5px" }}>
+                                    컨테이너 집계 설정:
+                                  </span>
+                                  <select
+                                    className="mb-st-select"
+                                    style={{ fontSize: "12px", padding: "4px 8px" }}
+                                    disabled={schemaLocked}
+                                    value={field.containerTargetType || "token"}
+                                    onChange={(e) =>
+                                      patchField(
+                                        {
+                                          containerTargetType: e.target.value as "token" | "struct"
+                                        },
+                                        true
+                                      )
+                                    }
+                                  >
+                                    <option value="token">보드 토큰 (올려진 토큰 직접 집계)</option>
+                                    <option value="struct">소속 구조체 (역추적하여 구조체로 집계)</option>
+                                  </select>
+
+                                  {field.containerTargetType === "struct" && (
+                                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                      <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
+                                        스키마 필터:
+                                      </span>
+                                      <select
+                                        className="mb-st-select"
+                                        style={{ fontSize: "12px", padding: "4px 8px" }}
+                                        disabled={schemaLocked}
+                                        value={field.containerTargetSchemaId || ""}
+                                        onChange={(e) =>
+                                          patchField(
+                                            {
+                                              containerTargetSchemaId: e.target.value || undefined
+                                            },
+                                            true
+                                          )
+                                        }
+                                      >
+                                        <option value="">전체 스키마</option>
+                                        {storeData.schemas.map((sc) => (
+                                          <option key={sc.id} value={sc.id}>
+                                            {sc.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                    flexWrap: "wrap"
+                                  }}
+                                >
+                                  <span style={{ color: "#94a3b8", fontSize: "11px" }}>
+                                    내부 감지 허용 토큰 타입:
+                                  </span>
+                                  {ALL_TOKEN_TYPES.map((tp) => {
+                                    const checked =
+                                      field.allowedTypes === undefined
+                                        ? true
+                                        : field.allowedTypes.includes(tp)
+                                    return (
+                                      <label
+                                        key={tp}
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "4px",
+                                          fontSize: "11.5px",
+                                          cursor: schemaLocked ? "not-allowed" : "pointer",
+                                          color: checked ? TOKEN_TYPE_COLORS[tp] : "#64748b"
+                                        }}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          disabled={schemaLocked}
+                                          checked={checked}
+                                          onChange={(e) => {
+                                            const base =
+                                              field.allowedTypes === undefined
+                                                ? [...ALL_TOKEN_TYPES]
+                                                : [...field.allowedTypes]
+                                            const next = e.target.checked
+                                              ? Array.from(new Set([...base, tp]))
+                                              : base.filter((x) => x !== tp)
+                                            patchField(
+                                              {
+                                                allowedTypes:
+                                                  next.length === ALL_TOKEN_TYPES.length
+                                                    ? undefined
+                                                    : next
+                                              },
+                                              true
+                                            )
+                                          }}
+                                        />
+                                        <span>{TOKEN_TYPE_LABELS[tp]}</span>
+                                      </label>
+                                    )
+                                  })}
+                                </div>
+
+                                {/* 컨테이너 정밀 레이아웃 기본 규칙 (접기/펼치기) */}
+                                {(() => {
+                                  const layoutKey = `${selectedSchema.id}:${field.key}`
+                                  const isExpanded = !!expandedSchemaLayoutKeys[layoutKey]
+                                  const hasCustom = hasAnyLayoutConfig(field.containerLayout)
+                                  return (
+                                    <div
+                                      style={{
+                                        borderTop: "1px solid rgba(255,255,255,.07)",
+                                        paddingTop: "7px",
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: "7px"
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "space-between",
+                                          gap: "8px"
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedSchemaLayoutKeys((prev) => ({
+                                              ...prev,
+                                              [layoutKey]: !prev[layoutKey]
+                                            }))
+                                          }
+                                          style={{
+                                            background: "none",
+                                            border: "none",
+                                            padding: 0,
+                                            color: "#93c5fd",
+                                            fontSize: "11.5px",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "5px"
+                                          }}
+                                        >
+                                          <span>{isExpanded ? "▾" : "▸"}</span>
+                                          <span>{"\u{1F4D0}"} 정밀 레이아웃 설정 (자동 배치·회전·여백)</span>
+                                        </button>
+                                        <span
+                                          className="mb-st-badge"
+                                          style={{
+                                            fontSize: "10.5px",
+                                            color: hasCustom ? "#bfdbfe" : "#94a3b8",
+                                            background: hasCustom
+                                              ? "rgba(59,130,246,.16)"
+                                              : "rgba(255,255,255,.05)"
+                                          }}
+                                        >
+                                          {formatContainerLayoutSummary(field.containerLayout)}
+                                        </span>
+                                      </div>
+
+                                      {isExpanded && (
+                                        <ContainerLayoutEditor
+                                          value={field.containerLayout}
+                                          disabled={schemaLocked}
+                                          onChange={(nextCfg) =>
+                                            patchField({ containerLayout: nextCfg })
+                                          }
+                                          onReset={() => patchField({ containerLayout: undefined })}
+                                        />
+                                      )}
+                                    </div>
+                                  )
+                                })()}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </>
+                  )
+                })()}
+              </div>
+            </div>
+          ) : viewMode === "manager" && activeTab === "templates" ? (
+            /* ── 탭 3: 구조체 템플릿 / 프리셋 복제 스포너 ── */
+            <div className="mb-st-body">
+              <div className="mb-st-sidebar">
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "#93c5fd", padding: "2px 4px" }}>
+                  저장된 템플릿 ({templatesList.length})
+                </div>
+                {templatesList.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: "12px",
+                      color: "#64748b",
+                      padding: "8px 4px",
+                      lineHeight: 1.55
+                    }}
+                  >
+                    저장된 템플릿이 없습니다.
+                    <br />
+                    <b>[구조체]</b> 탭에서 원하는 구조체를 선택한 뒤{" "}
+                    <b>{"\u{1F4E6}"} 템플릿으로 저장</b> 버튼을 눌러 프리셋을 만들어 보세요.
+                  </div>
+                ) : (
+                  templatesList.map((tpl) => {
+                    const sc = storeData.schemas.find((s) => s.id === tpl.schemaId)
+                    const totalTokens = tpl.parts.reduce((acc, p) => acc + p.tokens.length, 0)
+                    const hasCharPart = tpl.parts.some(
+                      (p) =>
+                        p.spawnMode === "character_prompt" ||
+                        p.tokens.some((tk) => tk.type === "roomCharacter")
+                    )
+                    return (
+                      <button
+                        key={tpl.id}
+                        className={`mb-st-list-item ${tpl.id === selectedTemplateId ? "active" : ""
+                          }`}
+                        onClick={() => setSelectedTemplateId(tpl.id)}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: "13px" }}>{"\u{1F4E6}"} {tpl.name}</div>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            flexWrap: "wrap",
+                            fontSize: "11px",
+                            color: "#94a3b8"
+                          }}
+                        >
+                          <span>{sc?.name || "스키마"}</span>
+                          <span>· 토큰 {totalTokens}개</span>
+                          {hasCharPart && (
+                            <span
+                              className="mb-st-badge"
+                              style={{
+                                fontSize: "10px",
+                                color: "#38bdf8",
+                                background: "rgba(56,189,248,.14)"
+                              }}
+                            >
+                              캐릭터 포함
+                            </span>
+                          )}
+                        </div>
+                        {tpl.tags && tpl.tags.length > 0 && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", marginTop: "2px" }}>
+                            {tpl.tags.map((tg) => (
+                              <span
+                                key={tg}
+                                className="mb-st-badge"
+                                style={{ fontSize: "10px", padding: "1px 6px", color: "#bae6fd" }}
+                              >
+                                {tg}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+
+              <div className="mb-st-main">
+                {!selectedTemplate ? (
+                  <div style={{ color: "#64748b", fontSize: "13px", margin: "auto", textAlign: "center", lineHeight: 1.6 }}>
+                    왼쪽에서 템플릿을 선택하거나,
+                    <br />
+                    <b>[구조체]</b> 탭에서 <b>{"\u{1F4E6}"} 템플릿으로 저장</b>으로 새 프리셋을 만들어주세요.
+                  </div>
+                ) : (() => {
+                  const tplSchema =
+                    storeData.schemas.find((s) => s.id === selectedTemplate.schemaId) || null
+                  const charPartSpecs = selectedTemplate.parts.filter(
+                    (p) =>
+                      p.spawnMode === "character_prompt" ||
+                      p.tokens.some((tk) => tk.type === "roomCharacter")
+                  )
+                  return (
+                    <>
+                      {/* 템플릿 헤더 */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "10px",
                           flexWrap: "wrap"
                         }}
                       >
-                        <span style={{ fontSize: "13px", fontWeight: 700, color: "#93c5fd" }}>
-                          {"\u{1F3F7}\u{FE0F}"} 구조체 태그 (소속 파츠 자동 동기화)
-                        </span>
-                        <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                          추가·제거 시 직접 소속된 파츠(@tags/memo/text)에 즉시 반영됩니다.
-                        </span>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                            <span style={{ fontSize: "16px", fontWeight: 700, color: "#f3f4f6" }}>
+                              {"\u{1F4E6}"} {selectedTemplate.name}
+                            </span>
+                            <span className="mb-st-badge" style={{ color: "#93c5fd" }}>
+                              스키마: {tplSchema?.name || selectedTemplate.schemaId}
+                            </span>
+                            {selectedTemplate.syncMovement && (
+                              <span
+                                className="mb-st-badge"
+                                style={{
+                                  color: "#34d399",
+                                  background: "rgba(52,211,153,.14)",
+                                  border: "1px solid rgba(52,211,153,.35)"
+                                }}
+                              >
+                                {"\u{1F517}"} 연동 이동
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                            생성 시각: {new Date(selectedTemplate.createdAt).toLocaleString()}
+                            {selectedTemplate.tags && selectedTemplate.tags.length > 0 && (
+                              <span style={{ marginLeft: "8px", color: "#bae6fd" }}>
+                                · 태그: {selectedTemplate.tags.join(" ")}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          className="mb-st-btn mb-st-btn-danger"
+                          onClick={() => void handleDeleteTemplate(selectedTemplate)}
+                        >
+                          템플릿 삭제
+                        </button>
                       </div>
 
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", alignItems: "center" }}>
-                        {(selectedStruct.tags || []).length === 0 ? (
-                          <span style={{ fontSize: "11.5px", color: "#64748b" }}>
-                            부여된 구조체 태그가 없습니다.
+                      {/* 보드 소환 패널 */}
+                      <div
+                        className="mb-st-card"
+                        style={{
+                          borderColor: "rgba(59,130,246,.38)",
+                          background: "rgba(30,41,59,.55)"
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px"
+                          }}
+                        >
+                          <span style={{ fontSize: "13.5px", fontWeight: 700, color: "#93c5fd" }}>
+                            {"\u{1F680}"} 보드에 묶음 소환 & 자동 구조체 등록
                           </span>
+                          <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                            원점 (X, Y) 기준 상대 좌표(그리드 단위)로 배치됩니다.
+                          </span>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1.6fr 0.7fr 0.7fr",
+                            gap: "10px"
+                          }}
+                        >
+                          <div>
+                            <label
+                              style={{
+                                display: "block",
+                                fontSize: "11.5px",
+                                color: "#94a3b8",
+                                marginBottom: "4px"
+                              }}
+                            >
+                              새 구조체 이름
+                            </label>
+                            <input
+                              className="mb-st-input"
+                              style={{ width: "100%" }}
+                              value={spawnName}
+                              onChange={(e) => setSpawnName(e.target.value)}
+                              placeholder={selectedTemplate.name}
+                            />
+                          </div>
+                          <div>
+                            <label
+                              style={{
+                                display: "block",
+                                fontSize: "11.5px",
+                                color: "#94a3b8",
+                                marginBottom: "4px"
+                              }}
+                            >
+                              원점 X (그리드)
+                            </label>
+                            <input
+                              type="number"
+                              step={1}
+                              className="mb-st-input"
+                              style={{ width: "100%" }}
+                              value={spawnOriginX}
+                              onChange={(e) => setSpawnOriginX(Number(e.target.value) || 0)}
+                            />
+                          </div>
+                          <div>
+                            <label
+                              style={{
+                                display: "block",
+                                fontSize: "11.5px",
+                                color: "#94a3b8",
+                                marginBottom: "4px"
+                              }}
+                            >
+                              원점 Y (그리드)
+                            </label>
+                            <input
+                              type="number"
+                              step={1}
+                              className="mb-st-input"
+                              style={{ width: "100%" }}
+                              value={spawnOriginY}
+                              onChange={(e) => setSpawnOriginY(Number(e.target.value) || 0)}
+                            />
+                          </div>
+                        </div>
+
+                        {selectedTemplate.tags && selectedTemplate.tags.length > 0 && (
+                          <label
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "7px",
+                              fontSize: "12px",
+                              color: "#cbd5e1",
+                              cursor: "pointer"
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={spawnApplyTags}
+                              onChange={(e) => setSpawnApplyTags(e.target.checked)}
+                            />
+                            <span>
+                              소환 직후 템플릿 태그(<b>{selectedTemplate.tags.join(", ")}</b>) 자동 동기화 적용
+                            </span>
+                          </label>
+                        )}
+
+                        {/* 캐릭터 파츠별 3모드 선택 */}
+                        {charPartSpecs.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                            <div style={{ fontSize: "12px", fontWeight: 700, color: "#7dd3fc" }}>
+                              캐릭터 파츠 처리 방식 ({charPartSpecs.length}개)
+                            </div>
+                            {charPartSpecs.map((partSpec) => {
+                              const fieldDef = tplSchema?.fields.find(
+                                (f) => f.key === partSpec.fieldKey
+                              )
+                              const charSnap = partSpec.tokens.find(
+                                (tk) => tk.type === "roomCharacter"
+                              )
+                              const choice: TemplateCharacterSpawnChoice = spawnCharChoices[
+                                partSpec.fieldKey
+                              ] || {
+                                mode: "leave_empty"
+                              }
+
+                              const updateChoice = (patch: Partial<TemplateCharacterSpawnChoice>) => {
+                                setSpawnCharChoices((prev) => ({
+                                  ...prev,
+                                  [partSpec.fieldKey]: {
+                                    ...(prev[partSpec.fieldKey] || { mode: "leave_empty" }),
+                                    ...patch
+                                  }
+                                }))
+                              }
+
+                              return (
+                                <div
+                                  key={partSpec.fieldKey}
+                                  style={{
+                                    padding: "9px 11px",
+                                    borderRadius: "7px",
+                                    background: "rgba(15,23,42,.55)",
+                                    border: "1px solid rgba(56,189,248,.28)",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "8px"
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: "8px",
+                                      flexWrap: "wrap"
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
+                                      {charSnap?.payload?.iconUrl && (
+                                        <img
+                                          className="mb-st-thumb"
+                                          style={{ width: "24px", height: "24px" }}
+                                          src={charSnap.payload.iconUrl}
+                                          alt=""
+                                        />
+                                      )}
+                                      <span style={{ fontWeight: 700, fontSize: "12.5px" }}>
+                                        {fieldDef?.label || partSpec.fieldKey}
+                                      </span>
+                                      {charSnap?.payload?.name && (
+                                        <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                                          (스냅샷: {charSnap.payload.name})
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <select
+                                      className="mb-st-select"
+                                      style={{ fontSize: "12px", padding: "4px 8px" }}
+                                      value={choice.mode}
+                                      onChange={(e) => {
+                                        const nextMode = e.target
+                                          .value as TemplateCharacterSpawnChoice["mode"]
+                                        updateChoice({
+                                          mode: nextMode,
+                                          existingCharacterId:
+                                            nextMode === "link_existing"
+                                              ? choice.existingCharacterId || roomCharacters[0]?.id
+                                              : choice.existingCharacterId,
+                                          moveExistingToSlot:
+                                            nextMode === "link_existing"
+                                              ? choice.moveExistingToSlot ?? true
+                                              : choice.moveExistingToSlot
+                                        })
+                                      }}
+                                    >
+                                      <option value="link_existing">기존 캐릭터 연결</option>
+                                      <option value="clone_new">새 캐릭터로 복제</option>
+                                      <option value="leave_empty">비움 (패널만 소환)</option>
+                                    </select>
+                                  </div>
+
+                                  {choice.mode === "link_existing" && (
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: "10px",
+                                        flexWrap: "wrap"
+                                      }}
+                                    >
+                                      <select
+                                        className="mb-st-select"
+                                        style={{ flex: 1, minWidth: "180px", fontSize: "12px", padding: "5px 8px" }}
+                                        value={choice.existingCharacterId || ""}
+                                        onChange={(e) =>
+                                          updateChoice({ existingCharacterId: e.target.value })
+                                        }
+                                      >
+                                        {roomCharacters.length === 0 ? (
+                                          <option value="">방에 캐릭터가 없습니다</option>
+                                        ) : (
+                                          roomCharacters.map((ch) => (
+                                            <option key={ch.id} value={ch.id}>
+                                              {tokenDisplayName(ch)}
+                                              {ch.visible === false ? " (숨김)" : ""}
+                                            </option>
+                                          ))
+                                        )}
+                                      </select>
+                                      <label
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "5px",
+                                          fontSize: "11.5px",
+                                          color: "#cbd5e1",
+                                          cursor: "pointer"
+                                        }}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={choice.moveExistingToSlot !== false}
+                                          onChange={(e) =>
+                                            updateChoice({ moveExistingToSlot: e.target.checked })
+                                          }
+                                        />
+                                        <span>템플릿 슬롯 위치로 이동</span>
+                                      </label>
+                                    </div>
+                                  )}
+
+                                  {choice.mode === "clone_new" && (
+                                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                      템플릿 저장 당시의 스테이터스·파라미터·표정·채팅 팔레트로 새 캐릭터를 생성해 연결합니다.
+                                    </div>
+                                  )}
+
+                                  {choice.mode === "leave_empty" && (
+                                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                      캐릭터 슬롯을 비워둔 채 스크린/마커 패널만 복제하고 구조체로 등록합니다.
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "2px" }}>
+                          <button
+                            className="mb-st-btn mb-st-btn-primary"
+                            style={{ padding: "8px 16px", fontSize: "13px" }}
+                            disabled={isSpawning}
+                            onClick={() => void handleSpawnTemplate(selectedTemplate)}
+                          >
+                            {isSpawning ? "보드에 소환 중..." : "\u{1F680} 보드에 소환"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 포함된 파츠 스냅샷 미리보기 */}
+                      <div className="mb-st-card">
+                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#cbd5e1" }}>
+                          포함된 파츠 미리보기 ({selectedTemplate.parts.length}개 필드)
+                        </div>
+                        {selectedTemplate.parts.length === 0 ? (
+                          <div style={{ fontSize: "12px", color: "#64748b" }}>
+                            저장된 파츠 스냅샷이 없습니다.
+                          </div>
                         ) : (
-                          (selectedStruct.tags || []).map((tg) => (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                            {selectedTemplate.parts.map((partSpec) => {
+                              const fieldDef = tplSchema?.fields.find(
+                                (f) => f.key === partSpec.fieldKey
+                              )
+                              return (
+                                <div
+                                  key={partSpec.fieldKey}
+                                  style={{
+                                    padding: "8px 10px",
+                                    borderRadius: "7px",
+                                    background: "rgba(15,23,42,.45)",
+                                    border: "1px solid rgba(255,255,255,.06)",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "6px"
+                                  }}
+                                >
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                    <span style={{ fontWeight: 700, fontSize: "12.5px" }}>
+                                      {fieldDef?.label || partSpec.fieldKey}
+                                    </span>
+                                    <span className="mb-st-badge" style={{ fontSize: "10.5px" }}>
+                                      {partSpec.spawnMode === "character_prompt"
+                                        ? "캐릭터 선택"
+                                        : partSpec.spawnMode === "clone"
+                                          ? "토큰 복제"
+                                          : "건너뜀"}
+                                    </span>
+                                    <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                      ({partSpec.tokens.length}개)
+                                    </span>
+                                  </div>
+
+                                  {partSpec.tokens.length === 0 ? (
+                                    <div style={{ fontSize: "11px", color: "#64748b" }}>비어 있음</div>
+                                  ) : (
+                                    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                                      {partSpec.tokens.map((snap, sIdx) => {
+                                        const thumbUrl =
+                                          snap.payload?.imageUrl ||
+                                          snap.payload?.iconUrl ||
+                                          snap.payload?.coverImageUrl
+                                        const label =
+                                          String(
+                                            snap.payload?.name ||
+                                            snap.payload?.text ||
+                                            snap.payload?.memo ||
+                                            ""
+                                          ).trim() || TOKEN_TYPE_LABELS[snap.type]
+                                        return (
+                                          <div
+                                            key={sIdx}
+                                            style={{
+                                              display: "flex",
+                                              alignItems: "center",
+                                              gap: "8px",
+                                              fontSize: "12px"
+                                            }}
+                                          >
+                                            {thumbUrl ? (
+                                              <img
+                                                className="mb-st-thumb"
+                                                style={{ width: "26px", height: "26px" }}
+                                                src={thumbUrl}
+                                                alt=""
+                                              />
+                                            ) : (
+                                              <div
+                                                className="mb-st-thumb"
+                                                style={{ width: "26px", height: "26px" }}
+                                              />
+                                            )}
+                                            <span
+                                              className="mb-st-badge"
+                                              style={{ color: TOKEN_TYPE_COLORS[snap.type] }}
+                                            >
+                                              {TOKEN_TYPE_LABELS[snap.type]}
+                                            </span>
+                                            <span
+                                              style={{
+                                                fontWeight: 600,
+                                                overflow: "hidden",
+                                                textOverflow: "ellipsis",
+                                                whiteSpace: "nowrap",
+                                                flex: 1
+                                              }}
+                                            >
+                                              {label}
+                                            </span>
+                                            <span style={{ fontSize: "11px", color: "#94a3b8" }}>
+                                              상대 ({snap.dx}, {snap.dy}) · {snap.width}×{snap.height}
+                                              {snap.angle ? ` · ${snap.angle}°` : ""}
+                                            </span>
+                                          </div>
+                                        )
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )
+                })()}
+              </div>
+            </div>
+          ) : viewMode === "batch-tags" ? (
+            /* ── 우클릭 다중 선택: 태그 일괄 추가 / 제거 모드 ── */
+            <div className="mb-st-body">
+              {/* 좌측: 선택된 대상 토큰 목록 */}
+              <div className="mb-st-sidebar" style={{ width: "295px" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#93c5fd" }}>
+                    태그 대상 토큰 ({batchTargetInfo.taggable.length}개)
+                  </span>
+                  <span style={{ fontSize: "11px", color: "#94a3b8" }}>스크린 · 마커 · 캐릭터</span>
+                </div>
+
+                {batchTargetInfo.excludedCount > 0 && (
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "#fcd34d",
+                      background: "rgba(245,158,11,.12)",
+                      border: "1px solid rgba(245,158,11,.3)",
+                      borderRadius: "6px",
+                      padding: "6px 8px",
+                      lineHeight: 1.4
+                    }}
+                  >
+                    {"\u{2139}\u{FE0F}"} 태그를 붙일 수 없는 토큰(덱/주사위) {batchTargetInfo.excludedCount}개는
+                    대상에서 제외되었습니다.
+                  </div>
+                )}
+
+                {batchTargetInfo.taggable.length > 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "5px",
+                      paddingBottom: "6px",
+                      borderBottom: "1px solid rgba(255,255,255,.08)"
+                    }}
+                  >
+                    <button
+                      className="mb-st-btn"
+                      style={{ fontSize: "11px", padding: "4px 8px" }}
+                      onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "show")}
+                    >
+                      {"\u{1F441}\u{FE0F}"} 모두 나타나기
+                    </button>
+                    <button
+                      className="mb-st-btn"
+                      style={{ fontSize: "11px", padding: "4px 8px" }}
+                      onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "hide")}
+                    >
+                      {"\u{1F648}"} 모두 숨기기
+                    </button>
+                    <button
+                      className="mb-st-btn"
+                      style={{ fontSize: "11px", padding: "4px 8px" }}
+                      onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "lock")}
+                    >
+                      {"\u{1F512}"} 위치 고정
+                    </button>
+                    <button
+                      className="mb-st-btn"
+                      style={{ fontSize: "11px", padding: "4px 8px" }}
+                      onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "unlock")}
+                    >
+                      {"\u{1F513}"} 고정 해제
+                    </button>
+                  </div>
+                )}
+
+                {batchTargetInfo.taggable.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#64748b", marginTop: "8px" }}>
+                    선택된 토큰 중 태그를 붙일 수 있는 스크린 패널이나 마커 패널이 없습니다.
+                  </div>
+                ) : (
+                  batchTargetInfo.taggable.map((tk) => (
+                    <div
+                      key={tk.id}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "6px",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        background: "rgba(255,255,255,.03)",
+                        border: "1px solid rgba(255,255,255,.08)"
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {tokenDisplayName(tk)}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px" }}>
+                            <span
+                              className="mb-st-badge"
+                              style={{
+                                fontSize: "10px",
+                                color: TOKEN_TYPE_COLORS[tk.type],
+                                border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
+                              }}
+                            >
+                              {TOKEN_TYPE_LABELS[tk.type]}
+                            </span>
+                            <span style={{ fontSize: "10px", color: "#64748b" }}>
+                              {tk.type === "roomItem"
+                                ? "memo"
+                                : tk.type === "roomCharacter"
+                                  ? "@tags"
+                                  : "text"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 개별 토큰 보유 태그 칩 */}
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                        {(tk.tags || []).length === 0 ? (
+                          <span style={{ fontSize: "11px", color: "#64748b" }}>부착된 태그 없음</span>
+                        ) : (
+                          (tk.tags || []).map((tg) => (
                             <span
                               key={tg}
                               className="mb-st-badge"
                               style={{
-                                background: "rgba(56,189,248,.18)",
-                                border: "1px solid rgba(56,189,248,.45)",
+                                background: "rgba(56,189,248,.15)",
+                                border: "1px solid rgba(56,189,248,.4)",
                                 color: "#bae6fd",
-                                gap: "5px"
+                                gap: "4px"
                               }}
                             >
                               <span>{tg}</span>
                               <button
                                 type="button"
-                                onClick={() => void handleRemoveStructTag(selectedStruct.id, tg)}
-                                title={`구조체와 소속 파츠에서 '${tg}' 제거`}
+                                title={`이 토큰에서 '${tg}' 태그 제거`}
+                                onClick={() => handleRemoveTagsFromTokens([tk], [tg])}
                                 style={{
                                   background: "none",
                                   border: "none",
@@ -4380,2744 +6567,303 @@ function StructManagerApp() {
                           ))
                         )}
                       </div>
-
-                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                        <input
-                          className="mb-st-input"
-                          style={{ flex: 1, fontSize: "12px", padding: "5px 8px" }}
-                          value={structTagInput}
-                          onChange={(e) => setStructTagInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && structTagInput.trim()) {
-                              e.preventDefault()
-                              void handleAddStructTags(selectedStruct.id, structTagInput)
-                            }
-                          }}
-                          placeholder="#태그 추가 후 Enter (예: #아군, #보스)"
-                        />
-                        <button
-                          className="mb-st-btn mb-st-btn-primary"
-                          style={{ padding: "5px 10px", fontSize: "12px" }}
-                          disabled={isSaving || !structTagInput.trim()}
-                          onClick={() => void handleAddStructTags(selectedStruct.id, structTagInput)}
-                        >
-                          + 동기화 추가
-                        </button>
-                      </div>
                     </div>
-
-                    {/* 파츠 목록 */}
-                    {(() => {
-                      const sc = storeData.schemas.find((s) => s.id === selectedStruct.schemaId)
-                      if (!sc) {
-                        return (
-                          <div style={{ color: "#f87171", fontSize: "13px" }}>
-                            연결된 스키마를 찾을 수 없습니다.
-                          </div>
-                        )
-                      }
-                      const resolved = resolvedMap[selectedStruct.id]
-                      return sc.fields.map((field) => {
-                        const targetType = field.targetType || "token"
-                        const refs = normalizePartRefs(selectedStruct.parts?.[field.key])
-                        const resolvedPart = resolved?.parts?.[field.key]
-
-                        // 구조체 참조 필드인 경우: 자기 자신 및 상위 참조(조상) 구조체를 드롭다운에서 제외
-                        const eligibleTargetStructs =
-                          targetType === "struct"
-                            ? storeData.structs.filter((st) => {
-                              if (forbiddenForSelectedStruct.has(st.id)) return false
-                              if (field.targetSchemaId && st.schemaId !== field.targetSchemaId) {
-                                return false
-                              }
-                              return true
-                            })
-                            : []
-
-                        return (
-                          <div key={field.key} className="mb-st-card">
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: "8px"
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "6px",
-                                  flexWrap: "wrap"
-                                }}
-                              >
-                                <span style={{ fontWeight: 700, fontSize: "13.5px" }}>
-                                  {field.label}
-                                </span>
-                                {targetType === "struct" ? (
-                                  <span className="mb-st-badge" style={{ color: "#c084fc" }}>
-                                    구조체 참조
-                                  </span>
-                                ) : (
-                                  field.isContainer && (
-                                    <>
-                                      <span className="mb-st-badge" style={{ color: "#86efac" }}>
-                                        컨테이너
-                                      </span>
-                                      {field.containerTargetType === "struct" && (
-                                        <span className="mb-st-badge" style={{ color: "#c084fc" }}>
-                                          역추적:{" "}
-                                          {field.containerTargetSchemaId
-                                            ? storeData.schemas.find(
-                                              (s) => s.id === field.containerTargetSchemaId
-                                            )?.name || "지정 스키마"
-                                            : "전체 스키마"}
-                                        </span>
-                                      )}
-                                    </>
-                                  )
-                                )}
-                                {field.multiple && (
-                                  <span className="mb-st-badge" style={{ color: "#38bdf8" }}>
-                                    다중 파츠 ({refs.length}개)
-                                  </span>
-                                )}
-                              </div>
-
-                              {targetType === "token" && (
-                                <div style={{ display: "flex", gap: "6px" }}>
-                                  <button
-                                    className="mb-st-btn mb-st-btn-pick"
-                                    onClick={() =>
-                                      setPickerTarget({
-                                        label: `[${selectedStruct.name}]의 "${field.label}"`,
-                                        onPick: (picked) => {
-                                          const existingOwner = findTokenOwnerInList(
-                                            storeData.structs,
-                                            storeData.schemas,
-                                            picked.id
-                                          )
-                                          if (
-                                            existingOwner &&
-                                            existingOwner.struct.id !== selectedStruct.id
-                                          ) {
-                                            const ok = confirm(
-                                              `'${tokenDisplayName(picked)}' 토큰은 이미 구조체 '${existingOwner.struct.name}'의 '${existingOwner.field.label}'에 소속되어 있습니다.\n\n기존 구조체에서 연결을 해제하고 '${selectedStruct.name}'의 '${field.label}'(으)로 소유권을 이전하시겠습니까?`
-                                            )
-                                            if (!ok) {
-                                              showToast("소유권 이전이 취소되었습니다.")
-                                              return
-                                            }
-                                          }
-
-                                          setStoreData((prev) => {
-                                            // 1:1 소유권 보장: 기존 소유 구조체 및 동일 구조체 내 다른 필드에서 먼저 제거
-                                            const stripped = stripTokenIdsFromStructs(
-                                              prev.structs,
-                                              prev.schemas,
-                                              new Set([picked.id])
-                                            )
-                                            const next: BoardStructStoreData = {
-                                              ...prev,
-                                              structs: stripped.map((s) => {
-                                                if (s.id !== selectedStruct.id) return s
-                                                const cur = normalizePartRefs(s.parts?.[field.key])
-                                                const nextVal = field.multiple
-                                                  ? cur.some((r) => r.tokenId === picked.id)
-                                                    ? cur
-                                                    : [...cur, toPartRef(picked)]
-                                                  : toPartRef(picked)
-                                                return {
-                                                  ...s,
-                                                  parts: { ...s.parts, [field.key]: nextVal },
-                                                  updatedAt: Date.now()
-                                                }
-                                              })
-                                            }
-                                            void syncResolvedDraft(next)
-                                            return next
-                                          })
-                                          showToast(
-                                            existingOwner &&
-                                              existingOwner.struct.id !== selectedStruct.id
-                                              ? `\u{1F504} '${existingOwner.struct.name}' → '${selectedStruct.name}' (${field.label})로 소유권 이전됨`
-                                              : `\u{1F3AF} '${selectedStruct.name}' → ${field.label}에 '${tokenDisplayName(picked)}' 지정됨`
-                                          )
-                                        }
-                                      })
-                                    }
-                                  >
-                                    {"\u{1F3AF}"} {field.multiple ? "보드에서 추가" : "보드에서 선택"}
-                                  </button>
-                                  {refs.length > 0 && (
-                                    <button
-                                      className="mb-st-btn"
-                                      onClick={() =>
-                                        updateStructDraft(
-                                          selectedStruct.id,
-                                          (s) => ({
-                                            ...s,
-                                            parts: {
-                                              ...s.parts,
-                                              [field.key]: field.multiple ? [] : null
-                                            },
-                                            updatedAt: Date.now()
-                                          }),
-                                          true
-                                        )
-                                      }
-                                    >
-                                      {field.multiple ? "전체 해제" : "해제"}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* 구조체 참조 필드 렌더링 */}
-                            {targetType === "struct" ? (
-                              field.multiple ? (
-                                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                                  <select
-                                    className="mb-st-select"
-                                    value=""
-                                    onChange={(e) => {
-                                      const pickedId = e.target.value
-                                      if (!pickedId) return
-                                      const targetSt = storeData.structs.find(
-                                        (s) => s.id === pickedId
-                                      )
-                                      if (!targetSt) return
-                                      updateStructDraft(selectedStruct.id, (s) => {
-                                        const cur = normalizePartRefs(s.parts?.[field.key])
-                                        if (cur.some((r) => r.structId === pickedId)) return s
-                                        return {
-                                          ...s,
-                                          parts: {
-                                            ...s.parts,
-                                            [field.key]: [...cur, toStructPartRef(targetSt)]
-                                          },
-                                          updatedAt: Date.now()
-                                        }
-                                      })
-                                    }}
-                                  >
-                                    <option value="">
-                                      + 참조할 구조체 추가 (자기 자신 및 상위 참조 제외)...
-                                    </option>
-                                    {eligibleTargetStructs
-                                      .filter((st) => !refs.some((r) => r.structId === st.id))
-                                      .map((st) => {
-                                        const tSc = storeData.schemas.find(
-                                          (s) => s.id === st.schemaId
-                                        )
-                                        return (
-                                          <option key={st.id} value={st.id}>
-                                            [{tSc?.name || "스키마"}] {st.name}
-                                          </option>
-                                        )
-                                      })}
-                                  </select>
-
-                                  {refs.length === 0 ? (
-                                    <div style={{ fontSize: "12px", color: "#64748b" }}>
-                                      연결된 구조체가 없습니다.
-                                    </div>
-                                  ) : (
-                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                                      {refs.map((r) => {
-                                        const targetSt = storeData.structs.find(
-                                          (s) => s.id === r.structId
-                                        )
-                                        const tSc = storeData.schemas.find(
-                                          (s) => s.id === targetSt?.schemaId
-                                        )
-                                        return (
-                                          <div
-                                            key={r.structId}
-                                            style={{
-                                              display: "inline-flex",
-                                              alignItems: "center",
-                                              gap: "8px",
-                                              padding: "5px 10px",
-                                              borderRadius: "7px",
-                                              background: "rgba(192,132,252,.14)",
-                                              border: "1px solid rgba(192,132,252,.38)",
-                                              fontSize: "12.5px"
-                                            }}
-                                          >
-                                            <span
-                                              style={{ cursor: "pointer", fontWeight: 600 }}
-                                              title="클릭하여 해당 구조체로 이동"
-                                              onClick={() =>
-                                                targetSt && setSelectedStructId(targetSt.id)
-                                              }
-                                            >
-                                              {"\u{1F9E9}"} {targetSt?.name || r.lastLabel || "삭제된 구조체"}
-                                              {tSc && (
-                                                <span
-                                                  style={{
-                                                    color: "#c4b5fd",
-                                                    fontSize: "11px",
-                                                    marginLeft: "5px"
-                                                  }}
-                                                >
-                                                  ({tSc.name})
-                                                </span>
-                                              )}
-                                            </span>
-                                            <button
-                                              style={{
-                                                background: "none",
-                                                border: "none",
-                                                color: "#fca5a5",
-                                                cursor: "pointer",
-                                                fontSize: "13px",
-                                                padding: 0
-                                              }}
-                                              onClick={() =>
-                                                updateStructDraft(selectedStruct.id, (s) => ({
-                                                  ...s,
-                                                  parts: {
-                                                    ...s.parts,
-                                                    [field.key]: normalizePartRefs(
-                                                      s.parts?.[field.key]
-                                                    ).filter((x) => x.structId !== r.structId)
-                                                  },
-                                                  updatedAt: Date.now()
-                                                }))
-                                              }
-                                            >
-                                              ×
-                                            </button>
-                                          </div>
-                                        )
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : (
-                                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                  <select
-                                    className="mb-st-select"
-                                    style={{ flex: 1 }}
-                                    value={refs[0]?.structId || ""}
-                                    onChange={(e) => {
-                                      const pickedId = e.target.value
-                                      const targetSt = storeData.structs.find(
-                                        (s) => s.id === pickedId
-                                      )
-                                      updateStructDraft(selectedStruct.id, (s) => ({
-                                        ...s,
-                                        parts: {
-                                          ...s.parts,
-                                          [field.key]: targetSt ? toStructPartRef(targetSt) : null
-                                        },
-                                        updatedAt: Date.now()
-                                      }))
-                                    }}
-                                  >
-                                    <option value="">
-                                      -- 참조할 구조체 선택 (자기 자신 및 상위 참조 제외) --
-                                    </option>
-                                    {eligibleTargetStructs.map((st) => {
-                                      const tSc = storeData.schemas.find((s) => s.id === st.schemaId)
-                                      return (
-                                        <option key={st.id} value={st.id}>
-                                          [{tSc?.name || "스키마"}] {st.name}
-                                        </option>
-                                      )
-                                    })}
-                                  </select>
-                                  {refs[0]?.structId && (
-                                    <button
-                                      className="mb-st-btn"
-                                      onClick={() => setSelectedStructId(refs[0].structId!)}
-                                    >
-                                      이동 →
-                                    </button>
-                                  )}
-                                </div>
-                              )
-                            ) : /* 보드 토큰 필드 바인딩 상태 표시 (단일 & 다중 통합) */
-                              refs.length === 0 ||
-                                (resolvedPart && resolvedPart.items.length === 0) ? (
-                                <div style={{ fontSize: "12.5px", color: "#64748b" }}>
-                                  미지정 — 우측{" "}
-                                  <b>{field.multiple ? "보드에서 추가" : "보드에서 선택"}</b> 버튼을 눌러
-                                  토큰을 지정하세요.
-                                </div>
-                              ) : (
-                                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                                  {(resolvedPart?.items || []).map((item, itemIdx) => {
-                                    const ref = item.ref
-                                    const liveToken = item.token
-                                    const isOffscene = item.status === "offscene" || !liveToken
-
-                                    return (
-                                      <div
-                                        key={ref.tokenId || itemIdx}
-                                        style={{
-                                          display: "flex",
-                                          flexDirection: "column",
-                                          gap: "6px",
-                                          padding: field.multiple ? "8px 10px" : "0",
-                                          borderRadius: field.multiple ? "7px" : "0",
-                                          background: field.multiple
-                                            ? "rgba(15,23,42,.4)"
-                                            : "transparent",
-                                          border: field.multiple
-                                            ? "1px solid rgba(255,255,255,.06)"
-                                            : "none"
-                                        }}
-                                      >
-                                        <div
-                                          style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            justifyContent: "space-between",
-                                            gap: "10px"
-                                          }}
-                                        >
-                                          {isOffscene ? (
-                                            <div
-                                              style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "10px"
-                                              }}
-                                            >
-                                              {ref.lastImageUrl && (
-                                                <img
-                                                  className="mb-st-thumb"
-                                                  src={ref.lastImageUrl}
-                                                  alt=""
-                                                  style={{ opacity: 0.5 }}
-                                                />
-                                              )}
-                                              <div
-                                                style={{
-                                                  display: "flex",
-                                                  flexDirection: "column",
-                                                  gap: "3px"
-                                                }}
-                                              >
-                                                <div
-                                                  style={{
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: "6px"
-                                                  }}
-                                                >
-                                                  <span className="mb-st-badge mb-st-badge-warn">
-                                                    {"\u{26A0}"} 현재 장면에 없음
-                                                  </span>
-                                                  {ref.tokenType && (
-                                                    <span
-                                                      className="mb-st-badge"
-                                                      style={{
-                                                        color: TOKEN_TYPE_COLORS[ref.tokenType]
-                                                      }}
-                                                    >
-                                                      {TOKEN_TYPE_LABELS[ref.tokenType]}
-                                                    </span>
-                                                  )}
-                                                  <span style={{ fontSize: "13px", color: "#cbd5e1" }}>
-                                                    {ref.lastLabel || ref.tokenId}
-                                                  </span>
-                                                </div>
-                                                <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                                  장면 전환으로 숨겨진 마커 패널이거나 삭제된
-                                                  토큰입니다. (ID: {ref.tokenId?.slice(0, 12)})
-                                                </div>
-                                              </div>
-                                            </div>
-                                          ) : (
-                                            <div
-                                              style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "10px"
-                                              }}
-                                            >
-                                              {liveToken.imageUrl && (
-                                                <img
-                                                  className="mb-st-thumb"
-                                                  src={liveToken.imageUrl}
-                                                  alt=""
-                                                />
-                                              )}
-                                              <div
-                                                style={{
-                                                  display: "flex",
-                                                  flexDirection: "column",
-                                                  gap: "2px"
-                                                }}
-                                              >
-                                                <div
-                                                  style={{
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: "6px"
-                                                  }}
-                                                >
-                                                  <span
-                                                    className="mb-st-badge"
-                                                    style={{
-                                                      color: TOKEN_TYPE_COLORS[liveToken.type]
-                                                    }}
-                                                  >
-                                                    {TOKEN_TYPE_LABELS[liveToken.type]}
-                                                  </span>
-                                                  <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                                                    {tokenDisplayName(liveToken)}
-                                                  </span>
-                                                </div>
-                                                <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                                  위치 ({Math.round(liveToken.x)},{" "}
-                                                  {Math.round(liveToken.y)}) · 크기 {liveToken.width}×
-                                                  {liveToken.height}
-                                                </span>
-                                              </div>
-                                            </div>
-                                          )}
-
-                                          {field.multiple && (
-                                            <button
-                                              className="mb-st-btn"
-                                              style={{ padding: "4px 8px", fontSize: "11px" }}
-                                              onClick={() =>
-                                                updateStructDraft(
-                                                  selectedStruct.id,
-                                                  (s) => ({
-                                                    ...s,
-                                                    parts: {
-                                                      ...s.parts,
-                                                      [field.key]: normalizePartRefs(
-                                                        s.parts?.[field.key]
-                                                      ).filter((x) => x.tokenId !== ref.tokenId)
-                                                    },
-                                                    updatedAt: Date.now()
-                                                  }),
-                                                  true
-                                                )
-                                              }
-                                            >
-                                              제거
-                                            </button>
-                                          )}
-                                        </div>
-
-                                        {/* 컨테이너인 경우 자동 정렬/오버라이드 및 현재 위에 놓인 자식 요소 표시 */}
-                                        {field.isContainer && !isOffscene && (
-                                          <div
-                                            style={{
-                                              padding: "7px 10px",
-                                              borderRadius: "6px",
-                                              background: "rgba(15,23,42,.55)",
-                                              fontSize: "11.5px",
-                                              color: "#cbd5e1",
-                                              display: "flex",
-                                              flexDirection: "column",
-                                              gap: "6px"
-                                            }}
-                                          >
-                                            {(() => {
-                                              const overrideKey = `${selectedStruct.id}:${field.key}`
-                                              const instanceOverride =
-                                                selectedStruct.containerLayoutOverrides?.[field.key]
-                                              const hasOverride = hasAnyLayoutConfig(instanceOverride)
-                                              const isOverrideOpen =
-                                                !!expandedStructLayoutKeys[overrideKey]
-                                              const busyKey = `${selectedStruct.id}:${field.key}:${itemIdx}`
-                                              const isArranging = arrangingKey === busyKey
-                                              const effectiveLayout: ContainerLayoutConfig = {
-                                                ...(field.containerLayout || {}),
-                                                ...(instanceOverride || {})
-                                              }
-                                              return (
-                                                <>
-                                                  <div
-                                                    style={{
-                                                      display: "flex",
-                                                      alignItems: "center",
-                                                      justifyContent: "space-between",
-                                                      gap: "8px",
-                                                      flexWrap: "wrap",
-                                                      paddingBottom: "5px",
-                                                      borderBottom: "1px solid rgba(255,255,255,.06)"
-                                                    }}
-                                                  >
-                                                    <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                                      {"\u{1F4D0}"} 레이아웃:{" "}
-                                                      <span style={{ color: "#cbd5e1" }}>
-                                                        {formatContainerLayoutSummary(effectiveLayout)}
-                                                      </span>
-                                                      {hasOverride && (
-                                                        <span
-                                                          className="mb-st-badge"
-                                                          style={{
-                                                            marginLeft: "6px",
-                                                            fontSize: "10px",
-                                                            color: "#fcd34d",
-                                                            background: "rgba(245,158,11,.15)",
-                                                            border: "1px solid rgba(245,158,11,.35)"
-                                                          }}
-                                                        >
-                                                          오버라이드 적용
-                                                        </span>
-                                                      )}
-                                                    </span>
-                                                    <div style={{ display: "flex", gap: "5px" }}>
-                                                      <button
-                                                        type="button"
-                                                        className="mb-st-btn mb-st-btn-pick"
-                                                        style={{ padding: "3px 8px", fontSize: "11px" }}
-                                                        disabled={isArranging}
-                                                        onClick={() =>
-                                                          void handleArrangeContainer(
-                                                            selectedStruct,
-                                                            field,
-                                                            itemIdx
-                                                          )
-                                                        }
-                                                        title="컨테이너 내부 자식 토큰들을 여백·간격·90° 회전에 맞춰 자동 정렬합니다."
-                                                      >
-                                                        {isArranging ? "정렬 중..." : "\u{2728} 자동 정렬"}
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        className="mb-st-btn"
-                                                        style={{
-                                                          padding: "3px 8px",
-                                                          fontSize: "11px",
-                                                          borderColor: hasOverride
-                                                            ? "rgba(245,158,11,.45)"
-                                                            : undefined
-                                                        }}
-                                                        onClick={() =>
-                                                          setExpandedStructLayoutKeys((prev) => ({
-                                                            ...prev,
-                                                            [overrideKey]: !prev[overrideKey]
-                                                          }))
-                                                        }
-                                                      >
-                                                        {"\u{2699}"} 레이아웃 {isOverrideOpen ? "접기" : "오버라이드"}
-                                                      </button>
-                                                    </div>
-                                                  </div>
-
-                                                  {isOverrideOpen && (
-                                                    <ContainerLayoutEditor
-                                                      value={instanceOverride}
-                                                      fallback={field.containerLayout}
-                                                      onChange={(nextCfg) =>
-                                                        updateStructDraft(selectedStruct.id, (s) => {
-                                                          const nextOverrides = {
-                                                            ...(s.containerLayoutOverrides || {})
-                                                          }
-                                                          if (nextCfg) {
-                                                            nextOverrides[field.key] = nextCfg
-                                                          } else {
-                                                            delete nextOverrides[field.key]
-                                                          }
-                                                          return {
-                                                            ...s,
-                                                            containerLayoutOverrides:
-                                                              Object.keys(nextOverrides).length > 0
-                                                                ? nextOverrides
-                                                                : undefined,
-                                                            updatedAt: Date.now()
-                                                          }
-                                                        })
-                                                      }
-                                                      onReset={() =>
-                                                        updateStructDraft(selectedStruct.id, (s) => {
-                                                          const nextOverrides = {
-                                                            ...(s.containerLayoutOverrides || {})
-                                                          }
-                                                          delete nextOverrides[field.key]
-                                                          return {
-                                                            ...s,
-                                                            containerLayoutOverrides:
-                                                              Object.keys(nextOverrides).length > 0
-                                                                ? nextOverrides
-                                                                : undefined,
-                                                            updatedAt: Date.now()
-                                                          }
-                                                        })
-                                                      }
-                                                    />
-                                                  )}
-                                                </>
-                                              )
-                                            })()}
-                                            {field.containerTargetType === "struct" ? (
-                                              <>
-                                                <div
-                                                  style={{
-                                                    display: "flex",
-                                                    flexWrap: "wrap",
-                                                    gap: "6px",
-                                                    alignItems: "center"
-                                                  }}
-                                                >
-                                                  <span style={{ color: "#c4b5fd", fontWeight: 600 }}>
-                                                    역추적된 구조체 ({item.childStructs.length}개):
-                                                  </span>
-                                                  {item.childStructs.length === 0 ? (
-                                                    <span style={{ color: "#64748b" }}>없음</span>
-                                                  ) : (
-                                                    item.childStructs.map((hit) => (
-                                                      <button
-                                                        key={hit.struct.id}
-                                                        type="button"
-                                                        onClick={() =>
-                                                          setSelectedStructId(hit.struct.id)
-                                                        }
-                                                        title="클릭하여 해당 구조체로 이동"
-                                                        style={{
-                                                          display: "inline-flex",
-                                                          alignItems: "center",
-                                                          gap: "5px",
-                                                          padding: "3px 9px",
-                                                          borderRadius: "999px",
-                                                          background: "rgba(192,132,252,.18)",
-                                                          border: "1px solid rgba(192,132,252,.45)",
-                                                          color: "#e9d5ff",
-                                                          fontSize: "11.5px",
-                                                          fontWeight: 600,
-                                                          cursor: "pointer"
-                                                        }}
-                                                      >
-                                                        <span>{"\u{1F9E9}"} {hit.struct.name}</span>
-                                                        {hit.schema && (
-                                                          <span
-                                                            style={{
-                                                              color: "#c4b5fd",
-                                                              fontSize: "10.5px",
-                                                              fontWeight: 500
-                                                            }}
-                                                          >
-                                                            ({hit.schema.name})
-                                                          </span>
-                                                        )}
-                                                        <span
-                                                          style={{
-                                                            color: "#94a3b8",
-                                                            fontSize: "10.5px",
-                                                            fontWeight: 400
-                                                          }}
-                                                        >
-                                                          ·{" "}
-                                                          {hit.matchedTokens
-                                                            .map((mt) => tokenDisplayName(mt))
-                                                            .join(", ")}
-                                                        </span>
-                                                      </button>
-                                                    ))
-                                                  )}
-                                                </div>
-                                                {(() => {
-                                                  const matchedTokenIds = new Set<string>()
-                                                  for (const hit of item.childStructs) {
-                                                    for (const mt of hit.matchedTokens) {
-                                                      matchedTokenIds.add(mt.id)
-                                                    }
-                                                  }
-                                                  const unmatchedCount = item.children.filter(
-                                                    (ch) => !matchedTokenIds.has(ch.id)
-                                                  ).length
-                                                  if (unmatchedCount === 0) return null
-                                                  return (
-                                                    <div style={{ fontSize: "10.5px", color: "#64748b" }}>
-                                                      (구조체 미소속 또는 스키마 필터 제외 토큰{" "}
-                                                      {unmatchedCount}개 감지됨)
-                                                    </div>
-                                                  )
-                                                })()}
-                                              </>
-                                            ) : (
-                                              <div
-                                                style={{
-                                                  display: "flex",
-                                                  flexWrap: "wrap",
-                                                  gap: "6px",
-                                                  alignItems: "center"
-                                                }}
-                                              >
-                                                <span style={{ color: "#94a3b8" }}>
-                                                  위에 놓인 토큰 ({item.children.length}개):
-                                                </span>
-                                                {item.children.length === 0 ? (
-                                                  <span style={{ color: "#64748b" }}>없음</span>
-                                                ) : (
-                                                  item.children.map((ch) => {
-                                                    const owner = tokenOwnerMap.get(ch.id)
-                                                    return (
-                                                      <span
-                                                        key={ch.id}
-                                                        className="mb-st-badge"
-                                                        style={{
-                                                          display: "inline-flex",
-                                                          alignItems: "center",
-                                                          gap: "5px",
-                                                          padding: "3px 8px"
-                                                        }}
-                                                      >
-                                                        {ch.imageUrl && (
-                                                          <img
-                                                            src={ch.imageUrl}
-                                                            alt=""
-                                                            style={{
-                                                              width: "18px",
-                                                              height: "18px",
-                                                              borderRadius: "4px",
-                                                              objectFit: "contain",
-                                                              background: "#0f1117"
-                                                            }}
-                                                          />
-                                                        )}
-                                                        <span>{tokenDisplayName(ch)}</span>
-                                                        {owner && (
-                                                          <span
-                                                            onClick={() =>
-                                                              setSelectedStructId(owner.struct.id)
-                                                            }
-                                                            title={`소속 구조체 '${owner.struct.name}'로 이동`}
-                                                            style={{
-                                                              color: "#c4b5fd",
-                                                              fontSize: "10.5px",
-                                                              cursor: "pointer",
-                                                              marginLeft: "2px"
-                                                            }}
-                                                          >
-                                                            ({"\u{1F9E9}"} {owner.struct.name})
-                                                          </span>
-                                                        )}
-                                                      </span>
-                                                    )
-                                                  })
-                                                )}
-                                              </div>
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                    )
-                                  })}
-                                </div>
-                              )}
-                          </div>
-                        )
-                      })
-                    })()}
-                  </>
-                )
-              })()}
-            </div>
-          </div>
-        ) : viewMode === "manager" && activeTab === "schemas" ? (
-          /* ── 탭 2: 커스텀 스키마 정의 (내장 고정 스키마는 목록 및 저장에서 제외) ── */
-          <div className="mb-st-body">
-            <div className="mb-st-sidebar">
-              <button className="mb-st-btn mb-st-btn-primary" onClick={handleCreateSchema}>
-                + 새 커스텀 스키마
-              </button>
-              {customSchemasOnly.length === 0 ? (
-                <div style={{ fontSize: "12px", color: "#94a3b8", padding: "8px 4px", lineHeight: 1.5 }}>
-                  등록된 커스텀 스키마가 없습니다.
-                </div>
-              ) : (
-                customSchemasOnly.map((sc) => {
-                  const usedCount = storeData.structs.filter((s) => s.schemaId === sc.id).length
-                  return (
-                    <button
-                      key={sc.id}
-                      className={`mb-st-list-item ${sc.id === selectedSchema?.id ? "active" : ""}`}
-                      onClick={() => setSelectedSchemaId(sc.id)}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            fontSize: "13.5px",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap"
-                          }}
-                        >
-                          {sc.name}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                        필드 {sc.fields.length}개 · 사용 {usedCount}개
-                      </div>
-                    </button>
-                  )
-                })
-              )}
-            </div>
-
-            <div className="mb-st-main">
-              {!selectedSchema ? (
-                <div style={{ color: "#64748b", fontSize: "13px", margin: "auto" }}>
-                  왼쪽에서 [+ 새 커스텀 스키마]를 눌러 추가해주세요.
-                </div>
-              ) : (() => {
-                const schemaLocked = false
-                return (
-                  <>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr auto",
-                        gap: "10px",
-                        alignItems: "end"
-                      }}
-                    >
-                      <div>
-                        <label
-                          style={{
-                            display: "block",
-                            fontSize: "12px",
-                            color: "#94a3b8",
-                            marginBottom: "5px"
-                          }}
-                        >
-                          스키마 이름
-                        </label>
-                        <input
-                          className="mb-st-input"
-                          style={{ width: "100%" }}
-                          disabled={schemaLocked}
-                          value={selectedSchema.name}
-                          onChange={(e) =>
-                            updateSchemaDraft(selectedSchema.id, (sc) => ({
-                              ...sc,
-                              name: e.target.value
-                            }))
-                          }
-                        />
-                      </div>
-                      {!schemaLocked && (
-                        <button
-                          className="mb-st-btn mb-st-btn-danger"
-                          onClick={() => handleDeleteSchema(selectedSchema.id)}
-                        >
-                          스키마 삭제
-                        </button>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        style={{
-                          display: "block",
-                          fontSize: "12px",
-                          color: "#94a3b8",
-                          marginBottom: "5px"
-                        }}
-                      >
-                        설명 (선택)
-                      </label>
-                      <input
-                        className="mb-st-input"
-                        style={{ width: "100%" }}
-                        disabled={schemaLocked}
-                        value={selectedSchema.description || ""}
-                        onChange={(e) =>
-                          updateSchemaDraft(selectedSchema.id, (sc) => ({
-                            ...sc,
-                            description: e.target.value
-                          }))
-                        }
-                        placeholder="예: 어떠한 토큰이든 자유롭게 묶어 함께 이동하는 그룹"
-                      />
-                    </div>
-
-                    <label
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 11px",
-                        borderRadius: "8px",
-                        cursor: schemaLocked ? "not-allowed" : "pointer",
-                        opacity: schemaLocked ? 0.72 : 1,
-                        background: selectedSchema.defaultSyncMovement
-                          ? "rgba(52,211,153,.09)"
-                          : "rgba(255,255,255,.03)",
-                        border: selectedSchema.defaultSyncMovement
-                          ? "1px solid rgba(52,211,153,.35)"
-                          : "1px solid rgba(255,255,255,.08)",
-                        fontSize: "12.5px",
-                        color: "#e5e7eb"
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={schemaLocked}
-                        checked={!!selectedSchema.defaultSyncMovement}
-                        onChange={(e) =>
-                          updateSchemaDraft(selectedSchema.id, (sc) => ({
-                            ...sc,
-                            defaultSyncMovement: e.target.checked
-                          }))
-                        }
-                      />
-                      <span>
-                        <b>{"\u{1F517}"} 이 스키마로 생성 시 단체 이동 기본 활성화</b>{" "}
-                        <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
-                          (개별 구조체에서 언제든 켜거나 끌 수 있습니다)
-                        </span>
-                      </span>
-                    </label>
-
-                    <label
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 11px",
-                        borderRadius: "8px",
-                        cursor: schemaLocked ? "not-allowed" : "pointer",
-                        opacity: schemaLocked ? 0.72 : 1,
-                        background: selectedSchema.autoDeleteWhenEmpty
-                          ? "rgba(56,189,248,.09)"
-                          : "rgba(255,255,255,.03)",
-                        border: selectedSchema.autoDeleteWhenEmpty
-                          ? "1px solid rgba(56,189,248,.35)"
-                          : "1px solid rgba(255,255,255,.08)",
-                        fontSize: "12.5px",
-                        color: "#e5e7eb"
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={schemaLocked}
-                        checked={!!selectedSchema.autoDeleteWhenEmpty}
-                        onChange={(e) =>
-                          updateSchemaDraft(selectedSchema.id, (sc) => ({
-                            ...sc,
-                            autoDeleteWhenEmpty: e.target.checked
-                          }))
-                        }
-                      />
-                      <span>
-                        <b>{"\u{1F9F9}"} 소속 파츠가 모두 보드에서 삭제되면 구조체도 자동 삭제</b>{" "}
-                        <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
-                          (빈 유령 구조체가 남지 않도록 자동 정리 · 개별 오브젝트에서 변경 가능)
-                        </span>
-                      </span>
-                    </label>
-
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginTop: "4px"
-                      }}
-                    >
-                      <span style={{ fontSize: "13px", fontWeight: 700, color: "#cbd5e1" }}>
-                        {schemaLocked
-                          ? "구성 필드 (파츠) — 기본 그룹 스키마는 읽기 전용입니다"
-                          : "구성 필드 (파츠) 정의 — 편집 시 해당 스키마의 모든 구조체에 자동 반영됩니다"}
-                      </span>
-                      {!schemaLocked && (
-                        <button
-                          className="mb-st-btn"
-                          onClick={() =>
-                            updateSchemaDraft(selectedSchema.id, (sc) => ({
-                              ...sc,
-                              fields: [
-                                ...sc.fields,
-                                {
-                                  key: genId("field"),
-                                  label: `파츠 ${sc.fields.length + 1}`,
-                                  targetType: "token",
-                                  isContainer: false,
-                                  multiple: false
-                                }
-                              ]
-                            }))
-                          }
-                        >
-                          + 필드 추가
-                        </button>
-                      )}
-                    </div>
-
-                    {selectedSchema.fields.map((field, idx) => {
-                      const targetType = field.targetType || "token"
-                      const patchField = (patch: Partial<StructFieldDef>, reResolve = false) => {
-                        if (schemaLocked) return
-                        updateSchemaDraft(
-                          selectedSchema.id,
-                          (sc) => ({
-                            ...sc,
-                            fields: sc.fields.map((f, i) => (i === idx ? { ...f, ...patch } : f))
-                          }),
-                          reResolve
-                        )
-                      }
-
-                      return (
-                        <div key={field.key || idx} className="mb-st-card">
-                          <div
-                            style={{
-                              display: "grid",
-                              gridTemplateColumns: schemaLocked ? "1.3fr 1fr" : "1.3fr 1fr auto",
-                              gap: "8px",
-                              alignItems: "end"
-                            }}
-                          >
-                            <div>
-                              <label
-                                style={{
-                                  display: "block",
-                                  fontSize: "11px",
-                                  color: "#94a3b8",
-                                  marginBottom: "3px"
-                                }}
-                              >
-                                필드 이름
-                              </label>
-                              <input
-                                className="mb-st-input"
-                                style={{ width: "100%" }}
-                                disabled={schemaLocked}
-                                value={field.label}
-                                onChange={(e) => patchField({ label: e.target.value })}
-                                placeholder="예: 버프 슬롯, 지형 패널, 소속 진영"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                style={{
-                                  display: "block",
-                                  fontSize: "11px",
-                                  color: "#94a3b8",
-                                  marginBottom: "3px"
-                                }}
-                              >
-                                필드 종류 (토큰 | 구조체)
-                              </label>
-                              <select
-                                className="mb-st-select"
-                                style={{ width: "100%" }}
-                                disabled={schemaLocked}
-                                value={targetType}
-                                onChange={(e) => {
-                                  const nextType = e.target.value as "token" | "struct"
-                                  patchField(
-                                    {
-                                      targetType: nextType,
-                                      isContainer: nextType === "token" ? field.isContainer : false
-                                    },
-                                    true
-                                  )
-                                }}
-                              >
-                                <option value="token">보드 토큰</option>
-                                <option value="struct">구조체 참조</option>
-                              </select>
-                            </div>
-
-                            {!schemaLocked && (
-                              <button
-                                className="mb-st-btn mb-st-btn-danger"
-                                onClick={() =>
-                                  updateSchemaDraft(
-                                    selectedSchema.id,
-                                    (sc) => ({
-                                      ...sc,
-                                      fields: sc.fields.filter((_, i) => i !== idx)
-                                    }),
-                                    true
-                                  )
-                                }
-                              >
-                                삭제
-                              </button>
-                            )}
-                          </div>
-
-                          <div
-                            style={{
-                              display: "flex",
-                              flexWrap: "wrap",
-                              alignItems: "center",
-                              gap: "14px",
-                              fontSize: "12px",
-                              marginTop: "2px",
-                              opacity: schemaLocked ? 0.72 : 1
-                            }}
-                          >
-                            <label
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "5px",
-                                cursor: schemaLocked ? "not-allowed" : "pointer",
-                                color: "#cbd5e1"
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                disabled={schemaLocked}
-                                checked={!!field.multiple}
-                                onChange={(e) => patchField({ multiple: e.target.checked }, true)}
-                              />
-                              <span>다중 파츠 허용 (여러 개 등록)</span>
-                            </label>
-
-                            {targetType === "token" ? (
-                              <label
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "5px",
-                                  cursor: schemaLocked ? "not-allowed" : "pointer",
-                                  color: "#cbd5e1"
-                                }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  disabled={schemaLocked}
-                                  checked={!!field.isContainer}
-                                  onChange={(e) =>
-                                    patchField(
-                                      {
-                                        isContainer: e.target.checked,
-                                        containerTargetType: e.target.checked
-                                          ? field.containerTargetType || "token"
-                                          : undefined
-                                      },
-                                      true
-                                    )
-                                  }
-                                />
-                                <span>컨테이너 슬롯 (위에 올려진 요소 자동 집계)</span>
-                              </label>
-                            ) : (
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "8px",
-                                  marginLeft: "auto"
-                                }}
-                              >
-                                <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
-                                  허용할 구조체 스키마:
-                                </span>
-                                <select
-                                  className="mb-st-select"
-                                  style={{ fontSize: "12px", padding: "4px 8px" }}
-                                  disabled={schemaLocked}
-                                  value={field.targetSchemaId || ""}
-                                  onChange={(e) =>
-                                    patchField({ targetSchemaId: e.target.value || undefined }, true)
-                                  }
-                                >
-                                  <option value="">모든 스키마 허용</option>
-                                  {storeData.schemas.map((sc) => (
-                                    <option key={sc.id} value={sc.id}>
-                                      {sc.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* 컨테이너 전용 옵션: 집계 대상(토큰 | 구조체 역추적), 스키마 필터, 감지 허용 보드 토큰 타입 */}
-                          {targetType === "token" && field.isContainer && (
-                            <div
-                              style={{
-                                padding: "10px 12px",
-                                borderRadius: "7px",
-                                background: "rgba(15,23,42,.5)",
-                                border: "1px solid rgba(134,239,172,.22)",
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: "8px",
-                                fontSize: "12px"
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: "flex",
-                                  flexWrap: "wrap",
-                                  alignItems: "center",
-                                  gap: "10px"
-                                }}
-                              >
-                                <span style={{ color: "#86efac", fontWeight: 700, fontSize: "11.5px" }}>
-                                  컨테이너 집계 설정:
-                                </span>
-                                <select
-                                  className="mb-st-select"
-                                  style={{ fontSize: "12px", padding: "4px 8px" }}
-                                  disabled={schemaLocked}
-                                  value={field.containerTargetType || "token"}
-                                  onChange={(e) =>
-                                    patchField(
-                                      {
-                                        containerTargetType: e.target.value as "token" | "struct"
-                                      },
-                                      true
-                                    )
-                                  }
-                                >
-                                  <option value="token">보드 토큰 (올려진 토큰 직접 집계)</option>
-                                  <option value="struct">소속 구조체 (역추적하여 구조체로 집계)</option>
-                                </select>
-
-                                {field.containerTargetType === "struct" && (
-                                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                    <span style={{ color: "#94a3b8", fontSize: "11.5px" }}>
-                                      스키마 필터:
-                                    </span>
-                                    <select
-                                      className="mb-st-select"
-                                      style={{ fontSize: "12px", padding: "4px 8px" }}
-                                      disabled={schemaLocked}
-                                      value={field.containerTargetSchemaId || ""}
-                                      onChange={(e) =>
-                                        patchField(
-                                          {
-                                            containerTargetSchemaId: e.target.value || undefined
-                                          },
-                                          true
-                                        )
-                                      }
-                                    >
-                                      <option value="">전체 스키마</option>
-                                      {storeData.schemas.map((sc) => (
-                                        <option key={sc.id} value={sc.id}>
-                                          {sc.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                )}
-                              </div>
-
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "8px",
-                                  flexWrap: "wrap"
-                                }}
-                              >
-                                <span style={{ color: "#94a3b8", fontSize: "11px" }}>
-                                  내부 감지 허용 토큰 타입:
-                                </span>
-                                {ALL_TOKEN_TYPES.map((tp) => {
-                                  const checked =
-                                    field.allowedTypes === undefined
-                                      ? true
-                                      : field.allowedTypes.includes(tp)
-                                  return (
-                                    <label
-                                      key={tp}
-                                      style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "4px",
-                                        fontSize: "11.5px",
-                                        cursor: schemaLocked ? "not-allowed" : "pointer",
-                                        color: checked ? TOKEN_TYPE_COLORS[tp] : "#64748b"
-                                      }}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        disabled={schemaLocked}
-                                        checked={checked}
-                                        onChange={(e) => {
-                                          const base =
-                                            field.allowedTypes === undefined
-                                              ? [...ALL_TOKEN_TYPES]
-                                              : [...field.allowedTypes]
-                                          const next = e.target.checked
-                                            ? Array.from(new Set([...base, tp]))
-                                            : base.filter((x) => x !== tp)
-                                          patchField(
-                                            {
-                                              allowedTypes:
-                                                next.length === ALL_TOKEN_TYPES.length
-                                                  ? undefined
-                                                  : next
-                                            },
-                                            true
-                                          )
-                                        }}
-                                      />
-                                      <span>{TOKEN_TYPE_LABELS[tp]}</span>
-                                    </label>
-                                  )
-                                })}
-                              </div>
-
-                              {/* 컨테이너 정밀 레이아웃 기본 규칙 (접기/펼치기) */}
-                              {(() => {
-                                const layoutKey = `${selectedSchema.id}:${field.key}`
-                                const isExpanded = !!expandedSchemaLayoutKeys[layoutKey]
-                                const hasCustom = hasAnyLayoutConfig(field.containerLayout)
-                                return (
-                                  <div
-                                    style={{
-                                      borderTop: "1px solid rgba(255,255,255,.07)",
-                                      paddingTop: "7px",
-                                      display: "flex",
-                                      flexDirection: "column",
-                                      gap: "7px"
-                                    }}
-                                  >
-                                    <div
-                                      style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "space-between",
-                                        gap: "8px"
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedSchemaLayoutKeys((prev) => ({
-                                            ...prev,
-                                            [layoutKey]: !prev[layoutKey]
-                                          }))
-                                        }
-                                        style={{
-                                          background: "none",
-                                          border: "none",
-                                          padding: 0,
-                                          color: "#93c5fd",
-                                          fontSize: "11.5px",
-                                          fontWeight: 700,
-                                          cursor: "pointer",
-                                          display: "inline-flex",
-                                          alignItems: "center",
-                                          gap: "5px"
-                                        }}
-                                      >
-                                        <span>{isExpanded ? "▾" : "▸"}</span>
-                                        <span>{"\u{1F4D0}"} 정밀 레이아웃 설정 (자동 배치·회전·여백)</span>
-                                      </button>
-                                      <span
-                                        className="mb-st-badge"
-                                        style={{
-                                          fontSize: "10.5px",
-                                          color: hasCustom ? "#bfdbfe" : "#94a3b8",
-                                          background: hasCustom
-                                            ? "rgba(59,130,246,.16)"
-                                            : "rgba(255,255,255,.05)"
-                                        }}
-                                      >
-                                        {formatContainerLayoutSummary(field.containerLayout)}
-                                      </span>
-                                    </div>
-
-                                    {isExpanded && (
-                                      <ContainerLayoutEditor
-                                        value={field.containerLayout}
-                                        disabled={schemaLocked}
-                                        onChange={(nextCfg) =>
-                                          patchField({ containerLayout: nextCfg })
-                                        }
-                                        onReset={() => patchField({ containerLayout: undefined })}
-                                      />
-                                    )}
-                                  </div>
-                                )
-                              })()}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </>
-                )
-              })()}
-            </div>
-          </div>
-        ) : viewMode === "manager" && activeTab === "templates" ? (
-          /* ── 탭 3: 구조체 템플릿 / 프리셋 복제 스포너 ── */
-          <div className="mb-st-body">
-            <div className="mb-st-sidebar">
-              <div style={{ fontSize: "12px", fontWeight: 700, color: "#93c5fd", padding: "2px 4px" }}>
-                저장된 템플릿 ({templatesList.length})
-              </div>
-              {templatesList.length === 0 ? (
-                <div
-                  style={{
-                    fontSize: "12px",
-                    color: "#64748b",
-                    padding: "8px 4px",
-                    lineHeight: 1.55
-                  }}
-                >
-                  저장된 템플릿이 없습니다.
-                  <br />
-                  <b>[구조체]</b> 탭에서 원하는 구조체를 선택한 뒤{" "}
-                  <b>{"\u{1F4E6}"} 템플릿으로 저장</b> 버튼을 눌러 프리셋을 만들어 보세요.
-                </div>
-              ) : (
-                templatesList.map((tpl) => {
-                  const sc = storeData.schemas.find((s) => s.id === tpl.schemaId)
-                  const totalTokens = tpl.parts.reduce((acc, p) => acc + p.tokens.length, 0)
-                  const hasCharPart = tpl.parts.some(
-                    (p) =>
-                      p.spawnMode === "character_prompt" ||
-                      p.tokens.some((tk) => tk.type === "roomCharacter")
-                  )
-                  return (
-                    <button
-                      key={tpl.id}
-                      className={`mb-st-list-item ${tpl.id === selectedTemplateId ? "active" : ""
-                        }`}
-                      onClick={() => setSelectedTemplateId(tpl.id)}
-                    >
-                      <div style={{ fontWeight: 700, fontSize: "13px" }}>{"\u{1F4E6}"} {tpl.name}</div>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "5px",
-                          flexWrap: "wrap",
-                          fontSize: "11px",
-                          color: "#94a3b8"
-                        }}
-                      >
-                        <span>{sc?.name || "스키마"}</span>
-                        <span>· 토큰 {totalTokens}개</span>
-                        {hasCharPart && (
-                          <span
-                            className="mb-st-badge"
-                            style={{
-                              fontSize: "10px",
-                              color: "#38bdf8",
-                              background: "rgba(56,189,248,.14)"
-                            }}
-                          >
-                            캐릭터 포함
-                          </span>
-                        )}
-                      </div>
-                      {tpl.tags && tpl.tags.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "3px", marginTop: "2px" }}>
-                          {tpl.tags.map((tg) => (
-                            <span
-                              key={tg}
-                              className="mb-st-badge"
-                              style={{ fontSize: "10px", padding: "1px 6px", color: "#bae6fd" }}
-                            >
-                              {tg}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </button>
-                  )
-                })
-              )}
-            </div>
-
-            <div className="mb-st-main">
-              {!selectedTemplate ? (
-                <div style={{ color: "#64748b", fontSize: "13px", margin: "auto", textAlign: "center", lineHeight: 1.6 }}>
-                  왼쪽에서 템플릿을 선택하거나,
-                  <br />
-                  <b>[구조체]</b> 탭에서 <b>{"\u{1F4E6}"} 템플릿으로 저장</b>으로 새 프리셋을 만들어주세요.
-                </div>
-              ) : (() => {
-                const tplSchema =
-                  storeData.schemas.find((s) => s.id === selectedTemplate.schemaId) || null
-                const charPartSpecs = selectedTemplate.parts.filter(
-                  (p) =>
-                    p.spawnMode === "character_prompt" ||
-                    p.tokens.some((tk) => tk.type === "roomCharacter")
-                )
-                return (
-                  <>
-                    {/* 템플릿 헤더 */}
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "10px",
-                        flexWrap: "wrap"
-                      }}
-                    >
-                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <span style={{ fontSize: "16px", fontWeight: 700, color: "#f3f4f6" }}>
-                            {"\u{1F4E6}"} {selectedTemplate.name}
-                          </span>
-                          <span className="mb-st-badge" style={{ color: "#93c5fd" }}>
-                            스키마: {tplSchema?.name || selectedTemplate.schemaId}
-                          </span>
-                          {selectedTemplate.syncMovement && (
-                            <span
-                              className="mb-st-badge"
-                              style={{
-                                color: "#34d399",
-                                background: "rgba(52,211,153,.14)",
-                                border: "1px solid rgba(52,211,153,.35)"
-                              }}
-                            >
-                              {"\u{1F517}"} 연동 이동
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                          생성 시각: {new Date(selectedTemplate.createdAt).toLocaleString()}
-                          {selectedTemplate.tags && selectedTemplate.tags.length > 0 && (
-                            <span style={{ marginLeft: "8px", color: "#bae6fd" }}>
-                              · 태그: {selectedTemplate.tags.join(" ")}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        className="mb-st-btn mb-st-btn-danger"
-                        onClick={() => void handleDeleteTemplate(selectedTemplate)}
-                      >
-                        템플릿 삭제
-                      </button>
-                    </div>
-
-                    {/* 보드 소환 패널 */}
-                    <div
-                      className="mb-st-card"
-                      style={{
-                        borderColor: "rgba(59,130,246,.38)",
-                        background: "rgba(30,41,59,.55)"
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "8px"
-                        }}
-                      >
-                        <span style={{ fontSize: "13.5px", fontWeight: 700, color: "#93c5fd" }}>
-                          {"\u{1F680}"} 보드에 묶음 소환 & 자동 구조체 등록
-                        </span>
-                        <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                          원점 (X, Y) 기준 상대 좌표(그리드 단위)로 배치됩니다.
-                        </span>
-                      </div>
-
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "1.6fr 0.7fr 0.7fr",
-                          gap: "10px"
-                        }}
-                      >
-                        <div>
-                          <label
-                            style={{
-                              display: "block",
-                              fontSize: "11.5px",
-                              color: "#94a3b8",
-                              marginBottom: "4px"
-                            }}
-                          >
-                            새 구조체 이름
-                          </label>
-                          <input
-                            className="mb-st-input"
-                            style={{ width: "100%" }}
-                            value={spawnName}
-                            onChange={(e) => setSpawnName(e.target.value)}
-                            placeholder={selectedTemplate.name}
-                          />
-                        </div>
-                        <div>
-                          <label
-                            style={{
-                              display: "block",
-                              fontSize: "11.5px",
-                              color: "#94a3b8",
-                              marginBottom: "4px"
-                            }}
-                          >
-                            원점 X (그리드)
-                          </label>
-                          <input
-                            type="number"
-                            step={1}
-                            className="mb-st-input"
-                            style={{ width: "100%" }}
-                            value={spawnOriginX}
-                            onChange={(e) => setSpawnOriginX(Number(e.target.value) || 0)}
-                          />
-                        </div>
-                        <div>
-                          <label
-                            style={{
-                              display: "block",
-                              fontSize: "11.5px",
-                              color: "#94a3b8",
-                              marginBottom: "4px"
-                            }}
-                          >
-                            원점 Y (그리드)
-                          </label>
-                          <input
-                            type="number"
-                            step={1}
-                            className="mb-st-input"
-                            style={{ width: "100%" }}
-                            value={spawnOriginY}
-                            onChange={(e) => setSpawnOriginY(Number(e.target.value) || 0)}
-                          />
-                        </div>
-                      </div>
-
-                      {selectedTemplate.tags && selectedTemplate.tags.length > 0 && (
-                        <label
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            fontSize: "12px",
-                            color: "#cbd5e1",
-                            cursor: "pointer"
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={spawnApplyTags}
-                            onChange={(e) => setSpawnApplyTags(e.target.checked)}
-                          />
-                          <span>
-                            소환 직후 템플릿 태그(<b>{selectedTemplate.tags.join(", ")}</b>) 자동 동기화 적용
-                          </span>
-                        </label>
-                      )}
-
-                      {/* 캐릭터 파츠별 3모드 선택 */}
-                      {charPartSpecs.length > 0 && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                          <div style={{ fontSize: "12px", fontWeight: 700, color: "#7dd3fc" }}>
-                            캐릭터 파츠 처리 방식 ({charPartSpecs.length}개)
-                          </div>
-                          {charPartSpecs.map((partSpec) => {
-                            const fieldDef = tplSchema?.fields.find(
-                              (f) => f.key === partSpec.fieldKey
-                            )
-                            const charSnap = partSpec.tokens.find(
-                              (tk) => tk.type === "roomCharacter"
-                            )
-                            const choice: TemplateCharacterSpawnChoice = spawnCharChoices[
-                              partSpec.fieldKey
-                            ] || {
-                              mode: "leave_empty"
-                            }
-
-                            const updateChoice = (patch: Partial<TemplateCharacterSpawnChoice>) => {
-                              setSpawnCharChoices((prev) => ({
-                                ...prev,
-                                [partSpec.fieldKey]: {
-                                  ...(prev[partSpec.fieldKey] || { mode: "leave_empty" }),
-                                  ...patch
-                                }
-                              }))
-                            }
-
-                            return (
-                              <div
-                                key={partSpec.fieldKey}
-                                style={{
-                                  padding: "9px 11px",
-                                  borderRadius: "7px",
-                                  background: "rgba(15,23,42,.55)",
-                                  border: "1px solid rgba(56,189,248,.28)",
-                                  display: "flex",
-                                  flexDirection: "column",
-                                  gap: "8px"
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "space-between",
-                                    gap: "8px",
-                                    flexWrap: "wrap"
-                                  }}
-                                >
-                                  <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
-                                    {charSnap?.payload?.iconUrl && (
-                                      <img
-                                        className="mb-st-thumb"
-                                        style={{ width: "24px", height: "24px" }}
-                                        src={charSnap.payload.iconUrl}
-                                        alt=""
-                                      />
-                                    )}
-                                    <span style={{ fontWeight: 700, fontSize: "12.5px" }}>
-                                      {fieldDef?.label || partSpec.fieldKey}
-                                    </span>
-                                    {charSnap?.payload?.name && (
-                                      <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-                                        (스냅샷: {charSnap.payload.name})
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <select
-                                    className="mb-st-select"
-                                    style={{ fontSize: "12px", padding: "4px 8px" }}
-                                    value={choice.mode}
-                                    onChange={(e) => {
-                                      const nextMode = e.target
-                                        .value as TemplateCharacterSpawnChoice["mode"]
-                                      updateChoice({
-                                        mode: nextMode,
-                                        existingCharacterId:
-                                          nextMode === "link_existing"
-                                            ? choice.existingCharacterId || roomCharacters[0]?.id
-                                            : choice.existingCharacterId,
-                                        moveExistingToSlot:
-                                          nextMode === "link_existing"
-                                            ? choice.moveExistingToSlot ?? true
-                                            : choice.moveExistingToSlot
-                                      })
-                                    }}
-                                  >
-                                    <option value="link_existing">기존 캐릭터 연결</option>
-                                    <option value="clone_new">새 캐릭터로 복제</option>
-                                    <option value="leave_empty">비움 (패널만 소환)</option>
-                                  </select>
-                                </div>
-
-                                {choice.mode === "link_existing" && (
-                                  <div
-                                    style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "10px",
-                                      flexWrap: "wrap"
-                                    }}
-                                  >
-                                    <select
-                                      className="mb-st-select"
-                                      style={{ flex: 1, minWidth: "180px", fontSize: "12px", padding: "5px 8px" }}
-                                      value={choice.existingCharacterId || ""}
-                                      onChange={(e) =>
-                                        updateChoice({ existingCharacterId: e.target.value })
-                                      }
-                                    >
-                                      {roomCharacters.length === 0 ? (
-                                        <option value="">방에 캐릭터가 없습니다</option>
-                                      ) : (
-                                        roomCharacters.map((ch) => (
-                                          <option key={ch.id} value={ch.id}>
-                                            {tokenDisplayName(ch)}
-                                            {ch.visible === false ? " (숨김)" : ""}
-                                          </option>
-                                        ))
-                                      )}
-                                    </select>
-                                    <label
-                                      style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "5px",
-                                        fontSize: "11.5px",
-                                        color: "#cbd5e1",
-                                        cursor: "pointer"
-                                      }}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={choice.moveExistingToSlot !== false}
-                                        onChange={(e) =>
-                                          updateChoice({ moveExistingToSlot: e.target.checked })
-                                        }
-                                      />
-                                      <span>템플릿 슬롯 위치로 이동</span>
-                                    </label>
-                                  </div>
-                                )}
-
-                                {choice.mode === "clone_new" && (
-                                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                    템플릿 저장 당시의 스테이터스·파라미터·표정·채팅 팔레트로 새 캐릭터를 생성해 연결합니다.
-                                  </div>
-                                )}
-
-                                {choice.mode === "leave_empty" && (
-                                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                    캐릭터 슬롯을 비워둔 채 스크린/마커 패널만 복제하고 구조체로 등록합니다.
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-
-                      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "2px" }}>
-                        <button
-                          className="mb-st-btn mb-st-btn-primary"
-                          style={{ padding: "8px 16px", fontSize: "13px" }}
-                          disabled={isSpawning}
-                          onClick={() => void handleSpawnTemplate(selectedTemplate)}
-                        >
-                          {isSpawning ? "보드에 소환 중..." : "\u{1F680} 보드에 소환"}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 포함된 파츠 스냅샷 미리보기 */}
-                    <div className="mb-st-card">
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: "#cbd5e1" }}>
-                        포함된 파츠 미리보기 ({selectedTemplate.parts.length}개 필드)
-                      </div>
-                      {selectedTemplate.parts.length === 0 ? (
-                        <div style={{ fontSize: "12px", color: "#64748b" }}>
-                          저장된 파츠 스냅샷이 없습니다.
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                          {selectedTemplate.parts.map((partSpec) => {
-                            const fieldDef = tplSchema?.fields.find(
-                              (f) => f.key === partSpec.fieldKey
-                            )
-                            return (
-                              <div
-                                key={partSpec.fieldKey}
-                                style={{
-                                  padding: "8px 10px",
-                                  borderRadius: "7px",
-                                  background: "rgba(15,23,42,.45)",
-                                  border: "1px solid rgba(255,255,255,.06)",
-                                  display: "flex",
-                                  flexDirection: "column",
-                                  gap: "6px"
-                                }}
-                              >
-                                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                  <span style={{ fontWeight: 700, fontSize: "12.5px" }}>
-                                    {fieldDef?.label || partSpec.fieldKey}
-                                  </span>
-                                  <span className="mb-st-badge" style={{ fontSize: "10.5px" }}>
-                                    {partSpec.spawnMode === "character_prompt"
-                                      ? "캐릭터 선택"
-                                      : partSpec.spawnMode === "clone"
-                                        ? "토큰 복제"
-                                        : "건너뜀"}
-                                  </span>
-                                  <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                    ({partSpec.tokens.length}개)
-                                  </span>
-                                </div>
-
-                                {partSpec.tokens.length === 0 ? (
-                                  <div style={{ fontSize: "11px", color: "#64748b" }}>비어 있음</div>
-                                ) : (
-                                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                                    {partSpec.tokens.map((snap, sIdx) => {
-                                      const thumbUrl =
-                                        snap.payload?.imageUrl ||
-                                        snap.payload?.iconUrl ||
-                                        snap.payload?.coverImageUrl
-                                      const label =
-                                        String(
-                                          snap.payload?.name ||
-                                          snap.payload?.text ||
-                                          snap.payload?.memo ||
-                                          ""
-                                        ).trim() || TOKEN_TYPE_LABELS[snap.type]
-                                      return (
-                                        <div
-                                          key={sIdx}
-                                          style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: "8px",
-                                            fontSize: "12px"
-                                          }}
-                                        >
-                                          {thumbUrl ? (
-                                            <img
-                                              className="mb-st-thumb"
-                                              style={{ width: "26px", height: "26px" }}
-                                              src={thumbUrl}
-                                              alt=""
-                                            />
-                                          ) : (
-                                            <div
-                                              className="mb-st-thumb"
-                                              style={{ width: "26px", height: "26px" }}
-                                            />
-                                          )}
-                                          <span
-                                            className="mb-st-badge"
-                                            style={{ color: TOKEN_TYPE_COLORS[snap.type] }}
-                                          >
-                                            {TOKEN_TYPE_LABELS[snap.type]}
-                                          </span>
-                                          <span
-                                            style={{
-                                              fontWeight: 600,
-                                              overflow: "hidden",
-                                              textOverflow: "ellipsis",
-                                              whiteSpace: "nowrap",
-                                              flex: 1
-                                            }}
-                                          >
-                                            {label}
-                                          </span>
-                                          <span style={{ fontSize: "11px", color: "#94a3b8" }}>
-                                            상대 ({snap.dx}, {snap.dy}) · {snap.width}×{snap.height}
-                                            {snap.angle ? ` · ${snap.angle}°` : ""}
-                                          </span>
-                                        </div>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )
-              })()}
-            </div>
-          </div>
-        ) : viewMode === "batch-tags" ? (
-          /* ── 우클릭 다중 선택: 태그 일괄 추가 / 제거 모드 ── */
-          <div className="mb-st-body">
-            {/* 좌측: 선택된 대상 토큰 목록 */}
-            <div className="mb-st-sidebar" style={{ width: "295px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#93c5fd" }}>
-                  태그 대상 토큰 ({batchTargetInfo.taggable.length}개)
-                </span>
-                <span style={{ fontSize: "11px", color: "#94a3b8" }}>스크린 · 마커 · 캐릭터</span>
+                  ))
+                )}
               </div>
 
-              {batchTargetInfo.excludedCount > 0 && (
-                <div
-                  style={{
-                    fontSize: "11px",
-                    color: "#fcd34d",
-                    background: "rgba(245,158,11,.12)",
-                    border: "1px solid rgba(245,158,11,.3)",
-                    borderRadius: "6px",
-                    padding: "6px 8px",
-                    lineHeight: 1.4
-                  }}
-                >
-                  {"\u{2139}\u{FE0F}"} 태그를 붙일 수 없는 토큰(덱/주사위) {batchTargetInfo.excludedCount}개는
-                  대상에서 제외되었습니다.
-                </div>
-              )}
-
-              {batchTargetInfo.taggable.length > 0 && (
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "5px",
-                    paddingBottom: "6px",
-                    borderBottom: "1px solid rgba(255,255,255,.08)"
-                  }}
-                >
-                  <button
-                    className="mb-st-btn"
-                    style={{ fontSize: "11px", padding: "4px 8px" }}
-                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "show")}
-                  >
-                    {"\u{1F441}\u{FE0F}"} 모두 나타나기
-                  </button>
-                  <button
-                    className="mb-st-btn"
-                    style={{ fontSize: "11px", padding: "4px 8px" }}
-                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "hide")}
-                  >
-                    {"\u{1F648}"} 모두 숨기기
-                  </button>
-                  <button
-                    className="mb-st-btn"
-                    style={{ fontSize: "11px", padding: "4px 8px" }}
-                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "lock")}
-                  >
-                    {"\u{1F512}"} 위치 고정
-                  </button>
-                  <button
-                    className="mb-st-btn"
-                    style={{ fontSize: "11px", padding: "4px 8px" }}
-                    onClick={() => handleBulkManipulateTokens(batchTargetInfo.taggable, "unlock")}
-                  >
-                    {"\u{1F513}"} 고정 해제
-                  </button>
-                </div>
-              )}
-
-              {batchTargetInfo.taggable.length === 0 ? (
-                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "8px" }}>
-                  선택된 토큰 중 태그를 붙일 수 있는 스크린 패널이나 마커 패널이 없습니다.
-                </div>
-              ) : (
-                batchTargetInfo.taggable.map((tk) => (
-                  <div
-                    key={tk.id}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "6px",
-                      padding: "8px 10px",
-                      borderRadius: "8px",
-                      background: "rgba(255,255,255,.03)",
-                      border: "1px solid rgba(255,255,255,.08)"
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontSize: "12.5px",
-                            fontWeight: 600,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap"
-                          }}
-                        >
-                          {tokenDisplayName(tk)}
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "5px", marginTop: "2px" }}>
-                          <span
-                            className="mb-st-badge"
-                            style={{
-                              fontSize: "10px",
-                              color: TOKEN_TYPE_COLORS[tk.type],
-                              border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
-                            }}
-                          >
-                            {TOKEN_TYPE_LABELS[tk.type]}
-                          </span>
-                          <span style={{ fontSize: "10px", color: "#64748b" }}>
-                            {tk.type === "roomItem"
-                              ? "memo"
-                              : tk.type === "roomCharacter"
-                                ? "@tags"
-                                : "text"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 개별 토큰 보유 태그 칩 */}
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
-                      {(tk.tags || []).length === 0 ? (
-                        <span style={{ fontSize: "11px", color: "#64748b" }}>부착된 태그 없음</span>
-                      ) : (
-                        (tk.tags || []).map((tg) => (
-                          <span
-                            key={tg}
-                            className="mb-st-badge"
-                            style={{
-                              background: "rgba(56,189,248,.15)",
-                              border: "1px solid rgba(56,189,248,.4)",
-                              color: "#bae6fd",
-                              gap: "4px"
-                            }}
-                          >
-                            <span>{tg}</span>
-                            <button
-                              type="button"
-                              title={`이 토큰에서 '${tg}' 태그 제거`}
-                              onClick={() => handleRemoveTagsFromTokens([tk], [tg])}
-                              style={{
-                                background: "none",
-                                border: "none",
-                                color: "#fca5a5",
-                                cursor: "pointer",
-                                padding: "0 2px",
-                                fontSize: "12px",
-                                lineHeight: 1
-                              }}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        ))
-                      )}
-                    </div>
+              {/* 우측: 일괄 태그 추가 / 제거 컨트롤 */}
+              <div className="mb-st-main">
+                <div className="mb-st-card">
+                  <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#93c5fd" }}>
+                    {"\u{1F3F7}\u{FE0F}"} 태그 일괄 추가 / 제거
                   </div>
-                ))
-              )}
-            </div>
-
-            {/* 우측: 일괄 태그 추가 / 제거 컨트롤 */}
-            <div className="mb-st-main">
-              <div className="mb-st-card">
-                <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#93c5fd" }}>
-                  {"\u{1F3F7}\u{FE0F}"} 태그 일괄 추가 / 제거
-                </div>
-                <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-                  입력한 태그가 선택된 스크린 패널(<code>memo</code>), 마커 패널(<code>text</code>), 캐릭터(
-                  <code>@tags</code>)에 <code>[#태그]</code> 형식으로 일괄 추가되거나 제거됩니다. (쉼표 또는 공백으로 여러 개 동시 입력 가능)
-                </div>
-                <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                  <input
-                    className="mb-st-input"
-                    style={{ flex: 1 }}
-                    value={batchTagInput}
-                    onChange={(e) => setBatchTagInput(e.target.value)}
-                    onKeyDown={async (e) => {
-                      if (e.key === "Enter" && batchTagInput.trim()) {
-                        e.preventDefault()
+                  <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                    입력한 태그가 선택된 스크린 패널(<code>memo</code>), 마커 패널(<code>text</code>), 캐릭터(
+                    <code>@tags</code>)에 <code>[#태그]</code> 형식으로 일괄 추가되거나 제거됩니다. (쉼표 또는 공백으로 여러 개 동시 입력 가능)
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+                    <input
+                      className="mb-st-input"
+                      style={{ flex: 1 }}
+                      value={batchTagInput}
+                      onChange={(e) => setBatchTagInput(e.target.value)}
+                      onKeyDown={async (e) => {
+                        if (e.key === "Enter" && batchTagInput.trim()) {
+                          e.preventDefault()
+                          const ok = await handleAddTagsToTokens(
+                            batchTargetInfo.taggable,
+                            batchTagInput
+                          )
+                          if (ok) setBatchTagInput("")
+                        }
+                      }}
+                      placeholder="예: #버프, #화상 (또는 버프 화상)"
+                    />
+                    <button
+                      className="mb-st-btn mb-st-btn-primary"
+                      onClick={async () => {
                         const ok = await handleAddTagsToTokens(
                           batchTargetInfo.taggable,
                           batchTagInput
                         )
                         if (ok) setBatchTagInput("")
+                      }}
+                    >
+                      + 전체에 추가
+                    </button>
+                    <button
+                      className="mb-st-btn mb-st-btn-danger"
+                      onClick={async () => {
+                        const ok = await handleRemoveTagsFromTokens(
+                          batchTargetInfo.taggable,
+                          batchTagInput
+                        )
+                        if (ok) setBatchTagInput("")
+                      }}
+                    >
+                      − 전체에서 제거
+                    </button>
+                  </div>
+                </div>
+
+                {/* 현재 선택된 토큰들이 보유한 태그 일괄 제어 */}
+                <div className="mb-st-card">
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                    현재 선택된 토큰들이 보유한 태그 ({batchTargetInfo.sharedTags.length}종)
+                  </div>
+                  {batchTargetInfo.sharedTags.length === 0 ? (
+                    <div style={{ fontSize: "12px", color: "#64748b", padding: "6px 0" }}>
+                      현재 선택된 토큰들에 부착된 태그가 없습니다. 위 입력창이나 아래 추천 태그에서 추가해보세요.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {batchTargetInfo.sharedTags.map(({ tag, count, total }) => {
+                        const isAll = count === total
+                        return (
+                          <div
+                            key={tag}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "8px 12px",
+                              borderRadius: "7px",
+                              background: "rgba(15,23,42,.55)",
+                              border: "1px solid rgba(255,255,255,.08)"
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                              <span
+                                className="mb-st-badge"
+                                style={{
+                                  background: "rgba(56,189,248,.18)",
+                                  border: "1px solid rgba(56,189,248,.45)",
+                                  color: "#e0f2fe",
+                                  fontSize: "12.5px",
+                                  padding: "3px 10px"
+                                }}
+                              >
+                                {"\u{1F3F7}\u{FE0F}"} {tag}
+                              </span>
+                              <span style={{ fontSize: "11.5px", color: "#64748b" }}>
+                                ({formatTagBracket(tag)})
+                              </span>
+                              <span
+                                className="mb-st-badge"
+                                style={{
+                                  background: isAll
+                                    ? "rgba(16,185,129,.18)"
+                                    : "rgba(245,158,11,.18)",
+                                  color: isAll ? "#6ee7b7" : "#fcd34d"
+                                }}
+                              >
+                                {isAll ? `전체 보유 (${count}/${total})` : `일부 보유 (${count}/${total})`}
+                              </span>
+                            </div>
+
+                            <div style={{ display: "flex", gap: "6px" }}>
+                              {!isAll && (
+                                <button
+                                  className="mb-st-btn mb-st-btn-pick"
+                                  style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                                  onClick={() =>
+                                    handleAddTagsToTokens(batchTargetInfo.taggable, [tag])
+                                  }
+                                >
+                                  + 전원 부착
+                                </button>
+                              )}
+                              <button
+                                className="mb-st-btn mb-st-btn-danger"
+                                style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                                onClick={() =>
+                                  handleRemoveTagsFromTokens(batchTargetInfo.taggable, [tag])
+                                }
+                              >
+                                − 전원 제거
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 방에 등록된 기존 태그 빠른 클릭 팔레트 */}
+                <div className="mb-st-card">
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                    방에 존재하는 태그 빠른 부착 ({allTagNames.length}개)
+                  </div>
+                  {allTagNames.length === 0 ? (
+                    <div style={{ fontSize: "12px", color: "#64748b" }}>
+                      아직 방에 등록되거나 발견된 태그가 없습니다.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                      {allTagNames.map((tg) => (
+                        <button
+                          key={tg}
+                          type="button"
+                          className="mb-st-btn"
+                          style={{
+                            padding: "5px 10px",
+                            fontSize: "12px",
+                            background: "rgba(59,130,246,.14)",
+                            borderColor: "rgba(59,130,246,.4)",
+                            color: "#bfdbfe"
+                          }}
+                          onClick={() => handleAddTagsToTokens(batchTargetInfo.taggable, [tg])}
+                          title={`선택된 모든 토큰에 '${tg}' 태그 추가`}
+                        >
+                          + {tg}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* ── 탭 3: 태그 관리 (태그 생성/삭제, 토큰 부착/해제, 태그별 토큰 일괄 조작) ── */
+            <div className="mb-st-body">
+              {/* 좌측 사이드바: 새 태그 등록 + 태그 목록 */}
+              <div className="mb-st-sidebar">
+                <div style={{ display: "flex", gap: "5px" }}>
+                  <input
+                    className="mb-st-input"
+                    style={{ flex: 1, fontSize: "12px", padding: "6px 8px" }}
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        void handleRegisterNewTag()
                       }
                     }}
-                    placeholder="예: #버프, #화상 (또는 버프 화상)"
+                    placeholder="#새태그 입력 (예: #버프)"
                   />
                   <button
                     className="mb-st-btn mb-st-btn-primary"
-                    onClick={async () => {
-                      const ok = await handleAddTagsToTokens(
-                        batchTargetInfo.taggable,
-                        batchTagInput
-                      )
-                      if (ok) setBatchTagInput("")
-                    }}
+                    style={{ padding: "6px 10px", whiteSpace: "nowrap" }}
+                    onClick={handleRegisterNewTag}
                   >
-                    + 전체에 추가
-                  </button>
-                  <button
-                    className="mb-st-btn mb-st-btn-danger"
-                    onClick={async () => {
-                      const ok = await handleRemoveTagsFromTokens(
-                        batchTargetInfo.taggable,
-                        batchTagInput
-                      )
-                      if (ok) setBatchTagInput("")
-                    }}
-                  >
-                    − 전체에서 제거
+                    + 추가
                   </button>
                 </div>
-              </div>
 
-              {/* 현재 선택된 토큰들이 보유한 태그 일괄 제어 */}
-              <div className="mb-st-card">
-                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
-                  현재 선택된 토큰들이 보유한 태그 ({batchTargetInfo.sharedTags.length}종)
+                <button
+                  className={`mb-st-list-item ${selectedTag === "__ALL__" ? "active" : ""}`}
+                  onClick={() => setSelectedTag("__ALL__")}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <span style={{ fontWeight: 700, fontSize: "13px", color: "#e2e8f0" }}>
+                      {"\u{1F4CB}"} 태그 보유 전체
+                    </span>
+                    <span className="mb-st-badge">{allTaggedTokens.length}개</span>
+                  </div>
+                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                    토큰·캐릭터 {allTaggedTokens.length}개 · 구조체 {allTaggedStructs.length}개
+                  </div>
+                </button>
+
+                <button
+                  className={`mb-st-list-item ${selectedTag === "__QUERY__" ? "active" : ""}`}
+                  onClick={() => setSelectedTag("__QUERY__")}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <span style={{ fontWeight: 700, fontSize: "13px", color: "#a5f3fc" }}>
+                      {"\u{1F50D}"} 다중 태그 조합 쿼리
+                    </span>
+                    <span className="mb-st-badge">
+                      {multiQueryMode === "all" ? "AND" : "OR"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                    포함 {multiIncludeTags.length} · 제외 {multiExcludeTags.length}
+                  </div>
+                </button>
+
+                <div className="mb-st-group-header">
+                  <span>태그 목록 ({allTagNames.length})</span>
                 </div>
-                {batchTargetInfo.sharedTags.length === 0 ? (
-                  <div style={{ fontSize: "12px", color: "#64748b", padding: "6px 0" }}>
-                    현재 선택된 토큰들에 부착된 태그가 없습니다. 위 입력창이나 아래 추천 태그에서 추가해보세요.
+
+                {allTagNames.length === 0 ? (
+                  <div style={{ fontSize: "12px", color: "#64748b", padding: "10px 4px", lineHeight: 1.5 }}>
+                    등록된 태그가 없습니다. 위 입력창에서 새 태그를 추가하거나, 스크린 패널(<code>memo</code>), 마커 패널(<code>text</code>), 캐릭터 파라미터(<code>@tags</code>)에 <code>[#태그]</code>를 입력해보세요.
                   </div>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    {batchTargetInfo.sharedTags.map(({ tag, count, total }) => {
-                      const isAll = count === total
-                      return (
+                  allTagNames.map((tg) => {
+                    const list = tokensByTag.get(tg) || []
+                    const stList = structsByTag.get(tg) || []
+                    const visCnt = list.filter((t) => t.visible !== false).length
+                    const hidCnt = list.length - visCnt
+                    return (
+                      <button
+                        key={tg}
+                        className={`mb-st-list-item ${selectedTag === tg ? "active" : ""}`}
+                        onClick={() => setSelectedTag(tg)}
+                      >
                         <div
-                          key={tag}
                           style={{
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
-                            padding: "8px 12px",
-                            borderRadius: "7px",
-                            background: "rgba(15,23,42,.55)",
-                            border: "1px solid rgba(255,255,255,.08)"
+                            gap: "6px"
                           }}
                         >
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <span
-                              className="mb-st-badge"
-                              style={{
-                                background: "rgba(56,189,248,.18)",
-                                border: "1px solid rgba(56,189,248,.45)",
-                                color: "#e0f2fe",
-                                fontSize: "12.5px",
-                                padding: "3px 10px"
-                              }}
-                            >
-                              {"\u{1F3F7}\u{FE0F}"} {tag}
-                            </span>
-                            <span style={{ fontSize: "11.5px", color: "#64748b" }}>
-                              ({formatTagBracket(tag)})
-                            </span>
-                            <span
-                              className="mb-st-badge"
-                              style={{
-                                background: isAll
-                                  ? "rgba(16,185,129,.18)"
-                                  : "rgba(245,158,11,.18)",
-                                color: isAll ? "#6ee7b7" : "#fcd34d"
-                              }}
-                            >
-                              {isAll ? `전체 보유 (${count}/${total})` : `일부 보유 (${count}/${total})`}
-                            </span>
-                          </div>
-
-                          <div style={{ display: "flex", gap: "6px" }}>
-                            {!isAll && (
-                              <button
-                                className="mb-st-btn mb-st-btn-pick"
-                                style={{ padding: "4px 10px", fontSize: "11.5px" }}
-                                onClick={() =>
-                                  handleAddTagsToTokens(batchTargetInfo.taggable, [tag])
-                                }
-                              >
-                                + 전원 부착
-                              </button>
-                            )}
-                            <button
-                              className="mb-st-btn mb-st-btn-danger"
-                              style={{ padding: "4px 10px", fontSize: "11.5px" }}
-                              onClick={() =>
-                                handleRemoveTagsFromTokens(batchTargetInfo.taggable, [tag])
-                              }
-                            >
-                              − 전원 제거
-                            </button>
-                          </div>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              fontSize: "13.5px",
+                              color: "#7dd3fc",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {"\u{1F3F7}\u{FE0F}"} {tg}
+                          </span>
+                          <span className="mb-st-badge">
+                            {list.length}
+                            {stList.length > 0 ? `+\u{1F9E9}${stList.length}` : ""}
+                          </span>
                         </div>
-                      )
-                    })}
-                  </div>
+                        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                          표기: <code>{formatTagBracket(tg)}</code> · 표시 {visCnt}개
+                          {hidCnt > 0 ? ` / 숨김 ${hidCnt}개` : ""}
+                        </div>
+                      </button>
+                    )
+                  })
                 )}
               </div>
 
-              {/* 방에 등록된 기존 태그 빠른 클릭 팔레트 */}
-              <div className="mb-st-card">
-                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
-                  방에 존재하는 태그 빠른 부착 ({allTagNames.length}개)
-                </div>
-                {allTagNames.length === 0 ? (
-                  <div style={{ fontSize: "12px", color: "#64748b" }}>
-                    아직 방에 등록되거나 발견된 태그가 없습니다.
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {allTagNames.map((tg) => (
-                      <button
-                        key={tg}
-                        type="button"
-                        className="mb-st-btn"
-                        style={{
-                          padding: "5px 10px",
-                          fontSize: "12px",
-                          background: "rgba(59,130,246,.14)",
-                          borderColor: "rgba(59,130,246,.4)",
-                          color: "#bfdbfe"
-                        }}
-                        onClick={() => handleAddTagsToTokens(batchTargetInfo.taggable, [tg])}
-                        title={`선택된 모든 토큰에 '${tg}' 태그 추가`}
-                      >
-                        + {tg}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* ── 탭 3: 태그 관리 (태그 생성/삭제, 토큰 부착/해제, 태그별 토큰 일괄 조작) ── */
-          <div className="mb-st-body">
-            {/* 좌측 사이드바: 새 태그 등록 + 태그 목록 */}
-            <div className="mb-st-sidebar">
-              <div style={{ display: "flex", gap: "5px" }}>
-                <input
-                  className="mb-st-input"
-                  style={{ flex: 1, fontSize: "12px", padding: "6px 8px" }}
-                  value={newTagInput}
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault()
-                      void handleRegisterNewTag()
-                    }
-                  }}
-                  placeholder="#새태그 입력 (예: #버프)"
-                />
-                <button
-                  className="mb-st-btn mb-st-btn-primary"
-                  style={{ padding: "6px 10px", whiteSpace: "nowrap" }}
-                  onClick={handleRegisterNewTag}
-                >
-                  + 추가
-                </button>
-              </div>
-
-              <button
-                className={`mb-st-list-item ${selectedTag === "__ALL__" ? "active" : ""}`}
-                onClick={() => setSelectedTag("__ALL__")}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontWeight: 700, fontSize: "13px", color: "#e2e8f0" }}>
-                    {"\u{1F4CB}"} 태그 보유 전체
-                  </span>
-                  <span className="mb-st-badge">{allTaggedTokens.length}개</span>
-                </div>
-                <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                  토큰·캐릭터 {allTaggedTokens.length}개 · 구조체 {allTaggedStructs.length}개
-                </div>
-              </button>
-
-              <button
-                className={`mb-st-list-item ${selectedTag === "__QUERY__" ? "active" : ""}`}
-                onClick={() => setSelectedTag("__QUERY__")}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontWeight: 700, fontSize: "13px", color: "#a5f3fc" }}>
-                    {"\u{1F50D}"} 다중 태그 조합 쿼리
-                  </span>
-                  <span className="mb-st-badge">
-                    {multiQueryMode === "all" ? "AND" : "OR"}
-                  </span>
-                </div>
-                <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                  포함 {multiIncludeTags.length} · 제외 {multiExcludeTags.length}
-                </div>
-              </button>
-
-              <div className="mb-st-group-header">
-                <span>태그 목록 ({allTagNames.length})</span>
-              </div>
-
-              {allTagNames.length === 0 ? (
-                <div style={{ fontSize: "12px", color: "#64748b", padding: "10px 4px", lineHeight: 1.5 }}>
-                  등록된 태그가 없습니다. 위 입력창에서 새 태그를 추가하거나, 스크린 패널(<code>memo</code>), 마커 패널(<code>text</code>), 캐릭터 파라미터(<code>@tags</code>)에 <code>[#태그]</code>를 입력해보세요.
-                </div>
-              ) : (
-                allTagNames.map((tg) => {
-                  const list = tokensByTag.get(tg) || []
-                  const stList = structsByTag.get(tg) || []
-                  const visCnt = list.filter((t) => t.visible !== false).length
-                  const hidCnt = list.length - visCnt
-                  return (
-                    <button
-                      key={tg}
-                      className={`mb-st-list-item ${selectedTag === tg ? "active" : ""}`}
-                      onClick={() => setSelectedTag(tg)}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "6px"
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            fontSize: "13.5px",
-                            color: "#7dd3fc",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap"
-                          }}
-                        >
-                          {"\u{1F3F7}\u{FE0F}"} {tg}
-                        </span>
-                        <span className="mb-st-badge">
-                          {list.length}
-                          {stList.length > 0 ? `+\u{1F9E9}${stList.length}` : ""}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                        표기: <code>{formatTagBracket(tg)}</code> · 표시 {visCnt}개
-                        {hidCnt > 0 ? ` / 숨김 ${hidCnt}개` : ""}
-                      </div>
-                    </button>
-                  )
-                })
-              )}
-            </div>
-
-            {/* 우측 메인: 선택된 태그 / 다중 쿼리의 일괄 조작 및 소속 토큰·구조체 관리 */}
-            <div className="mb-st-main">
-              {selectedTag === "__QUERY__" ? (
-                /* 다중 태그 조합 쿼리 빌더 */
-                <div className="mb-st-card">
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: "8px"
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: "15px", fontWeight: 700, color: "#a5f3fc" }}>
-                        {"\u{1F50D}"} 다중 태그 조합 검색 (AND / OR / 제외)
-                      </div>
-                      <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
-                        여러 태그 조건을 조합해 토큰·캐릭터·구조체를 한꺼번에 조회하고 조작합니다.
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: "5px" }}>
-                      <button
-                        className={`mb-st-btn ${multiQueryMode === "all" ? "mb-st-btn-primary" : ""}`}
-                        style={{ fontSize: "11.5px", padding: "4px 9px" }}
-                        onClick={() => setMultiQueryMode("all")}
-                      >
-                        AND (모두 포함)
-                      </button>
-                      <button
-                        className={`mb-st-btn ${multiQueryMode === "any" ? "mb-st-btn-primary" : ""}`}
-                        style={{ fontSize: "11.5px", padding: "4px 9px" }}
-                        onClick={() => setMultiQueryMode("any")}
-                      >
-                        OR (하나라도 포함)
-                      </button>
-                      {(multiIncludeTags.length > 0 || multiExcludeTags.length > 0) && (
-                        <button
-                          className="mb-st-btn"
-                          style={{ fontSize: "11.5px", padding: "4px 9px" }}
-                          onClick={() => {
-                            setMultiIncludeTags([])
-                            setMultiExcludeTags([])
-                          }}
-                        >
-                          조건 비우기
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#7dd3fc" }}>
-                      포함할 태그 ({multiIncludeTags.length}개 선택):
-                    </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
-                      {allTagNames.map((tg) => {
-                        const on = multiIncludeTags.includes(tg)
-                        return (
-                          <button
-                            key={`inc_${tg}`}
-                            type="button"
-                            className="mb-st-btn"
-                            style={{
-                              padding: "3px 8px",
-                              fontSize: "11.5px",
-                              background: on ? "rgba(56,189,248,.22)" : undefined,
-                              borderColor: on ? "rgba(56,189,248,.6)" : undefined,
-                              color: on ? "#bae6fd" : undefined
-                            }}
-                            onClick={() =>
-                              setMultiIncludeTags((prev) =>
-                                prev.includes(tg) ? prev.filter((x) => x !== tg) : [...prev, tg]
-                              )
-                            }
-                          >
-                            {tg}
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#fca5a5", marginTop: "4px" }}>
-                      제외할 태그 ({multiExcludeTags.length}개 선택):
-                    </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
-                      {allTagNames.map((tg) => {
-                        const on = multiExcludeTags.includes(tg)
-                        return (
-                          <button
-                            key={`exc_${tg}`}
-                            type="button"
-                            className="mb-st-btn"
-                            style={{
-                              padding: "3px 8px",
-                              fontSize: "11.5px",
-                              background: on ? "rgba(239,68,68,.22)" : undefined,
-                              borderColor: on ? "rgba(239,68,68,.55)" : undefined,
-                              color: on ? "#fecaca" : undefined
-                            }}
-                            onClick={() =>
-                              setMultiExcludeTags((prev) =>
-                                prev.includes(tg) ? prev.filter((x) => x !== tg) : [...prev, tg]
-                              )
-                            }
-                          >
-                            {tg}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
-              ) : selectedTag && selectedTag !== "__ALL__" ? (
-                <>
-                  {/* 1. 선택된 태그 헤더 */}
-                  <div
-                    className="mb-st-card"
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between"
-                    }}
-                  >
-                    <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <span style={{ fontSize: "18px", fontWeight: 800, color: "#38bdf8" }}>
-                          {"\u{1F3F7}\u{FE0F}"} {selectedTag}
-                        </span>
-                        <span
-                          className="mb-st-badge"
-                          style={{
-                            background: "rgba(56,189,248,.14)",
-                            border: "1px solid rgba(56,189,248,.35)",
-                            color: "#bae6fd",
-                            fontFamily: "monospace",
-                            fontSize: "12px"
-                          }}
-                        >
-                          {formatTagBracket(selectedTag)}
-                        </span>
-                      </div>
-                      <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-                        스크린(<code>memo</code>), 마커(<code>text</code>), 캐릭터(<code>@tags</code>) 및 구조체에{" "}
-                        <code>{formatTagBracket(selectedTag)}</code>가 포함된 대상입니다.
-                      </span>
-                    </div>
-
-                    <div style={{ display: "flex", gap: "6px" }}>
-                      <button
-                        className="mb-st-btn"
-                        onClick={() => handleRenameTagEverywhere(selectedTag)}
-                      >
-                        {"\u{270F}\u{FE0F}"} 이름 변경
-                      </button>
-                      <button
-                        className="mb-st-btn mb-st-btn-danger"
-                        onClick={() => handleDeleteTagEverywhere(selectedTag)}
-                      >
-                        {"\u{1F5D1}\u{FE0F}"} 태그 삭제
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 3. 토큰/캐릭터에 이 태그 부착하기 */}
-                  {(() => {
-                    const untaggedCandidates = taggableTokens.filter(
-                      (t) => !(t.tags || []).includes(selectedTag)
-                    )
-                    return (
-                      <div className="mb-st-card">
-                        <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
-                          {"\u{2795}"} 대상에 '{selectedTag}' 태그 부착하기
-                        </div>
-                        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                          <button
-                            className="mb-st-btn mb-st-btn-pick"
-                            onClick={() =>
-                              setPickerTarget({
-                                label: `'${selectedTag}' 태그를 붙일 스크린/마커/캐릭터 선택`,
-                                onPick: (picked) => {
-                                  if (!isTaggableTokenType(picked.type)) {
-                                    showToast(
-                                      `\u{2757} '${TOKEN_TYPE_LABELS[picked.type]}'에는 태그를 붙일 수 없습니다. (스크린/마커/캐릭터만 가능)`
-                                    )
-                                    return
-                                  }
-                                  void handleAddTagsToTokens([picked], [selectedTag])
-                                }
-                              })
-                            }
-                          >
-                            {"\u{1F3AF}"} 보드에서 클릭하여 태그 부착
-                          </button>
-
-                          <select
-                            className="mb-st-select"
-                            style={{ flex: 1, minWidth: "200px" }}
-                            value={attachTokenId}
-                            onChange={(e) => setAttachTokenId(e.target.value)}
-                          >
-                            <option value="">
-                              -- 목록에서 대상 선택 ({untaggedCandidates.length}개 가능) --
-                            </option>
-                            {untaggedCandidates.map((tk) => (
-                              <option key={tk.id} value={tk.id}>
-                                [{TOKEN_TYPE_LABELS[tk.type]}
-                                {tk.visible === false ? " · 숨김" : ""}] {tokenDisplayName(tk)}
-                              </option>
-                            ))}
-                          </select>
-
-                          <button
-                            className="mb-st-btn mb-st-btn-primary"
-                            disabled={!attachTokenId}
-                            onClick={async () => {
-                              const target = taggableTokens.find((t) => t.id === attachTokenId)
-                              if (!target) return
-                              await handleAddTagsToTokens([target], [selectedTag])
-                              setAttachTokenId("")
-                            }}
-                          >
-                            + 부착
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })()}
-                </>
-              ) : (
-                /* 전체 태그 보유 토큰 보기 헤더 */
-                <div className="mb-st-card">
-                  <div>
-                    <div style={{ fontSize: "15px", fontWeight: 700, color: "#93c5fd" }}>
-                      {"\u{1F4CB}"} 태그 보유 대상 전체 ({allTaggedTokens.length}개 토큰 · {allTaggedStructs.length}개 구조체)
-                    </div>
-                    <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
-                      스크린(<code>memo</code>), 마커(<code>text</code>), 캐릭터(<code>@tags</code>) 또는 구조체에 1개 이상의{" "}
-                      <code>[#태그]</code>가 포함된 모든 대상입니다.
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 통합 일괄 조작 패널 (단일 태그 / 전체 / 다중 쿼리 모두 지원) */}
-              {(() => {
-                const screenPanels = activeTagTokens.filter((t) => t.type === "roomItem")
-                const markerPanels = activeTagTokens.filter((t) => t.type === "roomMarker")
-                const charTokens = activeTagTokens.filter((t) => t.type === "roomCharacter")
-                const visibleCount = activeTagTokens.filter((t) => t.visible !== false).length
-                const showHideCandidates = activeTagTokens.filter(
-                  (t) => t.type === "roomItem" || t.type === "roomCharacter"
-                )
-                const hiddenShowHideCount = showHideCandidates.filter((t) => t.visible === false).length
-                const visibleShowHideCount = showHideCandidates.length - hiddenShowHideCount
-
-                return (
+              {/* 우측 메인: 선택된 태그 / 다중 쿼리의 일괄 조작 및 소속 토큰·구조체 관리 */}
+              <div className="mb-st-main">
+                {selectedTag === "__QUERY__" ? (
+                  /* 다중 태그 조합 쿼리 빌더 */
                   <div className="mb-st-card">
                     <div
                       style={{
@@ -7125,511 +6871,765 @@ function StructManagerApp() {
                         alignItems: "center",
                         justifyContent: "space-between",
                         flexWrap: "wrap",
-                        gap: "6px"
+                        gap: "8px"
                       }}
                     >
-                      <span style={{ fontSize: "13px", fontWeight: 700, color: "#93c5fd" }}>
-                        {"\u{26A1}"} 조건 일치 대상 일괄 조작
-                      </span>
-                      <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-                        토큰 {activeTagTokens.length}개 (스크린 {screenPanels.length} · 마커 {markerPanels.length} · 캐릭터{" "}
-                        {charTokens.length}) · 구조체 {activeTagStructs.length}개
-                      </span>
-                    </div>
-
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "2px" }}>
-                      <button
-                        className="mb-st-btn mb-st-btn-primary"
-                        disabled={visibleCount === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "select", true)}
-                      >
-                        {"\u{1F3AF}"} 보드 선택 ({visibleCount})
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={showHideCandidates.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "show")}
-                        style={{
-                          borderColor:
-                            hiddenShowHideCount > 0
-                              ? "rgba(16,185,129,.5)"
-                              : "rgba(255,255,255,.12)",
-                          color: hiddenShowHideCount > 0 ? "#6ee7b7" : "#e5e7eb"
-                        }}
-                      >
-                        {"\u{1F441}\u{FE0F}"} 나타나기 ({hiddenShowHideCount})
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={showHideCandidates.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "hide")}
-                      >
-                        {"\u{1F648}"} 숨기기 ({visibleShowHideCount})
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={activeTagTokens.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "lock")}
-                      >
-                        {"\u{1F512}"} 위치 고정
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={activeTagTokens.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "unlock")}
-                      >
-                        {"\u{1F513}"} 위치 해제
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={activeTagTokens.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "freeze")}
-                      >
-                        {"\u{1F4D0}"} 크기 고정
-                      </button>
-                      <button
-                        className="mb-st-btn"
-                        disabled={activeTagTokens.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "unfreeze")}
-                      >
-                        {"\u{1F513}"} 크기 해제
-                      </button>
-                      <button
-                        className="mb-st-btn mb-st-btn-danger"
-                        disabled={activeTagTokens.length === 0}
-                        onClick={() => handleBulkManipulateTokens(activeTagTokens, "delete")}
-                      >
-                        {"\u{1F5D1}\u{FE0F}"} 일괄 삭제
-                      </button>
-                    </div>
-                  </div>
-                )
-              })()}
-
-              {/* 일치하는 구조체 목록 */}
-              {activeTagStructs.length > 0 && (
-                <div className="mb-st-card">
-                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#c4b5fd" }}>
-                    {"\u{1F9E9}"} 일치하는 구조체 ({activeTagStructs.length}개)
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                    {activeTagStructs.map((st) => {
-                      const sc = storeData.schemas.find((s) => s.id === st.schemaId)
-                      const members = getStructMemberTokens(st)
-                      return (
-                        <div
-                          key={st.id}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "8px",
-                            padding: "8px 10px",
-                            borderRadius: "7px",
-                            background: "rgba(139,92,246,.08)",
-                            border: "1px solid rgba(167,139,250,.28)",
-                            flexWrap: "wrap"
-                          }}
+                      <div>
+                        <div style={{ fontSize: "15px", fontWeight: 700, color: "#a5f3fc" }}>
+                          {"\u{1F50D}"} 다중 태그 조합 검색 (AND / OR / 제외)
+                        </div>
+                        <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
+                          여러 태그 조건을 조합해 토큰·캐릭터·구조체를 한꺼번에 조회하고 조작합니다.
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: "5px" }}>
+                        <button
+                          className={`mb-st-btn ${multiQueryMode === "all" ? "mb-st-btn-primary" : ""}`}
+                          style={{ fontSize: "11.5px", padding: "4px 9px" }}
+                          onClick={() => setMultiQueryMode("all")}
                         >
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                            <span style={{ fontWeight: 700, color: "#f5f3ff" }}>
-                              {"\u{1F9E9}"} {st.name}
-                            </span>
-                            {sc && <span className="mb-st-badge">{sc.name}</span>}
-                            <span className="mb-st-badge">소속 파츠 {members.length}개</span>
-                            {(st.tags || []).map((t) => (
-                              <span key={t} className="mb-st-badge" style={{ color: "#bae6fd" }}>
-                                {t}
-                              </span>
-                            ))}
+                          AND (모두 포함)
+                        </button>
+                        <button
+                          className={`mb-st-btn ${multiQueryMode === "any" ? "mb-st-btn-primary" : ""}`}
+                          style={{ fontSize: "11.5px", padding: "4px 9px" }}
+                          onClick={() => setMultiQueryMode("any")}
+                        >
+                          OR (하나라도 포함)
+                        </button>
+                        {(multiIncludeTags.length > 0 || multiExcludeTags.length > 0) && (
+                          <button
+                            className="mb-st-btn"
+                            style={{ fontSize: "11.5px", padding: "4px 9px" }}
+                            onClick={() => {
+                              setMultiIncludeTags([])
+                              setMultiExcludeTags([])
+                            }}
+                          >
+                            조건 비우기
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#7dd3fc" }}>
+                        포함할 태그 ({multiIncludeTags.length}개 선택):
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                        {allTagNames.map((tg) => {
+                          const on = multiIncludeTags.includes(tg)
+                          return (
+                            <button
+                              key={`inc_${tg}`}
+                              type="button"
+                              className="mb-st-btn"
+                              style={{
+                                padding: "3px 8px",
+                                fontSize: "11.5px",
+                                background: on ? "rgba(56,189,248,.22)" : undefined,
+                                borderColor: on ? "rgba(56,189,248,.6)" : undefined,
+                                color: on ? "#bae6fd" : undefined
+                              }}
+                              onClick={() =>
+                                setMultiIncludeTags((prev) =>
+                                  prev.includes(tg) ? prev.filter((x) => x !== tg) : [...prev, tg]
+                                )
+                              }
+                            >
+                              {tg}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#fca5a5", marginTop: "4px" }}>
+                        제외할 태그 ({multiExcludeTags.length}개 선택):
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                        {allTagNames.map((tg) => {
+                          const on = multiExcludeTags.includes(tg)
+                          return (
+                            <button
+                              key={`exc_${tg}`}
+                              type="button"
+                              className="mb-st-btn"
+                              style={{
+                                padding: "3px 8px",
+                                fontSize: "11.5px",
+                                background: on ? "rgba(239,68,68,.22)" : undefined,
+                                borderColor: on ? "rgba(239,68,68,.55)" : undefined,
+                                color: on ? "#fecaca" : undefined
+                              }}
+                              onClick={() =>
+                                setMultiExcludeTags((prev) =>
+                                  prev.includes(tg) ? prev.filter((x) => x !== tg) : [...prev, tg]
+                                )
+                              }
+                            >
+                              {tg}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : selectedTag && selectedTag !== "__ALL__" ? (
+                  <>
+                    {/* 1. 선택된 태그 헤더 */}
+                    <div
+                      className="mb-st-card"
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between"
+                      }}
+                    >
+                      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                          <span style={{ fontSize: "18px", fontWeight: 800, color: "#38bdf8" }}>
+                            {"\u{1F3F7}\u{FE0F}"} {selectedTag}
+                          </span>
+                          <span
+                            className="mb-st-badge"
+                            style={{
+                              background: "rgba(56,189,248,.14)",
+                              border: "1px solid rgba(56,189,248,.35)",
+                              color: "#bae6fd",
+                              fontFamily: "monospace",
+                              fontSize: "12px"
+                            }}
+                          >
+                            {formatTagBracket(selectedTag)}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                          스크린(<code>memo</code>), 마커(<code>text</code>), 캐릭터(<code>@tags</code>) 및 구조체에{" "}
+                          <code>{formatTagBracket(selectedTag)}</code>가 포함된 대상입니다.
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          className="mb-st-btn"
+                          onClick={() => handleRenameTagEverywhere(selectedTag)}
+                        >
+                          {"\u{270F}\u{FE0F}"} 이름 변경
+                        </button>
+                        <button
+                          className="mb-st-btn mb-st-btn-danger"
+                          onClick={() => handleDeleteTagEverywhere(selectedTag)}
+                        >
+                          {"\u{1F5D1}\u{FE0F}"} 태그 삭제
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 3. 토큰/캐릭터에 이 태그 부착하기 */}
+                    {(() => {
+                      const untaggedCandidates = taggableTokens.filter(
+                        (t) => !(t.tags || []).includes(selectedTag)
+                      )
+                      return (
+                        <div className="mb-st-card">
+                          <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
+                            {"\u{2795}"} 대상에 '{selectedTag}' 태그 부착하기
                           </div>
-                          <div style={{ display: "flex", gap: "5px" }}>
+                          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                             <button
-                              className="mb-st-btn"
-                              style={{ padding: "3px 7px", fontSize: "11px" }}
-                              disabled={members.length === 0}
-                              onClick={() => handleBulkManipulateTokens(members, "select", true)}
+                              className="mb-st-btn mb-st-btn-pick"
+                              onClick={() =>
+                                setPickerTarget({
+                                  label: `'${selectedTag}' 태그를 붙일 스크린/마커/캐릭터 선택`,
+                                  onPick: (picked) => {
+                                    if (!isTaggableTokenType(picked.type)) {
+                                      showToast(
+                                        `\u{2757} '${TOKEN_TYPE_LABELS[picked.type]}'에는 태그를 붙일 수 없습니다. (스크린/마커/캐릭터만 가능)`
+                                      )
+                                      return
+                                    }
+                                    void handleAddTagsToTokens([picked], [selectedTag])
+                                  }
+                                })
+                              }
                             >
-                              {"\u{1F3AF}"} 파츠 선택
+                              {"\u{1F3AF}"} 보드에서 클릭하여 태그 부착
                             </button>
-                            <button
-                              className="mb-st-btn"
-                              style={{ padding: "3px 7px", fontSize: "11px" }}
-                              disabled={members.length === 0}
-                              onClick={() => handleBulkManipulateTokens(members, "show")}
+
+                            <select
+                              className="mb-st-select"
+                              style={{ flex: 1, minWidth: "200px" }}
+                              value={attachTokenId}
+                              onChange={(e) => setAttachTokenId(e.target.value)}
                             >
-                              {"\u{1F441}\u{FE0F}"} 나타나기
-                            </button>
+                              <option value="">
+                                -- 목록에서 대상 선택 ({untaggedCandidates.length}개 가능) --
+                              </option>
+                              {untaggedCandidates.map((tk) => (
+                                <option key={tk.id} value={tk.id}>
+                                  [{TOKEN_TYPE_LABELS[tk.type]}
+                                  {tk.visible === false ? " · 숨김" : ""}] {tokenDisplayName(tk)}
+                                </option>
+                              ))}
+                            </select>
+
                             <button
-                              className="mb-st-btn"
-                              style={{ padding: "3px 7px", fontSize: "11px" }}
-                              disabled={members.length === 0}
-                              onClick={() => handleBulkManipulateTokens(members, "hide")}
+                              className="mb-st-btn mb-st-btn-primary"
+                              disabled={!attachTokenId}
+                              onClick={async () => {
+                                const target = taggableTokens.find((t) => t.id === attachTokenId)
+                                if (!target) return
+                                await handleAddTagsToTokens([target], [selectedTag])
+                                setAttachTokenId("")
+                              }}
                             >
-                              {"\u{1F648}"} 숨기기
+                              + 부착
                             </button>
                           </div>
                         </div>
                       )
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* 4. 소속 토큰 리스트 (개별 태그 추가/제거 및 개별 조작 가능) */}
-              <div className="mb-st-card">
-                <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
-                  소속 토큰 목록 ({activeTagTokens.length}개)
-                </div>
-
-                {activeTagTokens.length === 0 ? (
-                  <div style={{ fontSize: "12.5px", color: "#64748b", padding: "16px 4px", textAlign: "center" }}>
-                    이 조건에 해당하는 토큰이 없습니다. 위에서 보드 클릭 또는 목록 선택으로 토큰에 태그를 부착해보세요.
-                  </div>
+                    })()}
+                  </>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                    {activeTagTokens.map((tk) => {
-                      const inlineInput = inlineTokenTagInputs[tk.id] || ""
-                      return (
-                        <div
-                          key={tk.id}
+                  /* 전체 태그 보유 토큰 보기 헤더 */
+                  <div className="mb-st-card">
+                    <div>
+                      <div style={{ fontSize: "15px", fontWeight: 700, color: "#93c5fd" }}>
+                        {"\u{1F4CB}"} 태그 보유 대상 전체 ({allTaggedTokens.length}개 토큰 · {allTaggedStructs.length}개 구조체)
+                      </div>
+                      <div style={{ fontSize: "11.5px", color: "#94a3b8", marginTop: "2px" }}>
+                        스크린(<code>memo</code>), 마커(<code>text</code>), 캐릭터(<code>@tags</code>) 또는 구조체에 1개 이상의{" "}
+                        <code>[#태그]</code>가 포함된 모든 대상입니다.
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 통합 일괄 조작 패널 (단일 태그 / 전체 / 다중 쿼리 모두 지원) */}
+                {(() => {
+                  const screenPanels = activeTagTokens.filter((t) => t.type === "roomItem")
+                  const markerPanels = activeTagTokens.filter((t) => t.type === "roomMarker")
+                  const charTokens = activeTagTokens.filter((t) => t.type === "roomCharacter")
+                  const visibleCount = activeTagTokens.filter((t) => t.visible !== false).length
+                  const showHideCandidates = activeTagTokens.filter(
+                    (t) => t.type === "roomItem" || t.type === "roomCharacter"
+                  )
+                  const hiddenShowHideCount = showHideCandidates.filter((t) => t.visible === false).length
+                  const visibleShowHideCount = showHideCandidates.length - hiddenShowHideCount
+
+                  return (
+                    <div className="mb-st-card">
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: "6px"
+                        }}
+                      >
+                        <span style={{ fontSize: "13px", fontWeight: 700, color: "#93c5fd" }}>
+                          {"\u{26A1}"} 조건 일치 대상 일괄 조작
+                        </span>
+                        <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                          토큰 {activeTagTokens.length}개 (스크린 {screenPanels.length} · 마커 {markerPanels.length} · 캐릭터{" "}
+                          {charTokens.length}) · 구조체 {activeTagStructs.length}개
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "7px", marginTop: "2px" }}>
+                        <button
+                          className="mb-st-btn mb-st-btn-primary"
+                          disabled={visibleCount === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "select", true)}
+                        >
+                          {"\u{1F3AF}"} 보드 선택 ({visibleCount})
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={showHideCandidates.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "show")}
                           style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: "8px",
-                            padding: "10px 12px",
-                            borderRadius: "8px",
-                            background: "rgba(15,23,42,.55)",
-                            border: "1px solid rgba(255,255,255,.08)"
+                            borderColor:
+                              hiddenShowHideCount > 0
+                                ? "rgba(16,185,129,.5)"
+                                : "rgba(255,255,255,.12)",
+                            color: hiddenShowHideCount > 0 ? "#6ee7b7" : "#e5e7eb"
                           }}
                         >
+                          {"\u{1F441}\u{FE0F}"} 나타나기 ({hiddenShowHideCount})
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={showHideCandidates.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "hide")}
+                        >
+                          {"\u{1F648}"} 숨기기 ({visibleShowHideCount})
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={activeTagTokens.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "lock")}
+                        >
+                          {"\u{1F512}"} 위치 고정
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={activeTagTokens.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "unlock")}
+                        >
+                          {"\u{1F513}"} 위치 해제
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={activeTagTokens.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "freeze")}
+                        >
+                          {"\u{1F4D0}"} 크기 고정
+                        </button>
+                        <button
+                          className="mb-st-btn"
+                          disabled={activeTagTokens.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "unfreeze")}
+                        >
+                          {"\u{1F513}"} 크기 해제
+                        </button>
+                        <button
+                          className="mb-st-btn mb-st-btn-danger"
+                          disabled={activeTagTokens.length === 0}
+                          onClick={() => handleBulkManipulateTokens(activeTagTokens, "delete")}
+                        >
+                          {"\u{1F5D1}\u{FE0F}"} 일괄 삭제
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                {/* 일치하는 구조체 목록 */}
+                {activeTagStructs.length > 0 && (
+                  <div className="mb-st-card">
+                    <div style={{ fontSize: "13px", fontWeight: 700, color: "#c4b5fd" }}>
+                      {"\u{1F9E9}"} 일치하는 구조체 ({activeTagStructs.length}개)
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {activeTagStructs.map((st) => {
+                        const sc = storeData.schemas.find((s) => s.id === st.schemaId)
+                        const members = getStructMemberTokens(st)
+                        return (
                           <div
+                            key={st.id}
                             style={{
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "space-between",
-                              gap: "10px"
+                              gap: "8px",
+                              padding: "8px 10px",
+                              borderRadius: "7px",
+                              background: "rgba(139,92,246,.08)",
+                              border: "1px solid rgba(167,139,250,.28)",
+                              flexWrap: "wrap"
                             }}
                           >
-                            <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
-                              {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
-                              <div style={{ minWidth: 0 }}>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "6px",
-                                    flexWrap: "wrap"
-                                  }}
-                                >
-                                  <span
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                              <span style={{ fontWeight: 700, color: "#f5f3ff" }}>
+                                {"\u{1F9E9}"} {st.name}
+                              </span>
+                              {sc && <span className="mb-st-badge">{sc.name}</span>}
+                              <span className="mb-st-badge">소속 파츠 {members.length}개</span>
+                              {(st.tags || []).map((t) => (
+                                <span key={t} className="mb-st-badge" style={{ color: "#bae6fd" }}>
+                                  {t}
+                                </span>
+                              ))}
+                            </div>
+                            <div style={{ display: "flex", gap: "5px" }}>
+                              <button
+                                className="mb-st-btn"
+                                style={{ padding: "3px 7px", fontSize: "11px" }}
+                                disabled={members.length === 0}
+                                onClick={() => handleBulkManipulateTokens(members, "select", true)}
+                              >
+                                {"\u{1F3AF}"} 파츠 선택
+                              </button>
+                              <button
+                                className="mb-st-btn"
+                                style={{ padding: "3px 7px", fontSize: "11px" }}
+                                disabled={members.length === 0}
+                                onClick={() => handleBulkManipulateTokens(members, "show")}
+                              >
+                                {"\u{1F441}\u{FE0F}"} 나타나기
+                              </button>
+                              <button
+                                className="mb-st-btn"
+                                style={{ padding: "3px 7px", fontSize: "11px" }}
+                                disabled={members.length === 0}
+                                onClick={() => handleBulkManipulateTokens(members, "hide")}
+                              >
+                                {"\u{1F648}"} 숨기기
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. 소속 토큰 리스트 (개별 태그 추가/제거 및 개별 조작 가능) */}
+                <div className="mb-st-card">
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#e2e8f0" }}>
+                    소속 토큰 목록 ({activeTagTokens.length}개)
+                  </div>
+
+                  {activeTagTokens.length === 0 ? (
+                    <div style={{ fontSize: "12.5px", color: "#64748b", padding: "16px 4px", textAlign: "center" }}>
+                      이 조건에 해당하는 토큰이 없습니다. 위에서 보드 클릭 또는 목록 선택으로 토큰에 태그를 부착해보세요.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                      {activeTagTokens.map((tk) => {
+                        const inlineInput = inlineTokenTagInputs[tk.id] || ""
+                        return (
+                          <div
+                            key={tk.id}
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "8px",
+                              padding: "10px 12px",
+                              borderRadius: "8px",
+                              background: "rgba(15,23,42,.55)",
+                              border: "1px solid rgba(255,255,255,.08)"
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: "10px"
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+                                {tk.imageUrl && <img className="mb-st-thumb" src={tk.imageUrl} alt="" />}
+                                <div style={{ minWidth: 0 }}>
+                                  <div
                                     style={{
-                                      fontSize: "13.5px",
-                                      fontWeight: 700,
-                                      color: "#f8fafc"
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: "6px",
+                                      flexWrap: "wrap"
                                     }}
                                   >
-                                    {tokenDisplayName(tk)}
-                                  </span>
-                                  <span
-                                    className="mb-st-badge"
-                                    style={{
-                                      color: TOKEN_TYPE_COLORS[tk.type],
-                                      border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
-                                    }}
-                                  >
-                                    {TOKEN_TYPE_LABELS[tk.type]}
-                                  </span>
-                                  <span
-                                    className="mb-st-badge"
-                                    style={{
-                                      background:
-                                        tk.visible !== false
-                                          ? "rgba(16,185,129,.16)"
-                                          : "rgba(245,158,11,.18)",
-                                      color: tk.visible !== false ? "#6ee7b7" : "#fcd34d"
-                                    }}
-                                  >
-                                    {tk.visible !== false ? "표시 중" : "숨김(집어넣기)"}
-                                  </span>
-                                  {tk.locked && (
-                                    <span className="mb-st-badge" title="위치 고정됨">
-                                      {"\u{1F512}"} 위치고정
+                                    <span
+                                      style={{
+                                        fontSize: "13.5px",
+                                        fontWeight: 700,
+                                        color: "#f8fafc"
+                                      }}
+                                    >
+                                      {tokenDisplayName(tk)}
                                     </span>
-                                  )}
-                                  {tk.freezed && (
-                                    <span className="mb-st-badge" title="크기 고정됨">
-                                      {"\u{1F4D0}"} 크기고정
+                                    <span
+                                      className="mb-st-badge"
+                                      style={{
+                                        color: TOKEN_TYPE_COLORS[tk.type],
+                                        border: `1px solid ${TOKEN_TYPE_COLORS[tk.type]}55`
+                                      }}
+                                    >
+                                      {TOKEN_TYPE_LABELS[tk.type]}
                                     </span>
-                                  )}
+                                    <span
+                                      className="mb-st-badge"
+                                      style={{
+                                        background:
+                                          tk.visible !== false
+                                            ? "rgba(16,185,129,.16)"
+                                            : "rgba(245,158,11,.18)",
+                                        color: tk.visible !== false ? "#6ee7b7" : "#fcd34d"
+                                      }}
+                                    >
+                                      {tk.visible !== false ? "표시 중" : "숨김(집어넣기)"}
+                                    </span>
+                                    {tk.locked && (
+                                      <span className="mb-st-badge" title="위치 고정됨">
+                                        {"\u{1F512}"} 위치고정
+                                      </span>
+                                    )}
+                                    {tk.freezed && (
+                                      <span className="mb-st-badge" title="크기 고정됨">
+                                        {"\u{1F4D0}"} 크기고정
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                                    ID: {tk.id.slice(0, 10)} · 좌표: ({Math.round(tk.x)}, {Math.round(tk.y)}) ·{" "}
+                                    {tk.type === "roomItem"
+                                      ? "memo 필드"
+                                      : tk.type === "roomCharacter"
+                                        ? "@tags 파라미터"
+                                        : "text 필드"}
+                                  </div>
                                 </div>
-                                <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
-                                  ID: {tk.id.slice(0, 10)} · 좌표: ({Math.round(tk.x)}, {Math.round(tk.y)}) ·{" "}
-                                  {tk.type === "roomItem"
-                                    ? "memo 필드"
-                                    : tk.type === "roomCharacter"
-                                      ? "@tags 파라미터"
-                                      : "text 필드"}
-                                </div>
+                              </div>
+
+                              {/* 개별 토큰 빠른 조작 버튼 */}
+                              <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+                                {tk.visible !== false && (
+                                  <button
+                                    className="mb-st-btn"
+                                    style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                    onClick={() => handleBulkManipulateTokens([tk], "select", true)}
+                                    title="보드에서 이 토큰 선택"
+                                  >
+                                    {"\u{1F3AF}"} 선택
+                                  </button>
+                                )}
+                                {(tk.type === "roomItem" || tk.type === "roomCharacter") && (
+                                  <button
+                                    className="mb-st-btn"
+                                    style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                    onClick={() =>
+                                      handleBulkManipulateTokens(
+                                        [tk],
+                                        tk.visible === false ? "show" : "hide"
+                                      )
+                                    }
+                                  >
+                                    {tk.visible === false ? "\u{1F441}\u{FE0F} 나타나기" : "\u{1F648} 숨기기"}
+                                  </button>
+                                )}
+                                {selectedTag && selectedTag !== "__ALL__" && selectedTag !== "__QUERY__" && (
+                                  <button
+                                    className="mb-st-btn mb-st-btn-danger"
+                                    style={{ padding: "4px 8px", fontSize: "11.5px" }}
+                                    onClick={() => handleRemoveTagsFromTokens([tk], [selectedTag])}
+                                    title={`이 토큰에서 '${selectedTag}' 태그 해제`}
+                                  >
+                                    태그 해제
+                                  </button>
+                                )}
                               </div>
                             </div>
 
-                            {/* 개별 토큰 빠른 조작 버튼 */}
-                            <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
-                              {tk.visible !== false && (
-                                <button
-                                  className="mb-st-btn"
-                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
-                                  onClick={() => handleBulkManipulateTokens([tk], "select", true)}
-                                  title="보드에서 이 토큰 선택"
-                                >
-                                  {"\u{1F3AF}"} 선택
-                                </button>
-                              )}
-                              {(tk.type === "roomItem" || tk.type === "roomCharacter") && (
-                                <button
-                                  className="mb-st-btn"
-                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
-                                  onClick={() =>
-                                    handleBulkManipulateTokens(
-                                      [tk],
-                                      tk.visible === false ? "show" : "hide"
-                                    )
-                                  }
-                                >
-                                  {tk.visible === false ? "\u{1F441}\u{FE0F} 나타나기" : "\u{1F648} 숨기기"}
-                                </button>
-                              )}
-                              {selectedTag && selectedTag !== "__ALL__" && selectedTag !== "__QUERY__" && (
-                                <button
-                                  className="mb-st-btn mb-st-btn-danger"
-                                  style={{ padding: "4px 8px", fontSize: "11.5px" }}
-                                  onClick={() => handleRemoveTagsFromTokens([tk], [selectedTag])}
-                                  title={`이 토큰에서 '${selectedTag}' 태그 해제`}
-                                >
-                                  태그 해제
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* 보유 태그 칩 목록 & 인라인 태그 추가 */}
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              flexWrap: "wrap",
-                              gap: "5px"
-                            }}
-                          >
-                            {(tk.tags || []).map((tg) => (
-                              <span
-                                key={tg}
-                                className="mb-st-badge"
-                                style={{
-                                  background:
-                                    tg === selectedTag
-                                      ? "rgba(56,189,248,.24)"
-                                      : "rgba(255,255,255,.08)",
-                                  border:
-                                    tg === selectedTag
-                                      ? "1px solid rgba(56,189,248,.55)"
-                                      : "1px solid rgba(255,255,255,.14)",
-                                  color: tg === selectedTag ? "#e0f2fe" : "#d1d5db",
-                                  gap: "5px",
-                                  cursor: "pointer"
-                                }}
-                                onClick={() => setSelectedTag(tg)}
-                                title={`클릭하여 '${tg}' 태그로 이동`}
-                              >
-                                <span>{"\u{1F3F7}\u{FE0F}"} {tg}</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    void handleRemoveTagsFromTokens([tk], [tg])
-                                  }}
-                                  title={`'${tg}' 태그 제거`}
+                            {/* 보유 태그 칩 목록 & 인라인 태그 추가 */}
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "5px"
+                              }}
+                            >
+                              {(tk.tags || []).map((tg) => (
+                                <span
+                                  key={tg}
+                                  className="mb-st-badge"
                                   style={{
-                                    background: "none",
-                                    border: "none",
-                                    color: "#fca5a5",
-                                    cursor: "pointer",
-                                    padding: "0 2px",
-                                    fontSize: "12px",
-                                    lineHeight: 1
+                                    background:
+                                      tg === selectedTag
+                                        ? "rgba(56,189,248,.24)"
+                                        : "rgba(255,255,255,.08)",
+                                    border:
+                                      tg === selectedTag
+                                        ? "1px solid rgba(56,189,248,.55)"
+                                        : "1px solid rgba(255,255,255,.14)",
+                                    color: tg === selectedTag ? "#e0f2fe" : "#d1d5db",
+                                    gap: "5px",
+                                    cursor: "pointer"
                                   }}
+                                  onClick={() => setSelectedTag(tg)}
+                                  title={`클릭하여 '${tg}' 태그로 이동`}
                                 >
-                                  ×
-                                </button>
-                              </span>
-                            ))}
+                                  <span>{"\u{1F3F7}\u{FE0F}"} {tg}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void handleRemoveTagsFromTokens([tk], [tg])
+                                    }}
+                                    title={`'${tg}' 태그 제거`}
+                                    style={{
+                                      background: "none",
+                                      border: "none",
+                                      color: "#fca5a5",
+                                      cursor: "pointer",
+                                      padding: "0 2px",
+                                      fontSize: "12px",
+                                      lineHeight: 1
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
 
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginLeft: "4px" }}>
-                              <input
-                                className="mb-st-input"
-                                style={{ width: "110px", padding: "3px 7px", fontSize: "11px" }}
-                                value={inlineInput}
-                                onChange={(e) =>
-                                  setInlineTokenTagInputs((prev) => ({
-                                    ...prev,
-                                    [tk.id]: e.target.value
-                                  }))
-                                }
-                                onKeyDown={async (e) => {
-                                  if (e.key === "Enter" && inlineInput.trim()) {
-                                    e.preventDefault()
-                                    await handleAddTagsToTokens([tk], inlineInput)
-                                    setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginLeft: "4px" }}>
+                                <input
+                                  className="mb-st-input"
+                                  style={{ width: "110px", padding: "3px 7px", fontSize: "11px" }}
+                                  value={inlineInput}
+                                  onChange={(e) =>
+                                    setInlineTokenTagInputs((prev) => ({
+                                      ...prev,
+                                      [tk.id]: e.target.value
+                                    }))
                                   }
-                                }}
-                                placeholder="+ 태그 추가..."
-                              />
-                              {inlineInput.trim() && (
-                                <button
-                                  className="mb-st-btn mb-st-btn-primary"
-                                  style={{ padding: "3px 7px", fontSize: "11px" }}
-                                  onClick={async () => {
-                                    await handleAddTagsToTokens([tk], inlineInput)
-                                    setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                                  onKeyDown={async (e) => {
+                                    if (e.key === "Enter" && inlineInput.trim()) {
+                                      e.preventDefault()
+                                      await handleAddTagsToTokens([tk], inlineInput)
+                                      setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                                    }
                                   }}
-                                >
-                                  추가
-                                </button>
-                              )}
+                                  placeholder="+ 태그 추가..."
+                                />
+                                {inlineInput.trim() && (
+                                  <button
+                                    className="mb-st-btn mb-st-btn-primary"
+                                    style={{ padding: "3px 7px", fontSize: "11px" }}
+                                    onClick={async () => {
+                                      await handleAddTagsToTokens([tk], inlineInput)
+                                      setInlineTokenTagInputs((prev) => ({ ...prev, [tk.id]: "" }))
+                                    }}
+                                  >
+                                    추가
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
+            </div>
+          )}
+
+          {/* Footer */}
+          <div className="mb-st-footer">
+            <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+              {isLoading
+                ? "보드 상태를 불러오는 중..."
+                : viewMode === "batch-tags" || activeTab === "tags"
+                  ? "태그는 스크린 패널의 memo, 마커 패널의 text에 [#태그] 형식으로 즉시 반영됩니다."
+                  : "저장 위치: 시나리오 텍스트 (#MBH_STRUCTS) · 장면 전환으로 숨겨진 마커도 안전하게 유지됩니다."}
+            </span>
+            <div style={{ display: "flex", gap: "8px" }}>
+              {viewMode === "register" ? (
+                <>
+                  <button className="mb-st-btn" onClick={() => setIsOpen(false)}>
+                    취소
+                  </button>
+                  <button
+                    className="mb-st-btn mb-st-btn-primary"
+                    disabled={isSaving}
+                    onClick={handleConfirmRegister}
+                  >
+                    {isSaving ? "저장 중..." : "구조체 등록 및 저장"}
+                  </button>
+                </>
+              ) : viewMode === "batch-tags" ? (
+                <>
+                  <button
+                    className="mb-st-btn"
+                    onClick={() => {
+                      setViewMode("manager")
+                      setActiveTab("tags")
+                    }}
+                  >
+                    전체 태그 관리 탭으로 이동
+                  </button>
+                  <button
+                    className="mb-st-btn mb-st-btn-primary"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    완료 (닫기)
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="mb-st-btn" onClick={() => refreshFromBoard()}>
+                    새로고침
+                  </button>
+                  <button
+                    className="mb-st-btn mb-st-btn-primary"
+                    style={
+                      hasUnsavedChanges
+                        ? {
+                          boxShadow: "0 0 0 2px rgba(250,204,21,.55)",
+                          borderColor: "#facc15"
+                        }
+                        : undefined
+                    }
+                    disabled={isSaving}
+                    onClick={() =>
+                      persistStore(
+                        storeData,
+                        "\u{2705} 확장 오브젝트 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
+                      )
+                    }
+                  >
+                    {isSaving
+                      ? "저장 중..."
+                      : hasUnsavedChanges
+                        ? "\u{1F4BE} 변경사항 저장 (미저장)"
+                        : "시나리오 텍스트에 저장"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 포인터 드래그 중 커서를 따라다니는 플로팅 카드 */}
+        {dragState?.active && (
+          <div
+            style={{
+              position: "fixed",
+              left: `${dragState.x + 12}px`,
+              top: `${dragState.y + 12}px`,
+              zIndex: 20010,
+              pointerEvents: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "8px 11px",
+              borderRadius: "8px",
+              background: "rgba(15,23,42,.95)",
+              border: "1.5px solid #38bdf8",
+              boxShadow: "0 10px 28px rgba(0,0,0,.65)",
+              color: "#f8fafc",
+              maxWidth: "240px"
+            }}
+          >
+            {dragState.token.imageUrl && (
+              <img className="mb-st-thumb" src={dragState.token.imageUrl} alt="" />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                {tokenDisplayName(dragState.token)}
+              </div>
+              <span
+                className="mb-st-badge"
+                style={{ color: TOKEN_TYPE_COLORS[dragState.token.type], marginTop: "2px" }}
+              >
+                {TOKEN_TYPE_LABELS[dragState.token.type]}
+              </span>
             </div>
           </div>
         )}
-
-        {/* Footer */}
-        <div className="mb-st-footer">
-          <span style={{ fontSize: "11.5px", color: "#94a3b8" }}>
-            {isLoading
-              ? "보드 상태를 불러오는 중..."
-              : viewMode === "batch-tags" || activeTab === "tags"
-                ? "태그는 스크린 패널의 memo, 마커 패널의 text에 [#태그] 형식으로 즉시 반영됩니다."
-                : "저장 위치: 시나리오 텍스트 (#MBH_STRUCTS) · 장면 전환으로 숨겨진 마커도 안전하게 유지됩니다."}
-          </span>
-          <div style={{ display: "flex", gap: "8px" }}>
-            {viewMode === "register" ? (
-              <>
-                <button className="mb-st-btn" onClick={() => setIsOpen(false)}>
-                  취소
-                </button>
-                <button
-                  className="mb-st-btn mb-st-btn-primary"
-                  disabled={isSaving}
-                  onClick={handleConfirmRegister}
-                >
-                  {isSaving ? "저장 중..." : "구조체 등록 및 저장"}
-                </button>
-              </>
-            ) : viewMode === "batch-tags" ? (
-              <>
-                <button
-                  className="mb-st-btn"
-                  onClick={() => {
-                    setViewMode("manager")
-                    setActiveTab("tags")
-                  }}
-                >
-                  전체 태그 관리 탭으로 이동
-                </button>
-                <button
-                  className="mb-st-btn mb-st-btn-primary"
-                  onClick={() => setIsOpen(false)}
-                >
-                  완료 (닫기)
-                </button>
-              </>
-            ) : (
-              <>
-                <button className="mb-st-btn" onClick={() => refreshFromBoard()}>
-                  새로고침
-                </button>
-                <button
-                  className="mb-st-btn mb-st-btn-primary"
-                  style={
-                    hasUnsavedChanges
-                      ? {
-                        boxShadow: "0 0 0 2px rgba(250,204,21,.55)",
-                        borderColor: "#facc15"
-                      }
-                      : undefined
-                  }
-                  disabled={isSaving}
-                  onClick={() =>
-                    persistStore(
-                      storeData,
-                      "\u{2705} 확장 오브젝트 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
-                    )
-                  }
-                >
-                  {isSaving
-                    ? "저장 중..."
-                    : hasUnsavedChanges
-                      ? "\u{1F4BE} 변경사항 저장 (미저장)"
-                      : "시나리오 텍스트에 저장"}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 포인터 드래그 중 커서를 따라다니는 플로팅 카드 */}
-      {dragState?.active && (
-        <div
-          style={{
-            position: "fixed",
-            left: `${dragState.x + 12}px`,
-            top: `${dragState.y + 12}px`,
-            zIndex: 20010,
-            pointerEvents: "none",
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "8px 11px",
-            borderRadius: "8px",
-            background: "rgba(15,23,42,.95)",
-            border: "1.5px solid #38bdf8",
-            boxShadow: "0 10px 28px rgba(0,0,0,.65)",
-            color: "#f8fafc",
-            maxWidth: "240px"
-          }}
-        >
-          {dragState.token.imageUrl && (
-            <img className="mb-st-thumb" src={dragState.token.imageUrl} alt="" />
-          )}
-          <div style={{ minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: "12.5px",
-                fontWeight: 700,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap"
-              }}
-            >
-              {tokenDisplayName(dragState.token)}
-            </div>
-            <span
-              className="mb-st-badge"
-              style={{ color: TOKEN_TYPE_COLORS[dragState.token.type], marginTop: "2px" }}
-            >
-              {TOKEN_TYPE_LABELS[dragState.token.type]}
-            </span>
-          </div>
-        </div>
-      )}
       </div>
     </>
   )
