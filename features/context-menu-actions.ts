@@ -82,14 +82,42 @@ async function injectContextMenuItems(paper: HTMLElement) {
   const sampleLi = ul.querySelector("li[role='menuitem']")
   const liClass = sampleLi?.className ?? ITEM_CLASS
 
-  const createBtn = (text: string, onClick: () => Promise<void>, hotkey?: string) => {
+  const createBtn = (
+    text: string | { prefix: string; name: string; suffix: string },
+    onClick: () => Promise<void>,
+    hotkey?: string
+  ) => {
     const li = document.createElement("li")
     li.className = liClass
     li.tabIndex = -1
     li.role = "menuitem"
     li.dataset.helperInjected = "true"
 
-    if (hotkey) {
+    if (typeof text === "object") {
+      li.style.width = "100%"
+      li.style.maxWidth = "100%"
+      li.style.overflow = "hidden"
+
+      const prefixSpan = document.createElement("span")
+      prefixSpan.textContent = text.prefix
+      prefixSpan.style.flexShrink = "0"
+      prefixSpan.style.whiteSpace = "pre"
+
+      const nameSpan = document.createElement("span")
+      nameSpan.textContent = text.name
+      nameSpan.style.flex = "0 1 auto"
+      nameSpan.style.minWidth = "0"
+      nameSpan.style.overflow = "hidden"
+      nameSpan.style.textOverflow = "ellipsis"
+      nameSpan.style.whiteSpace = "nowrap"
+
+      const suffixSpan = document.createElement("span")
+      suffixSpan.textContent = text.suffix
+      suffixSpan.style.flexShrink = "0"
+      suffixSpan.style.whiteSpace = "pre"
+
+      li.append(prefixSpan, nameSpan, suffixSpan)
+    } else if (hotkey) {
       li.style.display = "flex"
       li.style.justifyContent = "space-between"
 
@@ -152,12 +180,12 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
   type SubmenuEntry =
     | {
-        kind: "item"
-        label: string
-        hotkey?: string
-        closeBeforeClick?: boolean
-        onClick: () => Promise<void> | void
-      }
+      kind: "item"
+      label: string
+      hotkey?: string
+      closeBeforeClick?: boolean
+      onClick: () => Promise<void> | void
+    }
     | { kind: "divider" }
 
   const createSubmenuBtn = (text: string, subEntries: SubmenuEntry[]) => {
@@ -458,9 +486,21 @@ async function injectContextMenuItems(paper: HTMLElement) {
       if (owners.length > 0) {
         const primary = owners[0]
         const meta = EXTENSION_OBJECT_META_MAP[primary.kind] || EXTENSION_OBJECT_META_MAP.custom
-        const typeLabel = meta.shortLabel
+        const stObj = stStore.structs.find((s) => s.id === primary.structId)
+        const schemaObj = stStore.schemas.find((sc) => sc.id === primary.schemaId)
+        const fieldDef = schemaObj?.fields?.find((f) => f.key === primary.fieldKey)
+        const isAutoArrange =
+          typeof stObj?.autoArrangeOnDrop === "boolean"
+            ? stObj.autoArrangeOnDrop
+            : primary.kind === "container"
+              ? fieldDef?.autoArrangeOnDrop !== false
+              : !!fieldDef?.autoArrangeOnDrop
 
-        if (primary.isContainer) {
+        const customRawName = (primary.name || "").trim() || meta.shortLabel
+        const isCustomKind = primary.kind === "custom"
+        const fullTargetLabel = isCustomKind ? `'${customRawName}'` : meta.shortLabel
+
+        if (primary.isContainer && !isAutoArrange) {
           items.push(
             createBtn("\u{1F9F2} 내부 토큰 정렬", async () => {
               try {
@@ -508,13 +548,17 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
 
         items.push(
-          createBtn(`${meta.icon} ${typeLabel} 편집...`, async () => {
-            openExtensionObjectEditor(primary.structId)
-          })
+          createBtn(
+            isCustomKind
+              ? { prefix: `${meta.icon} '`, name: customRawName, suffix: "' 편집" }
+              : `${meta.icon} ${meta.shortLabel} 편집`,
+            async () => {
+              openExtensionObjectEditor(primary.structId)
+            }
+          )
         )
 
         if (primary.kind === "overlay") {
-          const stObj = stStore.structs.find((s) => s.id === primary.structId)
           const hasTarget = !!(
             stObj?.parts?.target &&
             (Array.isArray(stObj.parts.target)
@@ -536,17 +580,21 @@ async function injectContextMenuItems(paper: HTMLElement) {
         }
 
         items.push(
-          createBtn(`\u{1F513} ${typeLabel} 연결 해제`, async () => {
+          createBtn(
+            isCustomKind
+              ? { prefix: "\u{1F513} '", name: customRawName, suffix: "' 연결 해제" }
+              : `\u{1F513} ${meta.shortLabel} 연결 해제`,
+            async () => {
             if (
               !confirm(
-                `${typeLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
+                `${fullTargetLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
               )
             ) {
               return
             }
             try {
               await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
-              showToast(`\u{1F513} ${typeLabel} 연결을 해제했습니다.`)
+              showToast(`\u{1F513} ${fullTargetLabel} 연결을 해제했습니다.`)
             } catch (err: any) {
               showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
             }

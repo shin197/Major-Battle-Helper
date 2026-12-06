@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react"
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 
 import { quantizeAngle90 } from "~utils/container-layout"
 import type { BoardStructPartRef, BoardToken, BoardTokenType, StructFieldDef } from "~utils/types"
@@ -100,15 +101,60 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
   const [showLayoutDetail, setShowLayoutDetail] = useState<boolean>(() =>
     hasAnyLayoutConfig(layoutCfg)
   )
-  const [hoveredChildId, setHoveredChildId] = useState<string | null>(null)
+  const [hoveredChildState, setHoveredChildState] = useState<{
+    id: string
+    rect: { left: number; top: number; bottom: number; right: number; width: number }
+  } | null>(null)
+  const tooltipRef = useRef<HTMLDivElement | null>(null)
+  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number } | null>(null)
 
   const hoveredChild = useMemo(
     () =>
-      hoveredChildId
-        ? childrenTokens.find((c) => c.id === hoveredChildId) || null
+      hoveredChildState
+        ? childrenTokens.find((c) => c.id === hoveredChildState.id) || null
         : null,
-    [childrenTokens, hoveredChildId]
+    [childrenTokens, hoveredChildState]
   )
+
+  const openChildHover = (id: string, el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    setHoveredChildState({
+      id,
+      rect: { left: r.left, top: r.top, bottom: r.bottom, right: r.right, width: r.width }
+    })
+  }
+
+  useEffect(() => {
+    if (!hoveredChildState) return
+    const handleScroll = () => setHoveredChildState(null)
+    window.addEventListener("scroll", handleScroll, true)
+    return () => window.removeEventListener("scroll", handleScroll, true)
+  }, [hoveredChildState])
+
+  useLayoutEffect(() => {
+    if (!hoveredChild || !hoveredChildState || !tooltipRef.current) {
+      setTooltipPos(null)
+      return
+    }
+    const tipRect = tooltipRef.current.getBoundingClientRect()
+    const anchor = hoveredChildState.rect
+    const pad = 8
+    const gap = 8
+
+    let left = anchor.left
+    if (left + tipRect.width > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - tipRect.width - pad)
+    }
+    left = Math.max(pad, left)
+
+    let top = anchor.bottom + gap
+    if (top + tipRect.height > window.innerHeight - pad) {
+      const aboveTop = anchor.top - tipRect.height - gap
+      top = aboveTop >= pad ? aboveTop : Math.max(pad, window.innerHeight - tipRect.height - pad)
+    }
+
+    setTooltipPos({ left: Math.round(left), top: Math.round(top) })
+  }, [hoveredChild, hoveredChildState])
 
   const angleInfo = useMemo(() => {
     if (!livePanelToken) return null
@@ -433,22 +479,23 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
             {childrenTokens.map((ch) => {
-              const isHovered = hoveredChildId === ch.id
-              const memoText = getTokenMemoPreview(ch)
+              const isHovered = hoveredChild?.id === ch.id
               return (
                 <button
                   key={ch.id}
                   type="button"
-                  onMouseEnter={() => setHoveredChildId(ch.id)}
+                  onMouseEnter={(e) => openChildHover(ch.id, e.currentTarget)}
                   onMouseLeave={() =>
-                    setHoveredChildId((cur) => (cur === ch.id ? null : cur))
+                    setHoveredChildState((cur) => (cur?.id === ch.id ? null : cur))
                   }
-                  onFocus={() => setHoveredChildId(ch.id)}
+                  onFocus={(e) => openChildHover(ch.id, e.currentTarget)}
                   onBlur={() =>
-                    setHoveredChildId((cur) => (cur === ch.id ? null : cur))
+                    setHoveredChildState((cur) => (cur?.id === ch.id ? null : cur))
                   }
-                  onClick={() => void onBulkManipulate([ch], "select", true)}
-                  title={memoText ? `${tokenDisplayName(ch)}\n${memoText}` : tokenDisplayName(ch)}
+                  onClick={() => {
+                    setHoveredChildState(null)
+                    void onBulkManipulate([ch], "select", true)
+                  }}
                   style={{
                     width: "46px",
                     height: "46px",
@@ -500,46 +547,78 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
             })}
           </div>
 
-          {hoveredChild && (
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: "7px",
-                background: "rgba(15,23,42,.82)",
-                border: `1px solid ${TOKEN_TYPE_COLORS[hoveredChild.type]}55`,
-                display: "flex",
-                flexDirection: "column",
-                gap: "4px",
-                minWidth: 0
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                <span
-                  className="mb-st-badge"
-                  style={{
-                    fontSize: "10.5px",
-                    color: TOKEN_TYPE_COLORS[hoveredChild.type]
-                  }}
-                >
-                  {TOKEN_TYPE_LABELS[hoveredChild.type]}
-                </span>
-                <span style={{ fontSize: "12px", fontWeight: 700, color: "#f8fafc" }}>
-                  {tokenDisplayName(hoveredChild)}
-                </span>
-              </div>
+          {hoveredChild &&
+            hoveredChildState &&
+            createPortal(
               <div
+                ref={tooltipRef}
+                role="tooltip"
                 style={{
-                  fontSize: "11.5px",
-                  color: getTokenMemoPreview(hoveredChild) ? "#cbd5e1" : "#64748b",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  lineHeight: 1.4
+                  position: "fixed",
+                  left: tooltipPos ? `${tooltipPos.left}px` : `${Math.max(8, hoveredChildState.rect.left)}px`,
+                  top: tooltipPos ? `${tooltipPos.top}px` : `${hoveredChildState.rect.bottom + 8}px`,
+                  visibility: tooltipPos ? "visible" : "hidden",
+                  zIndex: 20010,
+                  pointerEvents: "none",
+                  width: "max-content",
+                  maxWidth: "300px",
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  background: "rgba(15,23,42,.96)",
+                  border: `1px solid ${TOKEN_TYPE_COLORS[hoveredChild.type]}66`,
+                  boxShadow: "0 10px 28px rgba(0,0,0,.65)",
+                  fontFamily:
+                    '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif',
+                  color: "#e5e7eb",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                  boxSizing: "border-box"
                 }}
               >
-                {getTokenMemoPreview(hoveredChild) || "메모 없음"}
-              </div>
-            </div>
-          )}
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      padding: "2px 7px",
+                      borderRadius: "999px",
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      background: "rgba(255,255,255,.08)",
+                      color: TOKEN_TYPE_COLORS[hoveredChild.type]
+                    }}
+                  >
+                    {TOKEN_TYPE_LABELS[hoveredChild.type]}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      color: "#f8fafc",
+                      wordBreak: "break-word"
+                    }}
+                  >
+                    {tokenDisplayName(hoveredChild)}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    fontSize: "11.5px",
+                    color: getTokenMemoPreview(hoveredChild) ? "#cbd5e1" : "#64748b",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "anywhere",
+                    lineHeight: 1.4,
+                    maxHeight: "160px",
+                    overflow: "hidden"
+                  }}
+                >
+                  {getTokenMemoPreview(hoveredChild) || "메모 없음"}
+                </div>
+              </div>,
+              document.body
+            )}
         </div>
       )}
 
