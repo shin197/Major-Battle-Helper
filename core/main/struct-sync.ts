@@ -11,6 +11,12 @@ import {
 import type { BoardStructSchema, BoardTokenType } from "~utils/types"
 
 import {
+  createCoMoveDragGhostController,
+  type CoMoveGhostController,
+  type CoMoveGhostPlan,
+  type CoMoveGhostTarget
+} from "./co-drag-ghost"
+import {
   collectEmptyAutoDeleteStructIds,
   collectSceneMarkerIds,
   normalizePartRefs,
@@ -40,6 +46,7 @@ interface RawTokenSnapshot {
   active: boolean
   visible: boolean
   invisible: boolean
+  locked: boolean
   closed: boolean
   owner: string | null
   ownerName: string | null
@@ -123,6 +130,7 @@ function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapsho
     active: raw.active !== false,
     visible: raw.visible !== false,
     invisible: raw.invisible === true,
+    locked: raw.locked === true,
     closed: raw.closed === true,
     owner: raw.owner ?? null,
     ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
@@ -358,6 +366,7 @@ function startStructMovementWatcher(store: any) {
   let overlayAttachTimer: ReturnType<typeof setTimeout> | null = null
   let emptySweepTimer: ReturnType<typeof setTimeout> | null = null
   let emptySweepRunning = false
+  let ghostController: CoMoveGhostController | null = null
 
   // 동일 브라우저에 같은 방을 여러 탭으로 열었을 때 단 하나의 활성 탭만 Firestore 쓰기를 수행하도록 Web Locks 리더 선출
   let heldLeaderRoomId: string | null = null
@@ -615,6 +624,8 @@ function startStructMovementWatcher(store: any) {
         flushTimer = setTimeout(() => {
           void flushQueuedMoves()
         }, BATCH_WINDOW_MS)
+      } else {
+        ghostController?.notifyCoMoveFlushed()
       }
     }
   }
@@ -861,6 +872,7 @@ function startStructMovementWatcher(store: any) {
     if (roomId !== lastRoomId) {
       lastRoomId = roomId
       lastRoomNotesRef = null
+      ghostController?.reset()
       pendingExpectations.clear()
       dropSuppressedUntil.clear()
       queuedMoves.clear()
@@ -1216,10 +1228,13 @@ function startStructMovementWatcher(store: any) {
       })
     }
 
-    if (addedMove && !flushTimer) {
-      flushTimer = setTimeout(() => {
-        void flushQueuedMoves()
-      }, BATCH_WINDOW_MS)
+    if (addedMove) {
+      ghostController?.notifyCoMoveQueued()
+      if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          void flushQueuedMoves()
+        }, BATCH_WINDOW_MS)
+      }
     }
 
     if (addedDrop) {
@@ -1236,6 +1251,96 @@ function startStructMovementWatcher(store: any) {
       }, AUTO_DROP_DEBOUNCE_MS)
     }
   }
+
+  const resolveTokenIdFromDom = (domId: string): string | null => {
+    if (!domId) return null
+    const state = store.getState()
+    const roomId = state?.app?.state?.roomId
+    if (!roomId) return null
+    const snaps = extractAllTokenSnapshots(state, roomId)
+    if (snaps.has(domId)) return domId
+    for (const tid of snaps.keys()) {
+      if (tid.length >= 6 && (domId.includes(tid) || tid.includes(domId))) {
+        return tid
+      }
+    }
+    return null
+  }
+
+  const getCoMoveGhostPlan = (
+    leaderId: string,
+    bulkSelectedDomIds: Set<string>
+  ): CoMoveGhostPlan => {
+    const state = store.getState()
+    const roomId = state?.app?.state?.roomId
+    if (!roomId) return { ghostTargets: [], leaderLocked: false }
+
+    refreshSyncIndexIfNeeded(state)
+    if (
+      cachedGroupsById.size === 0 &&
+      cachedOverlayByStickerId.size === 0 &&
+      cachedOverlaysByTargetId.size === 0
+    ) {
+      return { ghostTargets: [], leaderLocked: false }
+    }
+
+    const snaps = extractAllTokenSnapshots(state, roomId)
+    const leaderSnap = snaps.get(leaderId)
+    if (!leaderSnap || !isSnapVisible(leaderSnap) || leaderSnap.locked) {
+      return { ghostTargets: [], leaderLocked: !!leaderSnap?.locked }
+    }
+
+    const multiSelectedIds = new Set<string>(bulkSelectedDomIds)
+    const reduxSelected = state?.app?.state?.selectedObjects
+    if (Array.isArray(reduxSelected)) {
+      for (const obj of reduxSelected) {
+        const oid = typeof obj?.id === "string" ? obj.id : ""
+        if (oid) multiSelectedIds.add(oid)
+      }
+    }
+    for (const oid of Array.from(multiSelectedIds)) {
+      const s = snaps.get(oid)
+      if (!s || !isSnapVisible(s) || s.locked) {
+        multiSelectedIds.delete(oid)
+      }
+    }
+
+    const nativelyDraggedIds = new Set<string>([leaderId])
+    if (multiSelectedIds.has(leaderId)) {
+      for (const mid of multiSelectedIds) {
+        nativelyDraggedIds.add(mid)
+      }
+    }
+
+    const ghostIdSet = new Set<string>()
+    for (const draggedId of nativelyDraggedIds) {
+      const peers = collectCoMovePeers(draggedId)
+      for (const pid of peers) {
+        if (nativelyDraggedIds.has(pid) || multiSelectedIds.has(pid)) continue
+        ghostIdSet.add(pid)
+      }
+    }
+
+    const ghostTargets: CoMoveGhostTarget[] = []
+    for (const pid of ghostIdSet) {
+      const snap = snaps.get(pid)
+      if (!snap || !snap.active || !snap.visible) continue
+      ghostTargets.push({ id: pid, z: snap.z })
+    }
+    ghostTargets.sort((a, b) => a.z - b.z)
+
+    return { ghostTargets, leaderLocked: false }
+  }
+
+  ghostController = createCoMoveDragGhostController({
+    getCoMoveGhostPlan,
+    resolveTokenIdFromDom,
+    canWriteNow: () => {
+      const state = store.getState()
+      const roomId = state?.app?.state?.roomId
+      return !!roomId && canWriteInRoom(state, roomId)
+    }
+  })
 
   onStoreChange()
   store.subscribe(onStoreChange)
