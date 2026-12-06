@@ -8,8 +8,7 @@ import {
 } from "~features/struct-manager"
 import {
   EXTENSION_OBJECT_META_MAP,
-  isBuiltinLockedSchemaId,
-  sanitizeFloatingTextSingleLine
+  isBuiltinLockedSchemaId
 } from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
@@ -118,6 +117,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
   }
 
   let activeSubmenuEl: HTMLElement | null = null
+  let activeSubmenuOwner: HTMLElement | null = null
   let hideSubmenuTimer: ReturnType<typeof setTimeout> | null = null
 
   const closeActiveSubmenus = () => {
@@ -129,6 +129,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
       activeSubmenuEl.remove()
       activeSubmenuEl = null
     }
+    activeSubmenuOwner = null
   }
 
   // 부모 컨텍스트 메뉴가 닫히면 서브메뉴도 즉시 제거
@@ -142,20 +143,24 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
   // 다른 일반 메뉴 항목에 마우스를 올리면 열린 서브메뉴 닫기
   ul.addEventListener("mouseover", (ev) => {
-    const hoveredLi = (ev.target as HTMLElement | null)?.closest("li[role='menuitem']")
-    if (hoveredLi && hoveredLi.getAttribute("data-mbh-has-submenu") !== "true") {
+    const hoveredLi = (ev.target as HTMLElement | null)?.closest("li[role='menuitem']") as HTMLElement | null
+    if (hoveredLi && hoveredLi !== activeSubmenuOwner && hoveredLi.getAttribute("data-mbh-has-submenu") !== "true") {
       if (hideSubmenuTimer) clearTimeout(hideSubmenuTimer)
       hideSubmenuTimer = setTimeout(closeActiveSubmenus, 90)
     }
   })
 
-  const createSubmenuBtn = (
-    text: string,
-    subEntries: Array<
-      | { kind: "item"; label: string; onClick: () => Promise<void> }
-      | { kind: "divider" }
-    >
-  ) => {
+  type SubmenuEntry =
+    | {
+        kind: "item"
+        label: string
+        hotkey?: string
+        closeBeforeClick?: boolean
+        onClick: () => Promise<void> | void
+      }
+    | { kind: "divider" }
+
+  const createSubmenuBtn = (text: string, subEntries: SubmenuEntry[]) => {
     const li = document.createElement("li")
     li.className = liClass
     li.tabIndex = -1
@@ -182,7 +187,10 @@ async function injectContextMenuItems(paper: HTMLElement) {
         clearTimeout(hideSubmenuTimer)
         hideSubmenuTimer = null
       }
-      if (activeSubmenuEl) return
+      if (activeSubmenuEl && activeSubmenuOwner === li) return
+      if (activeSubmenuEl) {
+        closeActiveSubmenus()
+      }
 
       const computed = window.getComputedStyle(paper)
       const subPaper = document.createElement("div")
@@ -221,13 +229,38 @@ async function injectContextMenuItems(paper: HTMLElement) {
         subLi.className = liClass
         subLi.tabIndex = -1
         subLi.role = "menuitem"
-        subLi.textContent = entry.label
+        if (entry.hotkey) {
+          subLi.style.display = "flex"
+          subLi.style.justifyContent = "space-between"
+          subLi.style.alignItems = "center"
+          subLi.style.gap = "14px"
+
+          const labelSpan = document.createElement("span")
+          labelSpan.textContent = entry.label
+
+          const hotkeySpan = document.createElement("span")
+          hotkeySpan.textContent = entry.hotkey
+          hotkeySpan.style.opacity = "0.7"
+
+          subLi.appendChild(labelSpan)
+          subLi.appendChild(hotkeySpan)
+        } else {
+          subLi.textContent = entry.label
+        }
         subLi.addEventListener("click", async (e) => {
           e.stopPropagation()
           closeActiveSubmenus()
-          const backdrop = document.querySelector(".MuiBackdrop-root") as HTMLElement
-          if (backdrop) backdrop.click()
-          await entry.onClick()
+          if (entry.closeBeforeClick !== false) {
+            const backdrop = document.querySelector(".MuiBackdrop-root") as HTMLElement
+            if (backdrop) backdrop.click()
+            await entry.onClick()
+          } else {
+            await entry.onClick()
+            if (paper.isConnected) {
+              const backdrop = document.querySelector(".MuiBackdrop-root") as HTMLElement
+              if (backdrop) backdrop.click()
+            }
+          }
         })
         subUl.appendChild(subLi)
       }
@@ -235,6 +268,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
       subPaper.appendChild(subUl)
       document.body.appendChild(subPaper)
       activeSubmenuEl = subPaper
+      activeSubmenuOwner = li
 
       const parentRect = paper.getBoundingClientRect()
       const liRect = li.getBoundingClientRect()
@@ -275,6 +309,106 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
     return li
   }
+
+  const isDisabledMenuItem = (el: Element): boolean =>
+    el.getAttribute("aria-disabled") === "true" ||
+    el.classList.contains("Mui-disabled") ||
+    (el as HTMLButtonElement).disabled === true
+
+  const VISIBILITY_LABELS = [
+    "전체 공개하기",
+    "비공개로 하기",
+    "자신만 보기",
+    "자신 외에 공개"
+  ] as const
+
+  const parseNativeMenuItemText = (li: HTMLElement): { label: string; hotkey?: string } => {
+    const raw = (li.textContent || "").trim()
+    const matchedBase = VISIBILITY_LABELS.find((lbl) => raw.includes(lbl))
+    if (matchedBase) {
+      const rest = raw.replace(matchedBase, "").trim()
+      return {
+        label: matchedBase,
+        ...(rest ? { hotkey: rest } : {})
+      }
+    }
+    return { label: raw }
+  }
+
+  const simplifyNativeMenuItems = () => {
+    const children = Array.from(ul.children) as HTMLElement[]
+    const visibilityMatchedLis: HTMLElement[] = []
+    const visibilityEntries: SubmenuEntry[] = []
+
+    for (const child of children) {
+      if (child.tagName !== "LI" || child.dataset.helperInjected === "true") continue
+
+      const disabled = isDisabledMenuItem(child)
+      const text = (child.textContent || "").trim()
+      const isVisibilityItem = VISIBILITY_LABELS.some((lbl) => text.includes(lbl))
+
+      if (isVisibilityItem) {
+        visibilityMatchedLis.push(child)
+        child.style.display = "none"
+        child.dataset.mbhHidden = "true"
+        if (!disabled) {
+          const parsed = parseNativeMenuItemText(child)
+          visibilityEntries.push({
+            kind: "item",
+            label: parsed.label,
+            hotkey: parsed.hotkey,
+            closeBeforeClick: false,
+            onClick: () => {
+              child.click()
+            }
+          })
+        }
+        continue
+      }
+
+      // 1. 비활성(disabled) 항목 자동 숨김
+      if (disabled) {
+        child.style.display = "none"
+        child.dataset.mbhHidden = "true"
+      }
+    }
+
+    // 2. 공개 범위 4종 -> '공개 설정 ▸' 1줄로 묶기
+    if (visibilityMatchedLis.length > 0 && visibilityEntries.length > 0) {
+      const visibilitySubmenu = createSubmenuBtn("공개 설정", visibilityEntries)
+      ul.insertBefore(visibilitySubmenu, visibilityMatchedLis[0])
+    }
+  }
+
+  const cleanupMenuDividers = () => {
+    const children = Array.from(ul.children) as HTMLElement[]
+    let hasVisibleItemSinceDivider = false
+    let lastVisibleHr: HTMLElement | null = null
+
+    for (const child of children) {
+      if (child.tagName === "HR") {
+        if (!hasVisibleItemSinceDivider) {
+          child.style.display = "none"
+        } else {
+          child.style.display = ""
+          hasVisibleItemSinceDivider = false
+          lastVisibleHr = child
+        }
+        continue
+      }
+
+      if (child.style.display !== "none") {
+        hasVisibleItemSinceDivider = true
+        lastVisibleHr = null
+      }
+    }
+
+    if (lastVisibleHr) {
+      lastVisibleHr.style.display = "none"
+    }
+  }
+
+  simplifyNativeMenuItems()
 
   const insertItemsBeforeDelete = (items: HTMLElement[], withDivider = true) => {
     if (items.length === 0 || !ul.isConnected) return
@@ -371,12 +505,6 @@ async function injectContextMenuItems(paper: HTMLElement) {
               }
             })
           )
-        } else if (selectType === "item") {
-          items.push(
-            createBtn("\u{1F4AC} 라벨 설정...", async () => {
-              await promptStaticScreenTokenLabel(tokenId)
-            })
-          )
         }
 
         items.push(
@@ -425,12 +553,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
           })
         )
       } else if (selectType === "item") {
-        // 스크린 패널: 단순 라벨 설정 + 확장 오브젝트(트레이, 공유 라벨, 스티커, 커스텀)
-        items.push(
-          createBtn("\u{1F4AC} 라벨 설정...", async () => {
-            await promptStaticScreenTokenLabel(tokenId)
-          })
-        )
+        // 스크린 패널: 트레이, 라벨, 스티커 (+ 커스텀 스키마 존재 시)
         const subEntries: Array<
           | { kind: "item"; label: string; onClick: () => Promise<void> }
           | { kind: "divider" }
@@ -547,6 +670,7 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
     const extItems = await buildSingleTokenExtMenuItems("deck", deckId, false)
     insertItemsBeforeDelete([cloneBtn, ...extItems], true)
+    cleanupMenuDividers()
     return
   }
 
@@ -559,13 +683,17 @@ async function injectContextMenuItems(paper: HTMLElement) {
   ) {
     const extItems = await buildSingleTokenExtMenuItems(menuInfo.type, menuInfo.id, true)
     insertItemsBeforeDelete(extItems, true)
+    cleanupMenuDividers()
     return
   }
 
   // ==========================================
   // [다중 선택 우클릭 메뉴] - objects
   // ==========================================
-  if (menuInfo.type !== "objects") return
+  if (menuInfo.type !== "objects") {
+    cleanupMenuDividers()
+    return
+  }
 
   const selectedObjects = menuInfo.id as Array<{ selectType: string, id: string }>
   if (!Array.isArray(selectedObjects) || selectedObjects.length === 0) return
@@ -726,6 +854,8 @@ async function injectContextMenuItems(paper: HTMLElement) {
       )
     }
   }
+
+  cleanupMenuDividers()
 }
 
 async function promptOverlapPriority(validTokensInfo: Array<{ id: string; _type: string }>) {
@@ -931,40 +1061,4 @@ function openLabelInputDialog(opts: {
       input.select()
     }, 0)
   })
-}
-
-async function promptStaticScreenTokenLabel(tokenId: string) {
-  try {
-    const raw = await ccf.tokens.getById(tokenId)
-    if (!raw || raw._type !== "roomItem") {
-      showToast("\u{2757} 스크린 패널 정보를 찾을 수 없습니다.")
-      return
-    }
-    const curText = typeof raw.ownerName === "string" ? raw.ownerName : ""
-    const nextInput = await openLabelInputDialog({
-      title: "스크린 패널 라벨 설정",
-      description: "스크린 패널 중앙에 표시할 고정 문구를 설정합니다.",
-      initialValue: curText
-    })
-    if (nextInput === null) return
-
-    const clean = sanitizeFloatingTextSingleLine(nextInput)
-    if (clean.length === 0) {
-      // 일반 스크린 패널에서 빈 값을 넣을 때는 ownerName: null만 적용하고 clickAction은 건드리지 않음
-      await ccf.tokens.patch(tokenId, { ownerName: null })
-      showToast("스크린 패널 라벨을 비웠습니다.")
-    } else {
-      const patchData: Record<string, any> = {
-        owner: null,
-        ownerName: clean
-      }
-      if (raw.closed === true) {
-        patchData.closed = false
-      }
-      await ccf.tokens.patch(tokenId, patchData)
-      showToast(`\u{1F4AC} '${clean}'`)
-    }
-  } catch (err: any) {
-    showToast(`\u{2757} 라벨 설정 실패: ${err?.message || "오류"}`)
-  }
 }

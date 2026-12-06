@@ -49,7 +49,7 @@ export function BuffsTab({ favoriteBuffs, onRefresh }: BuffsTabProps) {
     "전체"
   )
   const [onlyFavorites, setOnlyFavorites] = useState(false)
-  const [paletteView, setPaletteView] = useState(false)
+  const [paletteView, setPaletteView] = useState(true)
   // 기본값 false = 마커 패널(roomMarker), 체크 시 true = 스크린 토큰(roomItem)
   const [asScreenToken, setAsScreenToken] = useState(false)
   const [busyName, setBusyName] = useState<string | null>(null)

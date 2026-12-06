@@ -1,6 +1,7 @@
 import { ccf } from "~core/isolated/ccfolia-api"
 import { injectCharacterEditFeatures } from "./character-edit"
 import { injectDeckEditor } from "./deck-edit"
+import { injectItemLabelEditor } from "./item-edit"
 
 // 주로 세부 편집창(MUI Dialog 또는 Drawer 등)이 body의 자식으로 추가될 때 감지합니다.
 const EDIT_WINDOW_SELECTOR = ".MuiDialog-root, .MuiDrawer-root"
@@ -38,7 +39,7 @@ export function initMenuActions() {
           const form = addedDialog.querySelector("form") || addedDialog as HTMLElement
           injectCharacterEditFeatures(form as HTMLElement, id)
         } else if (type === "item-detail") {
-          console.log(`[BattleHelper] 스크린 토큰 세부 편집창 열림 감지 - ID: ${id}`)
+          void injectItemLabelEditor(addedDialog, id)
         } else if (type === "marker-detail") {
           console.log(`[BattleHelper] 마커 패널 세부 편집창 열림 감지 - ID: ${id}`)
         } else if (type === "deck-detail") {
