@@ -167,7 +167,7 @@ function extractAllTokenSnapshots(state: any, roomId: string): Map<string, RawTo
 }
 
 function isSnapVisible(snap: RawTokenSnapshot): boolean {
-  return snap.active && snap.visible && !snap.invisible
+  return snap.active
 }
 
 function getSnapEffectiveBounds(snap: RawTokenSnapshot) {
@@ -581,7 +581,7 @@ function startStructMovementWatcher(store: any) {
           if (scheduledMemberIds.has(memberId)) continue
 
           const snap = currentSnaps.get(memberId)
-          if (!snap || !snap.active || !snap.visible) continue
+          if (!snap) continue
 
           const pendingBase = getPendingBase(memberId, now)
           const baseX = pendingBase ? pendingBase.x : snap.x
@@ -712,7 +712,7 @@ function startStructMovementWatcher(store: any) {
 
           for (const pid of peers) {
             const pSnap = currentSnaps.get(pid)
-            if (!pSnap || !pSnap.active || !pSnap.visible) continue
+            if (!pSnap) continue
             const pTargetX =
               pSnap.type === "roomCharacter"
                 ? Math.round(pSnap.x + dxPx)
@@ -1113,9 +1113,7 @@ function startStructMovementWatcher(store: any) {
       const angleChanged = !!prev && prev.angle !== cur.angle
       const visibilityChanged =
         !!prev &&
-        (prev.active !== cur.active ||
-          prev.visible !== cur.visible ||
-          prev.invisible !== cur.invisible)
+        prev.active !== cur.active
 
       if (sizeChanged || angleChanged || visibilityChanged || !isSnapVisible(cur)) {
         continue
@@ -1316,7 +1314,7 @@ function startStructMovementWatcher(store: any) {
     for (const draggedId of nativelyDraggedIds) {
       const peers = collectCoMovePeers(draggedId)
       for (const pid of peers) {
-        if (nativelyDraggedIds.has(pid)) continue //  || multiSelectedIds.has(pid)
+        if (nativelyDraggedIds.has(pid)) continue
         ghostIdSet.add(pid)
       }
     }
@@ -1324,7 +1322,7 @@ function startStructMovementWatcher(store: any) {
     const ghostTargets: CoMoveGhostTarget[] = []
     for (const pid of ghostIdSet) {
       const snap = snaps.get(pid)
-      if (!snap || !snap.active || !snap.visible) continue
+      if (!snap || !snap.active) continue
       ghostTargets.push({ id: pid, z: snap.z })
     }
     ghostTargets.sort((a, b) => a.z - b.z)

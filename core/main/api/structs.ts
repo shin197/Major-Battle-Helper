@@ -457,10 +457,9 @@ function createDefaultStore(): BoardStructStoreData {
 
 export function isRawTokenVisible(raw: any): boolean {
   if (!raw) return false
-  // 스크린 패널(roomItem) 등의 visible 플래그 및 active(집어넣기/숨김) 플래그 체크
+  // active(집어넣기/숨김) 및 visible 플래그 체크 (character의 invisible은 보드 표시 여부와 무관)
   if (raw.visible === false) return false
   if (raw.active === false) return false
-  if (raw.invisible === true) return false
   return true
 }
 
