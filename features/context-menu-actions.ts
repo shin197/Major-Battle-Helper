@@ -79,7 +79,9 @@ async function injectContextMenuItems(paper: HTMLElement) {
 
   if (ul.querySelector("[data-helper-injected='true']")) return
 
-  const sampleLi = ul.querySelector("li[role='menuitem']")
+  const sampleLi = ul.querySelector("li[role='menuitem']:not(.Mui-disabled):not([aria-disabled='true'])") // li[role='menuitem']
+
+
   const liClass = sampleLi?.className ?? ITEM_CLASS
 
   const createBtn = (
@@ -585,20 +587,20 @@ async function injectContextMenuItems(paper: HTMLElement) {
               ? { prefix: "\u{1F513} '", name: customRawName, suffix: "' 연결 해제" }
               : `\u{1F513} ${meta.shortLabel} 연결 해제`,
             async () => {
-            if (
-              !confirm(
-                `${fullTargetLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
-              )
-            ) {
-              return
-            }
-            try {
-              await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
-              showToast(`\u{1F513} ${fullTargetLabel} 연결을 해제했습니다.`)
-            } catch (err: any) {
-              showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
-            }
-          })
+              if (
+                !confirm(
+                  `${fullTargetLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
+                )
+              ) {
+                return
+              }
+              try {
+                await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
+                showToast(`\u{1F513} ${fullTargetLabel} 연결을 해제했습니다.`)
+              } catch (err: any) {
+                showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
+              }
+            })
         )
       } else if (selectType === "item") {
         // 스크린 패널: 트레이, 라벨, 스티커 (+ 커스텀 스키마 존재 시)
