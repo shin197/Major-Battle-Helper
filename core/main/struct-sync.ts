@@ -1316,7 +1316,7 @@ function startStructMovementWatcher(store: any) {
     for (const draggedId of nativelyDraggedIds) {
       const peers = collectCoMovePeers(draggedId)
       for (const pid of peers) {
-        if (nativelyDraggedIds.has(pid) || multiSelectedIds.has(pid)) continue
+        if (nativelyDraggedIds.has(pid)) continue //  || multiSelectedIds.has(pid)
         ghostIdSet.add(pid)
       }
     }
