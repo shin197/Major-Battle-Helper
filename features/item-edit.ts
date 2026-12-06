@@ -88,12 +88,7 @@ function resolveThemeColors(dlg: HTMLElement) {
     ? window.getComputedStyle(sampleLabel).color
     : "rgba(255, 255, 255, 0.7)"
 
-  const outlinedBtn = dlg.querySelector<HTMLButtonElement>("button.MuiButton-outlined")
-  const outlinedStyle = outlinedBtn ? window.getComputedStyle(outlinedBtn) : null
-  const btnBorder = outlinedStyle?.borderColor || "rgba(255, 255, 255, 0.23)"
-  const btnColor = outlinedStyle?.color || "#ffffff"
-
-  return { filledBg, labelColor, btnBorder, btnColor }
+  return { filledBg, labelColor }
 }
 
 export async function injectItemLabelEditor(dlg: HTMLElement, itemId: string) {
@@ -108,14 +103,11 @@ export async function injectItemLabelEditor(dlg: HTMLElement, itemId: string) {
   )
 
   const { container, beforeEl } = findInsertionContainerAndAnchor(dlg)
-  const { filledBg, labelColor, btnBorder, btnColor } = resolveThemeColors(dlg)
+  const { filledBg, labelColor } = resolveThemeColors(dlg)
 
   const root = document.createElement("div")
   root.id = EDITOR_ID
   Object.assign(root.style, {
-    display: "flex",
-    alignItems: "stretch",
-    gap: "8px",
     marginTop: "12px",
     marginBottom: "8px",
     width: "100%",
@@ -125,8 +117,7 @@ export async function injectItemLabelEditor(dlg: HTMLElement, itemId: string) {
   // MUI FilledInput 외관을 따르되 Emotion 레이아웃 클래스(css-*) 충돌 없이 직접 스타일 구성
   const fieldBox = document.createElement("div")
   Object.assign(fieldBox.style, {
-    flex: "1 1 auto",
-    minWidth: "0",
+    width: "100%",
     display: "flex",
     flexDirection: "column",
     justifyContent: "center",
@@ -200,67 +191,12 @@ export async function injectItemLabelEditor(dlg: HTMLElement, itemId: string) {
   fieldBox.appendChild(fieldLabel)
   fieldBox.appendChild(input)
 
-  // Outlined Button 스타일 (width: 100% Emotion 클래스 복사 없이 독립 구성)
-  const clearBtn = document.createElement("button")
-  clearBtn.type = "button"
-  clearBtn.textContent = "비우기"
-  Object.assign(clearBtn.style, {
-    flex: "0 0 auto",
-    width: "auto",
-    minWidth: "68px",
-    margin: "0",
-    padding: "0 14px",
-    borderRadius: "4px",
-    border: `1px solid ${btnBorder}`,
-    backgroundColor: "transparent",
-    color: btnColor,
-    fontSize: "13px",
-    fontWeight: "500",
-    fontFamily: "inherit",
-    whiteSpace: "nowrap",
-    cursor: "pointer",
-    transition: "background-color 0.15s, border-color 0.15s, opacity 0.15s",
-    boxSizing: "border-box"
-  })
-
-  clearBtn.addEventListener("mouseenter", () => {
-    if (!clearBtn.disabled) {
-      clearBtn.style.backgroundColor = "rgba(255, 255, 255, 0.08)"
-      clearBtn.style.borderColor = "rgba(255, 255, 255, 0.55)"
-    }
-  })
-  clearBtn.addEventListener("mouseleave", () => {
-    clearBtn.style.backgroundColor = "transparent"
-    clearBtn.style.borderColor = btnBorder
-  })
-
   let deleteClicked = false
-
-  const syncClearDisabled = () => {
-    const empty = sanitizeFloatingTextSingleLine(input.value).length === 0
-    clearBtn.disabled = empty
-    clearBtn.style.opacity = empty ? "0.38" : "1"
-    clearBtn.style.cursor = empty ? "default" : "pointer"
-    if (empty) {
-      clearBtn.style.backgroundColor = "transparent"
-      clearBtn.style.borderColor = btnBorder
-    }
-  }
-  syncClearDisabled()
-
   input.addEventListener("input", () => {
     deleteClicked = false
-    syncClearDisabled()
-  })
-  clearBtn.addEventListener("click", () => {
-    deleteClicked = false
-    input.value = ""
-    syncClearDisabled()
-    input.focus()
   })
 
   root.appendChild(fieldBox)
-  root.appendChild(clearBtn)
 
   if (beforeEl && beforeEl.parentElement === container) {
     container.insertBefore(root, beforeEl)
