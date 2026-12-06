@@ -1,13 +1,19 @@
-import { extractTagsFromText, normalizeTagName } from "./tag-utils"
+import {
+  evaluateTagFilterExpression,
+  extractTagsFromText,
+  getTokenTagSourceText,
+  normalizeTagFilterExpression,
+  normalizeTagName
+} from "./tag-utils"
 import type {
   BoardStructInstance,
   BoardStructSchema,
   BoardTokenType,
   ExtensionObjectKind,
-  FloatingTextExtConfig,
   OverlayExtConfig,
   SubscriberMatchOp,
-  SubscriberValueType
+  SubscriberValueType,
+  TagFilterExpression
 } from "./types"
 
 export const BUILTIN_GROUP_SCHEMA_ID = "schema_group"
@@ -107,7 +113,7 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     shortLabel: "라벨",
     icon: "\u{1F4AC}",
     color: "#fde047",
-    description: "스크린 토큰 중앙에 모두에게 보이는 한 줄 문구를 띄웁니다.",
+    description: "모두가 클릭 액션 메시지로 문구를 편집할 수 있는 공유 스크린 라벨입니다.",
     implemented: true,
     anchorMode: "single",
     supportedTokenTypes: ["roomItem"]
@@ -203,15 +209,6 @@ export function resolveEffectiveAutoDelete(
   return false
 }
 
-export function resolveFloatingTextExtConfig(
-  extConfig?: Record<string, any>
-): Required<FloatingTextExtConfig> {
-  const cfg = (extConfig || {}) as FloatingTextExtConfig
-  return {
-    editableByAnyone: cfg.editableByAnyone === true
-  }
-}
-
 export function sanitizeFloatingTextSingleLine(raw: string | null | undefined): string {
   if (typeof raw !== "string") return ""
   return raw.replace(/\r?\n+/g, " ").trim()
@@ -222,16 +219,55 @@ export function parseClickActionFirstLine(rawText: string): string {
   return firstLine.trim()
 }
 
-export function resolveOverlayExtConfig(extConfig?: Record<string, any>): Required<OverlayExtConfig> {
+export interface ResolvedOverlayExtConfig {
+  tagFilter: TagFilterExpression
+  targetLabelFilter: string
+  copyDescription: boolean
+  copyClickAction: boolean
+  offsetX: number
+  offsetY: number
+}
+
+export function resolveOverlayExtConfig(extConfig?: Record<string, any>): ResolvedOverlayExtConfig {
   const cfg = (extConfig || {}) as OverlayExtConfig
+  let tagFilter = normalizeTagFilterExpression(cfg.tagFilter)
+  if (tagFilter.clauses.length === 0 && Array.isArray(cfg.targetTagFilter) && cfg.targetTagFilter.length > 0) {
+    const legacyTags = cfg.targetTagFilter.map((t) => normalizeTagName(String(t))).filter(Boolean)
+    tagFilter = normalizeTagFilterExpression({
+      clauses: legacyTags.map((tag) => ({ literals: [{ tag }] }))
+    })
+  }
+  const offsetX =
+    typeof cfg.offsetX === "number" && Number.isFinite(cfg.offsetX) ? cfg.offsetX : 0
+  const offsetY =
+    typeof cfg.offsetY === "number" && Number.isFinite(cfg.offsetY) ? cfg.offsetY : 0
+
   return {
-    targetTagFilter: Array.isArray(cfg.targetTagFilter)
-      ? cfg.targetTagFilter.map((t) => normalizeTagName(String(t))).filter(Boolean)
-      : [],
+    tagFilter,
     targetLabelFilter: typeof cfg.targetLabelFilter === "string" ? cfg.targetLabelFilter.trim() : "",
     copyDescription: true,
-    copyClickAction: cfg.copyClickAction !== false
+    copyClickAction: cfg.copyClickAction !== false,
+    offsetX,
+    offsetY
   }
+}
+
+/**
+ * 커스텀 구조체의 확장 오브젝트 참조 필드(targetSchemaId)가 후보 구조체와 일치하는지 검사합니다.
+ */
+export function doesStructMatchTargetSchemaFilter(
+  candidateStruct: Pick<BoardStructInstance, "kind" | "schemaId">,
+  candidateSchema: Pick<BoardStructSchema, "id" | "builtinKind"> | null | undefined,
+  targetSchemaId?: string
+): boolean {
+  if (!targetSchemaId) return true
+  if (candidateStruct.schemaId === targetSchemaId) return true
+  const candKind = resolveStructKind(candidateStruct, candidateSchema)
+  if (targetSchemaId === BUILTIN_GROUP_SCHEMA_ID) return candKind === "group"
+  if (targetSchemaId === BUILTIN_CONTAINER_SCHEMA_ID) return candKind === "container"
+  if (targetSchemaId === BUILTIN_OVERLAY_SCHEMA_ID) return candKind === "overlay"
+  if (targetSchemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID) return candKind === "floating_text"
+  return false
 }
 
 /**
@@ -254,7 +290,14 @@ export function isStickerCompletelyOverlappingTarget(
  * 후보 타겟 토큰이 스티커(overlay)의 부착 필터 조건을 만족하는지 검사합니다.
  */
 export function doesTargetMatchOverlayFilter(
-  target: { type: BoardTokenType; label?: string; memo?: string; text?: string; tags?: string[] },
+  target: {
+    type: BoardTokenType
+    label?: string
+    memo?: string
+    text?: string
+    params?: Array<{ label?: string; value?: string }>
+    tags?: string[]
+  },
   stickerType: BoardTokenType,
   extConfig?: Record<string, any>
 ): boolean {
@@ -262,12 +305,18 @@ export function doesTargetMatchOverlayFilter(
   if (target.type !== stickerType) return false
 
   const cfg = resolveOverlayExtConfig(extConfig)
-  if (cfg.targetTagFilter.length > 0) {
+  if (cfg.tagFilter.clauses.length > 0) {
     const rawTags =
       target.tags ||
-      extractTagsFromText(target.type === "roomItem" ? target.memo || "" : target.text || "")
-    const tagSet = new Set(rawTags.map((t) => normalizeTagName(t)).filter(Boolean))
-    if (!cfg.targetTagFilter.some((reqTag) => tagSet.has(reqTag))) {
+      extractTagsFromText(
+        getTokenTagSourceText({
+          type: target.type,
+          memo: target.memo,
+          text: target.text,
+          params: target.params
+        })
+      )
+    if (!evaluateTagFilterExpression(rawTags, cfg.tagFilter)) {
       return false
     }
   }

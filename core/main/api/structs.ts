@@ -16,7 +16,6 @@ import {
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
-  resolveFloatingTextExtConfig,
   resolveOverlayExtConfig,
   resolveStructKind,
   sanitizeFloatingTextSingleLine
@@ -25,11 +24,14 @@ import { findItemIdFromDom } from "~utils/main/token"
 import {
   addTagsToText,
   buildTokenTagPatchData,
+  evaluateTagFilterExpression,
   extractTagsFromText,
   getCharacterTagsParamText,
   getTokenTagSourceText,
+  hasActiveTagFilter,
   isTaggableTokenType,
   matchesTagQuery,
+  normalizeTagFilterExpression,
   normalizeTagName,
   removeTagsFromText,
   renameTagInText,
@@ -63,6 +65,10 @@ import type {
 } from "~utils/types"
 
 import { getServices } from "../hijack"
+import {
+  expectProgrammaticTokenActive,
+  expectProgrammaticTokenMove
+} from "../sync-expectations"
 import { characters } from "./characters"
 import { notes } from "./notes"
 import { tokens } from "./tokens"
@@ -896,6 +902,7 @@ export const structs = {
           if (containerTokenIds.has(cand.id)) return false
           if (!cand.visible) return false
           if (allowedSet && !allowedSet.has(cand.type)) return false
+          if (!evaluateTagFilterExpression(cand.tags, st.childTagFilter)) return false
           return isChildInsideContainer(cand, containerToken, domRects)
         })
         .sort((a, b) => {
@@ -1585,6 +1592,10 @@ export const structs = {
       kind: st.kind,
       tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
       syncMovement: st.syncMovement,
+      allowedChildTypes: Array.isArray(st.allowedChildTypes) ? [...st.allowedChildTypes] : undefined,
+      childTagFilter: hasActiveTagFilter(st.childTagFilter)
+        ? normalizeTagFilterExpression(st.childTagFilter)
+        : undefined,
       extConfig:
         st.extConfig && Object.keys(st.extConfig).length > 0
           ? deepClone(st.extConfig)
@@ -1822,6 +1833,12 @@ export const structs = {
       parts: newParts,
       tags: Array.isArray(tpl.tags) && tpl.tags.length > 0 ? [...tpl.tags] : undefined,
       syncMovement: tpl.syncMovement,
+      allowedChildTypes: Array.isArray(tpl.allowedChildTypes)
+        ? [...tpl.allowedChildTypes]
+        : undefined,
+      childTagFilter: hasActiveTagFilter(tpl.childTagFilter)
+        ? normalizeTagFilterExpression(tpl.childTagFilter)
+        : undefined,
       extConfig:
         tpl.extConfig && Object.keys(tpl.extConfig).length > 0
           ? deepClone(tpl.extConfig)
@@ -2053,6 +2070,29 @@ export const structs = {
 
     const cfg = resolveOverlayExtConfig(st.extConfig)
     const patchData: Record<string, any> = {}
+
+    // 타겟 기준 오프셋 위치 스냅
+    const nextX = Math.round(((rawTarget.x ?? 0) + cfg.offsetX) * 1000) / 1000
+    const nextY = Math.round(((rawTarget.y ?? 0) + cfg.offsetY) * 1000) / 1000
+    if (
+      Math.abs((rawSticker.x ?? 0) - nextX) >= 0.001 ||
+      Math.abs((rawSticker.y ?? 0) - nextY) >= 0.001
+    ) {
+      expectProgrammaticTokenMove(stickerRef.tokenId, nextX, nextY)
+      patchData.x = nextX
+      patchData.y = nextY
+    }
+
+    // 타겟의 active(화면에 표시 여부) 따라가기
+    if (rawSticker._type === "roomItem") {
+      const targetActive = rawTarget.active !== false
+      const stickerActive = rawSticker.active !== false
+      if (stickerActive !== targetActive) {
+        expectProgrammaticTokenActive(stickerRef.tokenId, targetActive)
+        patchData.active = targetActive
+      }
+    }
+
     if (cfg.copyDescription) {
       if (rawSticker._type === "roomItem") {
         const nextMemo = typeof rawTarget.memo === "string" ? rawTarget.memo : ""
@@ -2082,13 +2122,47 @@ export const structs = {
   },
 
   /**
-   * 플로팅 텍스트(floating_text) 오브젝트의 기준 스크린 토큰에 owner: null 과 단일 줄 ownerName을 적용합니다.
-   * - owner가 null이고 ownerName에 문자열이 들어가면 바닐라 플레이어 전원에게 앞면과 중앙 오버레이 텍스트가 표시됩니다.
+   * 부착된 스티커에 타겟 기준 오프셋(offsetX, offsetY)을 즉시 보드 좌표로 반영합니다.
+   */
+  applyOverlayOffset: async (
+    overlayStructId: string,
+    offsetX: number,
+    offsetY: number
+  ): Promise<{ moved: boolean }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === overlayStructId)
+    if (!st) return { moved: false }
+    const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
+    const targetRef = normalizePartRefs(st.parts?.target)[0]
+    if (!stickerRef?.tokenId || !targetRef?.tokenId) return { moved: false }
+
+    const rawSticker = tokens.getById(stickerRef.tokenId)
+    const rawTarget = tokens.getById(targetRef.tokenId)
+    if (!rawSticker || !rawTarget) return { moved: false }
+
+    const safeOx = Number.isFinite(offsetX) ? offsetX : 0
+    const safeOy = Number.isFinite(offsetY) ? offsetY : 0
+    const nextX = Math.round(((rawTarget.x ?? 0) + safeOx) * 1000) / 1000
+    const nextY = Math.round(((rawTarget.y ?? 0) + safeOy) * 1000) / 1000
+    if (
+      Math.abs((rawSticker.x ?? 0) - nextX) < 0.001 &&
+      Math.abs((rawSticker.y ?? 0) - nextY) < 0.001
+    ) {
+      return { moved: false }
+    }
+
+    expectProgrammaticTokenMove(stickerRef.tokenId, nextX, nextY)
+    await tokens.patch(stickerRef.tokenId, { x: nextX, y: nextY })
+    return { moved: true }
+  },
+
+  /**
+   * 라벨(floating_text) 오브젝트의 기준 스크린 토큰에 owner: null, 단일 줄 ownerName,
+   * 그리고 모두가 편집 가능하도록 clickAction(type === "message")을 적용합니다.
    */
   setFloatingText: async (
     structId: string,
-    text: string | null,
-    options?: { ensureMessageClickAction?: boolean }
+    text: string | null
   ): Promise<{ ok: boolean; ownerName: string | null; reason?: string }> => {
     const storeData = structs.loadStore()
     const st = storeData.structs.find((s) => s.id === structId)
@@ -2118,12 +2192,7 @@ export const structs = {
     if (raw.closed === true) {
       patchData.closed = false
     }
-
-    const cfg = resolveFloatingTextExtConfig(st.extConfig)
-    if (
-      (options?.ensureMessageClickAction || cfg.editableByAnyone) &&
-      (!raw.clickAction || typeof raw.clickAction !== "object" || raw.clickAction.type !== "message")
-    ) {
+    if (!raw.clickAction || typeof raw.clickAction !== "object" || raw.clickAction.type !== "message") {
       patchData.clickAction = { type: "message", text: "" }
     }
 

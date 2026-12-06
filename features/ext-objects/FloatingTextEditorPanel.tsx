@@ -1,17 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react"
 
 import { ccf } from "~core/isolated/ccfolia-api"
-import {
-  resolveFloatingTextExtConfig,
-  sanitizeFloatingTextSingleLine
-} from "~utils/extension-objects"
+import { sanitizeFloatingTextSingleLine } from "~utils/extension-objects"
 import { showToast } from "~utils/isolated/toast"
-import type { BoardStructPartRef, BoardToken, FloatingTextExtConfig } from "~utils/types"
+import type { BoardStructPartRef, BoardToken } from "~utils/types"
 
 import {
   DeleteObjectFooterCard,
   type SpecializedObjectEditorProps,
-  StructTagsCard,
   TOKEN_TYPE_COLORS,
   TOKEN_TYPE_LABELS,
   tokenDisplayName
@@ -32,8 +28,6 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
     onUpdateDraft,
     onBulkManipulate,
     onSaveAsTemplate,
-    onAddStructTags,
-    onRemoveStructTag,
     onDeleteObject
   } = props
 
@@ -55,19 +49,6 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
     setTextInput(currentOwnerName)
   }, [struct.id, panelRef?.tokenId, currentOwnerName])
 
-  const extCfg = useMemo(() => resolveFloatingTextExtConfig(struct.extConfig), [struct.extConfig])
-
-  const patchExtConfig = (patch: Partial<FloatingTextExtConfig>) => {
-    onUpdateDraft((s) => ({
-      ...s,
-      extConfig: {
-        ...(s.extConfig || {}),
-        ...patch
-      },
-      updatedAt: Date.now()
-    }))
-  }
-
   const handleApplyFloatingText = async (rawNext: string | null) => {
     if (!panelRef?.tokenId) {
       showToast("\u{2757} 기준 스크린 토큰을 찾을 수 없습니다.")
@@ -83,9 +64,7 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
       const canUseRpc = !!savedStruct && savedPanelRef?.tokenId === panelRef.tokenId
 
       if (canUseRpc) {
-        const res = await ccf.structs.setFloatingText(struct.id, nextOwnerName, {
-          ensureMessageClickAction: extCfg.editableByAnyone
-        })
+        const res = await ccf.structs.setFloatingText(struct.id, nextOwnerName)
         if (!res.ok) {
           showToast(`\u{2757} ${res.reason || "적용 실패"}`)
           return
@@ -98,10 +77,7 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
         if (livePanel?.closed === true) {
           patchData.closed = false
         }
-        if (
-          extCfg.editableByAnyone &&
-          (!livePanel?.clickAction || livePanel.clickAction.type !== "message")
-        ) {
+        if (!livePanel?.clickAction || livePanel.clickAction.type !== "message") {
           patchData.clickAction = { type: "message", text: "" }
         }
         await ccf.tokens.patch(panelRef.tokenId, patchData)
@@ -134,7 +110,7 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
           <label
             style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
           >
-            오브젝트 이름
+            라벨 이름
           </label>
           <input
             className="mb-st-input"
@@ -166,48 +142,11 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
         </div>
       </div>
 
-      {/* 플로팅 텍스트 편집 카드 */}
-      <div className="mb-st-card" style={{ borderColor: "rgba(253,224,71,.35)", gap: "9px" }}>
+      {/* 라벨 문구 입력 카드 */}
+      <div className="mb-st-card" style={{ borderColor: "rgba(253,224,71,.35)", gap: "8px" }}>
         <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#fde047" }}>
-          {"\u{1F4AC}"} 표시 문구
+          {"\u{1F4AC}"} 라벨 문구
         </span>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            minHeight: "44px",
-            padding: "8px 12px",
-            borderRadius: "8px",
-            background: "rgba(15,23,42,.65)",
-            border: "1px solid rgba(255,255,255,.08)",
-            minWidth: 0
-          }}
-        >
-          {currentOwnerName ? (
-            <span
-              style={{
-                display: "inline-block",
-                maxWidth: "100%",
-                padding: "5px 14px",
-                borderRadius: "999px",
-                background: "rgba(0,0,0,.72)",
-                color: "#ffffff",
-                fontSize: "13px",
-                fontWeight: 700,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis"
-              }}
-              title={currentOwnerName}
-            >
-              {currentOwnerName}
-            </span>
-          ) : (
-            <span style={{ fontSize: "12px", color: "#64748b" }}>표시 중인 텍스트 없음</span>
-          )}
-        </div>
 
         <div style={{ display: "flex", gap: "6px", alignItems: "center", minWidth: 0 }}>
           <input
@@ -242,23 +181,9 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
           </button>
         </div>
 
-        <label
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "7px",
-            fontSize: "12px",
-            color: "#e2e8f0",
-            cursor: "pointer"
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={extCfg.editableByAnyone}
-            onChange={(e) => patchExtConfig({ editableByAnyone: e.target.checked })}
-          />
-          <span>모두가 편집가능 (클릭 액션 메시지 첫 줄로 문구 변경)</span>
-        </label>
+        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+          플레이어 누구나 이 토큰의 클릭 액션 메시지 첫 줄을 수정해 문구를 바꿀 수 있습니다.
+        </div>
       </div>
 
       {/* 귀속된 기준 스크린 토큰 (변경 불가, 읽기 전용) */}
@@ -323,14 +248,6 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
           <div style={{ fontSize: "12px", color: "#94a3b8" }}>기준 토큰 정보 없음</div>
         )}
       </div>
-
-      {/* 태그 */}
-      <StructTagsCard
-        struct={struct}
-        isSaving={isSaving}
-        onAddTags={onAddStructTags}
-        onRemoveTag={onRemoveStructTag}
-      />
 
       {/* 연결 해제 */}
       <DeleteObjectFooterCard

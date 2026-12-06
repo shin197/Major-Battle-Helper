@@ -1,6 +1,12 @@
 import React from "react"
 
-import { formatTagBracket, normalizeTagName } from "~utils/tag-utils"
+import {
+  formatTagBracket,
+  formatTagFilterClause,
+  normalizeTagFilterExpression,
+  normalizeTagName,
+  parseTagInputList
+} from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructSchema,
@@ -9,7 +15,9 @@ import type {
   BoardTokenType,
   ContainerLayoutConfig,
   ResolvedBoardStruct,
-  StructFieldDef
+  StructFieldDef,
+  TagFilterExpression,
+  TagFilterLiteral
 } from "~utils/types"
 
 export const TOKEN_TYPE_LABELS: Record<BoardTokenType, string> = {
@@ -451,6 +459,378 @@ export function DeleteObjectFooterCard({
       >
         {"\u{1F513}"} {objectLabel} 연결 해제
       </button>
+    </div>
+  )
+}
+
+export function collectAvailableTagsPool(
+  registeredTags?: readonly string[],
+  structs?: readonly Pick<BoardStructInstance, "tags">[],
+  tokens?: readonly Pick<BoardToken, "tags">[]
+): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (raw: string) => {
+    const norm = normalizeTagName(raw)
+    if (norm && !seen.has(norm)) {
+      seen.add(norm)
+      out.push(norm)
+    }
+  }
+  for (const t of registeredTags || []) push(t)
+  for (const st of structs || []) {
+    for (const t of st.tags || []) push(t)
+  }
+  for (const tk of tokens || []) {
+    for (const t of tk.tags || []) push(t)
+  }
+  return out
+}
+
+export interface TagFilterBuilderProps {
+  value?: TagFilterExpression
+  availableTags: string[]
+  disabled?: boolean
+  label?: string
+  onChange: (next: TagFilterExpression | undefined) => void
+}
+
+export function TagFilterBuilder({
+  value,
+  availableTags,
+  disabled,
+  label = "태그 필터",
+  onChange
+}: TagFilterBuilderProps) {
+  const normalized = React.useMemo(() => normalizeTagFilterExpression(value), [value])
+  const clauses = normalized.clauses
+
+  const [draftLiterals, setDraftLiterals] = React.useState<TagFilterLiteral[]>([])
+  const [customTagInput, setCustomTagInput] = React.useState("")
+  const [localExtraTags, setLocalExtraTags] = React.useState<string[]>([])
+
+  const allPoolTags = React.useMemo(() => {
+    const set = new Set<string>()
+    for (const t of availableTags) {
+      const n = normalizeTagName(t)
+      if (n) set.add(n)
+    }
+    for (const t of localExtraTags) {
+      const n = normalizeTagName(t)
+      if (n) set.add(n)
+    }
+    for (const cl of clauses) {
+      for (const lit of cl.literals) {
+        if (lit.tag) set.add(lit.tag)
+      }
+    }
+    return Array.from(set)
+  }, [availableTags, localExtraTags, clauses])
+
+  const toggleDraftTag = (tag: string) => {
+    if (disabled) return
+    const norm = normalizeTagName(tag)
+    if (!norm) return
+    setDraftLiterals((prev) => {
+      const exists = prev.some((x) => x.tag === norm)
+      if (exists) return prev.filter((x) => x.tag !== norm)
+      return [...prev, { tag: norm, negated: false }]
+    })
+  }
+
+  const toggleDraftNegated = (tag: string, negated: boolean) => {
+    if (disabled) return
+    setDraftLiterals((prev) =>
+      prev.map((x) => (x.tag === tag ? { ...x, negated } : x))
+    )
+  }
+
+  const handleAddCustomTagsToDraft = () => {
+    const parsed = parseTagInputList(customTagInput)
+    if (parsed.length === 0) return
+    setLocalExtraTags((prev) => Array.from(new Set([...prev, ...parsed])))
+    setDraftLiterals((prev) => {
+      const next = [...prev]
+      for (const t of parsed) {
+        if (!next.some((x) => x.tag === t)) {
+          next.push({ tag: t, negated: false })
+        }
+      }
+      return next
+    })
+    setCustomTagInput("")
+  }
+
+  const handleCommitClause = () => {
+    if (disabled || draftLiterals.length === 0) return
+    const nextExpr = normalizeTagFilterExpression({
+      clauses: [...clauses, { literals: draftLiterals }]
+    })
+    onChange(nextExpr.clauses.length > 0 ? nextExpr : undefined)
+    setDraftLiterals([])
+  }
+
+  const handleRemoveClause = (idx: number) => {
+    if (disabled) return
+    const nextClauses = clauses.filter((_, i) => i !== idx)
+    onChange(nextClauses.length > 0 ? { clauses: nextClauses } : undefined)
+  }
+
+  const handleClearAll = () => {
+    if (disabled) return
+    setDraftLiterals([])
+    onChange(undefined)
+  }
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "7px",
+        padding: "8px 10px",
+        borderRadius: "7px",
+        background: "rgba(15,23,42,.5)",
+        border: "1px solid rgba(148,163,184,.18)",
+        minWidth: 0
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+          flexWrap: "wrap"
+        }}
+      >
+        <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#cbd5e1" }}>
+          {"\u{1F3F7}\u{FE0F}"} {label}
+        </span>
+        {clauses.length > 0 && !disabled && (
+          <button
+            type="button"
+            className="mb-st-btn"
+            style={{ padding: "2px 7px", fontSize: "10.5px" }}
+            onClick={handleClearAll}
+          >
+            조건 초기화
+          </button>
+        )}
+      </div>
+
+      {/* 활성 OR 괄호 조건 목록 */}
+      {clauses.length === 0 ? (
+        <div style={{ fontSize: "11px", color: "#64748b" }}>
+          적용된 태그 조건 없음 (모든 태그 허용)
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px" }}>
+          {clauses.map((cl, idx) => (
+            <React.Fragment key={idx}>
+              {idx > 0 && (
+                <span
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: 800,
+                    color: "#fbbf24",
+                    padding: "0 2px"
+                  }}
+                >
+                  OR
+                </span>
+              )}
+              <span
+                className="mb-st-badge"
+                style={{
+                  padding: "3px 8px",
+                  gap: "6px",
+                  background: "rgba(59,130,246,.16)",
+                  border: "1px solid rgba(96,165,250,.42)",
+                  color: "#e2e8f0",
+                  fontSize: "11.5px"
+                }}
+              >
+                <span>{formatTagFilterClause(cl)}</span>
+                {!disabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveClause(idx)}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#fca5a5",
+                      cursor: "pointer",
+                      padding: 0,
+                      fontSize: "12px",
+                      lineHeight: 1
+                    }}
+                    title="이 괄호 조건 제거"
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+
+      {/* 새 괄호(AND 묶음) 빌더 */}
+      {!disabled && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+            paddingTop: "6px",
+            borderTop: "1px solid rgba(255,255,255,.06)",
+            minWidth: 0
+          }}
+        >
+          {/* 등록된/존재하는 태그 선택 풀 + 직접 입력 */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
+            {allPoolTags.map((tg) => {
+              const selected = draftLiterals.some((x) => x.tag === tg)
+              return (
+                <button
+                  key={tg}
+                  type="button"
+                  onClick={() => toggleDraftTag(tg)}
+                  style={{
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    fontSize: "11px",
+                    cursor: "pointer",
+                    background: selected ? "rgba(56,189,248,.24)" : "rgba(255,255,255,.05)",
+                    border: selected
+                      ? "1px solid rgba(56,189,248,.65)"
+                      : "1px solid rgba(255,255,255,.1)",
+                    color: selected ? "#bae6fd" : "#94a3b8"
+                  }}
+                >
+                  {tg}
+                </button>
+              )
+            })}
+            <div style={{ display: "inline-flex", gap: "4px", alignItems: "center", minWidth: 0 }}>
+              <input
+                className="mb-st-input"
+                style={{ width: "115px", fontSize: "11px", padding: "2px 6px" }}
+                value={customTagInput}
+                onChange={(e) => setCustomTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    handleAddCustomTagsToDraft()
+                  }
+                }}
+                placeholder="#태그 직접입력"
+              />
+              {customTagInput.trim() && (
+                <button
+                  type="button"
+                  className="mb-st-btn"
+                  style={{ padding: "2px 7px", fontSize: "10.5px" }}
+                  onClick={handleAddCustomTagsToDraft}
+                >
+                  선택
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 선택된 태그들의 NOT 설정 및 AND 괄호 추가 버튼 */}
+          {draftLiterals.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "6px",
+                padding: "6px 8px",
+                borderRadius: "6px",
+                background: "rgba(30,41,59,.7)",
+                border: "1px dashed rgba(96,165,250,.35)"
+              }}
+            >
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px" }}>
+                {draftLiterals.map((lit, i) => (
+                  <React.Fragment key={lit.tag}>
+                    {i > 0 && (
+                      <span style={{ fontSize: "10px", fontWeight: 700, color: "#93c5fd" }}>
+                        AND
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "2px 7px",
+                        borderRadius: "6px",
+                        background: lit.negated
+                          ? "rgba(239,68,68,.18)"
+                          : "rgba(56,189,248,.15)",
+                        border: lit.negated
+                          ? "1px solid rgba(248,113,113,.45)"
+                          : "1px solid rgba(56,189,248,.35)",
+                        fontSize: "11.5px",
+                        color: lit.negated ? "#fecaca" : "#e0f2fe"
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "3px",
+                          cursor: "pointer",
+                          fontSize: "10.5px",
+                          color: lit.negated ? "#fca5a5" : "#94a3b8"
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!!lit.negated}
+                          onChange={(e) => toggleDraftNegated(lit.tag, e.target.checked)}
+                        />
+                        <span>NOT</span>
+                      </label>
+                      <span style={{ fontWeight: 700 }}>
+                        {lit.negated ? `!${lit.tag}` : lit.tag}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleDraftTag(lit.tag)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "#94a3b8",
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: "11px"
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </React.Fragment>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-primary"
+                style={{ padding: "4px 9px", fontSize: "11px" }}
+                onClick={handleCommitClause}
+              >
+                + 조건 괄호 추가
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

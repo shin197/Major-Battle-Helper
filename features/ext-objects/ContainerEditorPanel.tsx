@@ -5,12 +5,13 @@ import type { BoardStructPartRef, BoardToken, BoardTokenType, StructFieldDef } f
 
 import {
   ALL_TOKEN_TYPES,
+  collectAvailableTagsPool,
   ContainerLayoutEditor,
   DeleteObjectFooterCard,
   formatContainerLayoutSummary,
   hasAnyLayoutConfig,
   type SpecializedObjectEditorProps,
-  StructTagsCard,
+  TagFilterBuilder,
   TOKEN_TYPE_COLORS,
   TOKEN_TYPE_LABELS,
   tokenDisplayName
@@ -20,6 +21,13 @@ function extractFirstRef(val: any): BoardStructPartRef | null {
   if (!val) return null
   const arr = Array.isArray(val) ? val : [val]
   return arr.find((r): r is BoardStructPartRef => !!r && !!r.tokenId) || null
+}
+
+function getTokenMemoPreview(tk: BoardToken): string {
+  if (tk.type === "roomMarker") {
+    return (tk.text || "").trim()
+  }
+  return (tk.memo || "").trim()
 }
 
 const FALLBACK_PANEL_FIELD: StructFieldDef = {
@@ -37,6 +45,7 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
     struct,
     schema,
     resolved,
+    storeData,
     allTokensWithHidden,
     isSaving,
     arrangingKey,
@@ -44,8 +53,6 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
     onArrangeContainer,
     onBulkManipulate,
     onSaveAsTemplate,
-    onAddStructTags,
-    onRemoveStructTag,
     onDeleteObject
   } = props
 
@@ -67,6 +74,16 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
   const resolvedPart = resolved?.parts?.[fieldKey]
   const childrenTokens: BoardToken[] = resolvedPart?.children || []
 
+  const availableTags = useMemo(
+    () =>
+      collectAvailableTagsPool(
+        storeData.registeredTags,
+        storeData.structs,
+        allTokensWithHidden
+      ),
+    [storeData.registeredTags, storeData.structs, allTokensWithHidden]
+  )
+
   const autoArrangeEnabled =
     typeof struct.autoArrangeOnDrop === "boolean"
       ? struct.autoArrangeOnDrop
@@ -82,6 +99,15 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
   const layoutCfg = struct.containerLayoutOverrides?.[fieldKey]
   const [showLayoutDetail, setShowLayoutDetail] = useState<boolean>(() =>
     hasAnyLayoutConfig(layoutCfg)
+  )
+  const [hoveredChildId, setHoveredChildId] = useState<string | null>(null)
+
+  const hoveredChild = useMemo(
+    () =>
+      hoveredChildId
+        ? childrenTokens.find((c) => c.id === hoveredChildId) || null
+        : null,
+    [childrenTokens, hoveredChildId]
   )
 
   const angleInfo = useMemo(() => {
@@ -241,7 +267,7 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
         )}
       </div>
 
-      {/* 스냅 설정 & 허용 토큰 종류 */}
+      {/* 스냅 설정 & 허용 토큰 종류 & 태그 필터 */}
       <div className="mb-st-card" style={{ gap: "10px" }}>
         <div
           style={{
@@ -283,7 +309,9 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
             style={{ padding: "4px 9px", fontSize: "11.5px" }}
             onClick={() => setShowLayoutDetail((v) => !v)}
           >
-            {showLayoutDetail ? "▾ 여백·정렬 세부 접기" : `▸ 여백·정렬 설정 (${formatContainerLayoutSummary(layoutCfg)})`}
+            {showLayoutDetail
+              ? "▾ 여백·정렬 세부 접기"
+              : `▸ 여백·정렬 설정 (${formatContainerLayoutSummary(layoutCfg)})`}
           </button>
         </div>
 
@@ -337,6 +365,22 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
           </div>
         </div>
 
+        <TagFilterBuilder
+          label="수용할 토큰 태그 필터"
+          value={struct.childTagFilter}
+          availableTags={availableTags}
+          onChange={(nextExpr) =>
+            onUpdateDraft(
+              (s) => ({
+                ...s,
+                childTagFilter: nextExpr,
+                updatedAt: Date.now()
+              }),
+              true
+            )
+          }
+        />
+
         {showLayoutDetail && (
           <ContainerLayoutEditor
             value={layoutCfg}
@@ -370,9 +414,9 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
         )}
       </div>
 
-      {/* 현재 트레이 내부 토큰 */}
+      {/* 현재 트레이 내부 토큰: 이미지 썸네일 그리드 + 호버 메모 미리보기 */}
       {childrenTokens.length > 0 && (
-        <div className="mb-st-card" style={{ gap: "7px" }}>
+        <div className="mb-st-card" style={{ gap: "8px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ fontSize: "12px", fontWeight: 700, color: "#cbd5e1" }}>
               현재 올라와 있는 토큰 ({childrenTokens.length}개)
@@ -386,31 +430,118 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
               {"\u{1F3AF}"} 내부 토큰 전체 선택
             </button>
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
-            {childrenTokens.map((ch) => (
-              <span
-                key={ch.id}
-                className="mb-st-badge"
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
+            {childrenTokens.map((ch) => {
+              const isHovered = hoveredChildId === ch.id
+              const memoText = getTokenMemoPreview(ch)
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onMouseEnter={() => setHoveredChildId(ch.id)}
+                  onMouseLeave={() =>
+                    setHoveredChildId((cur) => (cur === ch.id ? null : cur))
+                  }
+                  onFocus={() => setHoveredChildId(ch.id)}
+                  onBlur={() =>
+                    setHoveredChildId((cur) => (cur === ch.id ? null : cur))
+                  }
+                  onClick={() => void onBulkManipulate([ch], "select", true)}
+                  title={memoText ? `${tokenDisplayName(ch)}\n${memoText}` : tokenDisplayName(ch)}
+                  style={{
+                    width: "46px",
+                    height: "46px",
+                    padding: 0,
+                    borderRadius: "8px",
+                    overflow: "hidden",
+                    cursor: "pointer",
+                    position: "relative",
+                    background: "rgba(15,23,42,.8)",
+                    border: isHovered
+                      ? `2px solid ${TOKEN_TYPE_COLORS[ch.type]}`
+                      : `1px solid ${TOKEN_TYPE_COLORS[ch.type]}66`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    boxShadow: isHovered ? "0 4px 12px rgba(0,0,0,.4)" : "none"
+                  }}
+                >
+                  {ch.imageUrl ? (
+                    <img
+                      src={ch.imageUrl}
+                      alt={tokenDisplayName(ch)}
+                      draggable={false}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        display: "block"
+                      }}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        color: TOKEN_TYPE_COLORS[ch.type],
+                        padding: "2px",
+                        textAlign: "center",
+                        lineHeight: 1.15,
+                        wordBreak: "break-all"
+                      }}
+                    >
+                      {tokenDisplayName(ch).slice(0, 6)}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {hoveredChild && (
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: "7px",
+                background: "rgba(15,23,42,.82)",
+                border: `1px solid ${TOKEN_TYPE_COLORS[hoveredChild.type]}55`,
+                display: "flex",
+                flexDirection: "column",
+                gap: "4px",
+                minWidth: 0
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                <span
+                  className="mb-st-badge"
+                  style={{
+                    fontSize: "10.5px",
+                    color: TOKEN_TYPE_COLORS[hoveredChild.type]
+                  }}
+                >
+                  {TOKEN_TYPE_LABELS[hoveredChild.type]}
+                </span>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#f8fafc" }}>
+                  {tokenDisplayName(hoveredChild)}
+                </span>
+              </div>
+              <div
                 style={{
-                  padding: "3px 8px",
-                  border: `1px solid ${TOKEN_TYPE_COLORS[ch.type]}55`,
-                  color: "#e2e8f0"
+                  fontSize: "11.5px",
+                  color: getTokenMemoPreview(hoveredChild) ? "#cbd5e1" : "#64748b",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  lineHeight: 1.4
                 }}
               >
-                {tokenDisplayName(ch)}
-              </span>
-            ))}
-          </div>
+                {getTokenMemoPreview(hoveredChild) || "메모 없음"}
+              </div>
+            </div>
+          )}
         </div>
       )}
-
-      {/* 태그 */}
-      <StructTagsCard
-        struct={struct}
-        isSaving={isSaving}
-        onAddTags={onAddStructTags}
-        onRemoveTag={onRemoveStructTag}
-      />
 
       {/* 연결 해제 */}
       <DeleteObjectFooterCard

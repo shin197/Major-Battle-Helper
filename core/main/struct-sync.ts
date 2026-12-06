@@ -4,11 +4,22 @@ import {
   isStickerCompletelyOverlappingTarget,
   parseClickActionFirstLine,
   resolveEffectiveAutoDelete,
-  resolveFloatingTextExtConfig,
   resolveOverlayExtConfig,
   resolveStructKind
 } from "~utils/extension-objects"
-import type { BoardStructSchema, BoardTokenType } from "~utils/types"
+import {
+  evaluateTagFilterExpression,
+  extractTagsFromText,
+  getTokenTagSourceText,
+  isTaggableTokenType
+} from "~utils/tag-utils"
+import type {
+  BoardStructInstance,
+  BoardStructSchema,
+  BoardTokenType,
+  CcfoliaParam,
+  TagFilterExpression
+} from "~utils/types"
 
 import {
   createCoMoveDragGhostController,
@@ -16,6 +27,15 @@ import {
   type CoMoveGhostPlan,
   type CoMoveGhostTarget
 } from "./co-drag-ghost"
+import {
+  clearAllSyncExpectations,
+  consumeExpectedTokenActive,
+  consumeExpectedTokenMove,
+  deleteExpectedTokenMove,
+  expectProgrammaticTokenActive,
+  expectProgrammaticTokenMove,
+  getLatestExpectedTokenBase
+} from "./sync-expectations"
 import {
   collectEmptyAutoDeleteStructIds,
   collectSceneMarkerIds,
@@ -29,7 +49,6 @@ const GRID_PX = 24
 const BATCH_WINDOW_MS = 40
 const AUTO_DROP_DEBOUNCE_MS = 180
 const EMPTY_SWEEP_DEBOUNCE_MS = 320
-const PENDING_TTL_MS = 15000
 const DROP_SUPPRESS_TTL_MS = 1500
 const POS_EPSILON = 0.001
 
@@ -53,14 +72,10 @@ interface RawTokenSnapshot {
   label: string
   memo?: string
   text?: string
+  params?: CcfoliaParam[]
+  tags: string[]
   clickAction?: any
   clickActionJson: string
-}
-
-interface PendingMoveExpectation {
-  x: number
-  y: number
-  expiresAt: number
 }
 
 interface DetectedMove {
@@ -68,6 +83,7 @@ interface DetectedMove {
   type: BoardTokenType
   dxPx: number
   dyPx: number
+  capturedPeers?: Set<string>
 }
 
 interface SyncStructGroup {
@@ -75,11 +91,13 @@ interface SyncStructGroup {
   tokenIds: string[]
 }
 
-interface AutoArrangeContainerEntry {
+interface ContainerSyncEntry {
   structId: string
   fieldKey: string
   containerTokenIds: string[]
   allowedTypes?: Set<BoardTokenType>
+  tagFilter?: TagFilterExpression
+  autoArrangeOnDrop: boolean
 }
 
 interface OverlaySyncEntry {
@@ -117,6 +135,12 @@ function serializeClickAction(val: any): string {
 
 function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapshot {
   const clickAction = raw.clickAction !== undefined ? raw.clickAction : null
+  const memo = typeof raw.memo === "string" ? raw.memo : undefined
+  const text = typeof raw.text === "string" ? raw.text : undefined
+  const params = Array.isArray(raw.params) ? raw.params : undefined
+  const tags = isTaggableTokenType(type)
+    ? extractTagsFromText(getTokenTagSourceText({ type, memo, text, params }))
+    : []
   return {
     id,
     type,
@@ -135,8 +159,10 @@ function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapsho
     owner: raw.owner ?? null,
     ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
     label: String(raw.name || raw.text || raw.memo || "").trim(),
-    memo: typeof raw.memo === "string" ? raw.memo : undefined,
-    text: typeof raw.text === "string" ? raw.text : undefined,
+    memo,
+    text,
+    params,
+    tags,
     clickAction,
     clickActionJson: serializeClickAction(clickAction)
   }
@@ -199,7 +225,8 @@ function isSnapInsideContainer(cand: RawTokenSnapshot, container: RawTokenSnapsh
 function buildSyncIndex(): {
   groupsById: Map<string, SyncStructGroup>
   tokenToStructIds: Map<string, string[]>
-  autoContainers: AutoArrangeContainerEntry[]
+  autoContainers: ContainerSyncEntry[]
+  containersByPanelId: Map<string, ContainerSyncEntry[]>
   allContainerTokenIds: Set<string>
   overlayByStickerId: Map<string, OverlaySyncEntry>
   overlaysByTargetId: Map<string, OverlaySyncEntry[]>
@@ -212,10 +239,47 @@ function buildSyncIndex(): {
   for (const sc of storeData.schemas || []) {
     schemaById.set(sc.id, sc)
   }
+  const structById = new Map<string, BoardStructInstance>()
+  for (const st of storeData.structs || []) {
+    structById.set(st.id, st)
+  }
+
+  const collectRecursiveStructTokenIds = (
+    stId: string,
+    visitedStructs = new Set<string>()
+  ): string[] => {
+    if (!stId || visitedStructs.has(stId)) return []
+    visitedStructs.add(stId)
+    const st = structById.get(stId)
+    if (!st) return []
+    const sc = schemaById.get(st.schemaId) || null
+    if (!sc) return []
+    const kind = resolveStructKind(st, sc)
+
+    const out: string[] = []
+    for (const field of sc.fields) {
+      const targetType = field.targetType || "token"
+      if (kind === "overlay" && field.key === "target") continue
+      const refs = normalizePartRefs(st.parts?.[field.key])
+      if (targetType === "struct") {
+        for (const r of refs) {
+          if (r.structId) {
+            out.push(...collectRecursiveStructTokenIds(r.structId, visitedStructs))
+          }
+        }
+      } else {
+        for (const r of refs) {
+          if (r.tokenId) out.push(r.tokenId)
+        }
+      }
+    }
+    return out
+  }
 
   const groupsById = new Map<string, SyncStructGroup>()
   const tokenToStructIds = new Map<string, string[]>()
-  const autoContainers: AutoArrangeContainerEntry[] = []
+  const autoContainers: ContainerSyncEntry[] = []
+  const containersByPanelId = new Map<string, ContainerSyncEntry[]>()
   const allContainerTokenIds = new Set<string>()
   const overlayByStickerId = new Map<string, OverlaySyncEntry>()
   const overlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
@@ -232,12 +296,9 @@ function buildSyncIndex(): {
 
     const kind = resolveStructKind(st, schema)
     if (kind === "floating_text") {
-      const cfg = resolveFloatingTextExtConfig(st.extConfig)
-      if (cfg.editableByAnyone) {
-        const panelRef = normalizePartRefs(st.parts?.panel)[0]
-        if (panelRef?.tokenId) {
-          floatingTextEditableTokenIds.add(panelRef.tokenId)
-        }
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) {
+        floatingTextEditableTokenIds.add(panelRef.tokenId)
       }
       continue
     }
@@ -263,51 +324,57 @@ function buildSyncIndex(): {
       continue
     }
 
-    const tokenIdSet = new Set<string>()
     for (const field of schema.fields) {
-      if ((field.targetType || "token") !== "token") continue
+      if ((field.targetType || "token") !== "token" || !field.isContainer) continue
       const refs = normalizePartRefs(st.parts?.[field.key])
       const fieldTokenIds: string[] = []
       for (const r of refs) {
         if (r.tokenId) {
           fieldTokenIds.push(r.tokenId)
-          if (field.isContainer) {
-            allContainerTokenIds.add(r.tokenId)
-          }
-          if (st.syncMovement) {
-            tokenIdSet.add(r.tokenId)
-            const arr = tokenToStructIds.get(r.tokenId) || []
-            if (!arr.includes(st.id)) {
-              arr.push(st.id)
-              tokenToStructIds.set(r.tokenId, arr)
-            }
-          }
+          allContainerTokenIds.add(r.tokenId)
         }
       }
-
-      if (field.isContainer && fieldTokenIds.length > 0) {
+      if (fieldTokenIds.length > 0) {
         const autoOn =
           typeof st.autoArrangeOnDrop === "boolean"
             ? st.autoArrangeOnDrop
             : !!field.autoArrangeOnDrop
+        const effectiveAllowed =
+          st.allowedChildTypes !== undefined ? st.allowedChildTypes : field.allowedTypes
+        const entry: ContainerSyncEntry = {
+          structId: st.id,
+          fieldKey: field.key,
+          containerTokenIds: fieldTokenIds,
+          allowedTypes: effectiveAllowed ? new Set(effectiveAllowed) : undefined,
+          tagFilter: st.childTagFilter,
+          autoArrangeOnDrop: autoOn
+        }
         if (autoOn) {
-          const effectiveAllowed =
-            st.allowedChildTypes !== undefined ? st.allowedChildTypes : field.allowedTypes
-          autoContainers.push({
-            structId: st.id,
-            fieldKey: field.key,
-            containerTokenIds: fieldTokenIds,
-            allowedTypes: effectiveAllowed ? new Set(effectiveAllowed) : undefined
-          })
+          autoContainers.push(entry)
+        }
+        for (const cid of fieldTokenIds) {
+          const list = containersByPanelId.get(cid) || []
+          list.push(entry)
+          containersByPanelId.set(cid, list)
         }
       }
     }
 
-    if (st.syncMovement && tokenIdSet.size > 1) {
-      groupsById.set(st.id, {
-        structId: st.id,
-        tokenIds: Array.from(tokenIdSet)
-      })
+    if (st.syncMovement && kind !== "container") {
+      const tokenIdSet = new Set<string>(collectRecursiveStructTokenIds(st.id))
+      if (tokenIdSet.size > 1) {
+        for (const tid of tokenIdSet) {
+          const arr = tokenToStructIds.get(tid) || []
+          if (!arr.includes(st.id)) {
+            arr.push(st.id)
+            tokenToStructIds.set(tid, arr)
+          }
+        }
+        groupsById.set(st.id, {
+          structId: st.id,
+          tokenIds: Array.from(tokenIdSet)
+        })
+      }
     }
   }
 
@@ -315,6 +382,7 @@ function buildSyncIndex(): {
     groupsById,
     tokenToStructIds,
     autoContainers,
+    containersByPanelId,
     allContainerTokenIds,
     overlayByStickerId,
     overlaysByTargetId,
@@ -338,7 +406,8 @@ function startStructMovementWatcher(store: any) {
   let lastRoomNotesRef: any = null
   let cachedGroupsById = new Map<string, SyncStructGroup>()
   let cachedTokenToStructIds = new Map<string, string[]>()
-  let cachedAutoContainers: AutoArrangeContainerEntry[] = []
+  let cachedAutoContainers: ContainerSyncEntry[] = []
+  let cachedContainersByPanelId = new Map<string, ContainerSyncEntry[]>()
   let cachedContainerTokenIds = new Set<string>()
   let cachedOverlayByStickerId = new Map<string, OverlaySyncEntry>()
   let cachedOverlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
@@ -353,7 +422,6 @@ function startStructMovementWatcher(store: any) {
   let lastRoomMarkersRef: any = null
   let lastRoomScenesRef: any = null
 
-  const pendingExpectations = new Map<string, PendingMoveExpectation[]>()
   const dropSuppressedUntil = new Map<string, number>()
   const inFlightFloatingTextActions = new Map<string, { json: string; expiresAt: number }>()
   const queuedMoves = new Map<string, DetectedMove>()
@@ -446,6 +514,7 @@ function startStructMovementWatcher(store: any) {
     cachedGroupsById = idx.groupsById
     cachedTokenToStructIds = idx.tokenToStructIds
     cachedAutoContainers = idx.autoContainers
+    cachedContainersByPanelId = idx.containersByPanelId
     cachedContainerTokenIds = idx.allContainerTokenIds
     cachedOverlayByStickerId = idx.overlayByStickerId
     cachedOverlaysByTargetId = idx.overlaysByTargetId
@@ -455,55 +524,49 @@ function startStructMovementWatcher(store: any) {
     return true
   }
 
-  const consumePendingMatch = (tokenId: string, x: number, y: number, now: number): boolean => {
-    const list = pendingExpectations.get(tokenId)
-    if (!list || list.length === 0) return false
+  const collectTrayContainedTokenIds = (
+    trayId: string,
+    snapsContext: Map<string, RawTokenSnapshot>,
+    now?: number
+  ): string[] => {
+    const entries = cachedContainersByPanelId.get(trayId)
+    if (!entries || entries.length === 0) return []
+    const traySnap = snapsContext.get(trayId)
+    if (!traySnap || !isSnapVisible(traySnap)) return []
 
-    const activeList = list.filter((item) => item.expiresAt > now)
-    const matchIdx = activeList.findIndex(
-      (item) => Math.abs(item.x - x) < POS_EPSILON && Math.abs(item.y - y) < POS_EPSILON
-    )
+    const matched: string[] = []
+    for (const [candId, rawCand] of snapsContext.entries()) {
+      if (candId === trayId) continue
+      // 보이지 않는 토큰(active: false) 및 다른 트레이 본체는 제외
+      if (!isSnapVisible(rawCand)) continue
+      if (cachedContainerTokenIds.has(candId)) continue
 
-    if (matchIdx === -1) {
-      if (activeList.length === 0) pendingExpectations.delete(tokenId)
-      else pendingExpectations.set(tokenId, activeList)
-      return false
+      const pending = typeof now === "number" ? getLatestExpectedTokenBase(candId, now) : null
+      const effectiveCand = pending ? { ...rawCand, x: pending.x, y: pending.y } : rawCand
+      if (!isSnapInsideContainer(effectiveCand, traySnap)) continue
+
+      const passesAny = entries.some(
+        (entry) =>
+          (!entry.allowedTypes || entry.allowedTypes.has(rawCand.type)) &&
+          evaluateTagFilterExpression(rawCand.tags, entry.tagFilter)
+      )
+      if (passesAny) {
+        matched.push(candId)
+      }
     }
-
-    // 일치한 기대 좌표와 그 이전 에코는 소비하고 이후 큐잉된 기대 좌표만 유지
-    const remaining = activeList.slice(matchIdx + 1)
-    if (remaining.length === 0) pendingExpectations.delete(tokenId)
-    else pendingExpectations.set(tokenId, remaining)
-    return true
+    return matched
   }
 
-  const getPendingBase = (tokenId: string, now: number): { x: number; y: number } | null => {
-    const list = pendingExpectations.get(tokenId)
-    if (!list || list.length === 0) return null
-    const activeList = list.filter((item) => item.expiresAt > now)
-    if (activeList.length === 0) {
-      pendingExpectations.delete(tokenId)
-      return null
-    }
-    pendingExpectations.set(tokenId, activeList)
-    const latest = activeList[activeList.length - 1]
-    return { x: latest.x, y: latest.y }
-  }
-
-  const pushPendingExpectation = (tokenId: string, x: number, y: number, now: number) => {
-    const existing = (pendingExpectations.get(tokenId) || [])
-      .filter((item) => item.expiresAt > now)
-      .slice(-12)
-    existing.push({ x, y, expiresAt: now + PENDING_TTL_MS })
-    pendingExpectations.set(tokenId, existing)
-  }
-
-  const collectCoMovePeers = (seedId: string): Set<string> => {
+  const collectCoMovePeers = (
+    seedId: string,
+    traySnapsContext?: Map<string, RawTokenSnapshot>,
+    now?: number
+  ): Set<string> => {
     const visited = new Set<string>([seedId])
     const queue = [seedId]
     while (queue.length > 0) {
       const curId = queue.shift()!
-      // 1) 구조체 연동 이동 그룹 멤버
+      // 1) 구조체 연동 이동 그룹 멤버 (커스텀 구조체의 하위 확장 오브젝트 포함)
       for (const sid of cachedTokenToStructIds.get(curId) || []) {
         const grp = cachedGroupsById.get(sid)
         if (!grp) continue
@@ -525,6 +588,15 @@ function startStructMovementWatcher(store: any) {
         if (!visited.has(attached.stickerId)) {
           visited.add(attached.stickerId)
           queue.push(attached.stickerId)
+        }
+      }
+      // 4) 트레이 기준 패널 -> 위에 올라와 있는 활성(active: true) 토큰들 (단방향: 트레이 이동 시 자식 동반)
+      if (traySnapsContext && cachedContainersByPanelId.has(curId)) {
+        for (const childId of collectTrayContainedTokenIds(curId, traySnapsContext, now)) {
+          if (!visited.has(childId)) {
+            visited.add(childId)
+            queue.push(childId)
+          }
         }
       }
     }
@@ -549,6 +621,7 @@ function startStructMovementWatcher(store: any) {
     refreshSyncIndexIfNeeded(state)
     if (
       cachedGroupsById.size === 0 &&
+      cachedContainersByPanelId.size === 0 &&
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0
     ) {
@@ -567,8 +640,15 @@ function startStructMovementWatcher(store: any) {
         if (existing) {
           existing.dxPx += mv.dxPx
           existing.dyPx += mv.dyPx
+          if (mv.capturedPeers) {
+            existing.capturedPeers = existing.capturedPeers || new Set<string>()
+            for (const p of mv.capturedPeers) existing.capturedPeers.add(p)
+          }
         } else {
-          movedById.set(mv.id, { ...mv })
+          movedById.set(mv.id, {
+            ...mv,
+            capturedPeers: mv.capturedPeers ? new Set(mv.capturedPeers) : undefined
+          })
         }
       }
 
@@ -577,13 +657,16 @@ function startStructMovementWatcher(store: any) {
 
       for (const [seedId, mv] of movedById.entries()) {
         const peers = collectCoMovePeers(seedId)
+        if (mv.capturedPeers) {
+          for (const cp of mv.capturedPeers) peers.add(cp)
+        }
         for (const memberId of peers) {
           if (scheduledMemberIds.has(memberId)) continue
 
           const snap = currentSnaps.get(memberId)
           if (!snap) continue
 
-          const pendingBase = getPendingBase(memberId, now)
+          const pendingBase = getLatestExpectedTokenBase(memberId, now)
           const baseX = pendingBase ? pendingBase.x : snap.x
           const baseY = pendingBase ? pendingBase.y : snap.y
 
@@ -604,7 +687,8 @@ function startStructMovementWatcher(store: any) {
           }
 
           scheduledMemberIds.add(memberId)
-          pushPendingExpectation(memberId, targetX, targetY, now)
+          dropSuppressedUntil.set(memberId, now + DROP_SUPPRESS_TTL_MS)
+          expectProgrammaticTokenMove(memberId, targetX, targetY, now)
           patchUpdates.push({
             id: memberId,
             _type: snap.type,
@@ -690,7 +774,7 @@ function startStructMovementWatcher(store: any) {
               ? finalY - leadSnap.y
               : (finalY - leadSnap.y) * GRID_PX
 
-          const peers = collectCoMovePeers(drop.tokenId)
+          const peers = collectCoMovePeers(drop.tokenId, currentSnaps, now)
           handledTokenIds.add(drop.tokenId)
           dropSuppressedUntil.set(drop.tokenId, now + DROP_SUPPRESS_TTL_MS)
           for (const pid of peers) {
@@ -703,7 +787,7 @@ function startStructMovementWatcher(store: any) {
           }
 
           // 기준 토큰과 연동 그룹/스티커 멤버들을 단일 강체(Rigid Body)로 함께 스냅하고 에코를 선행 등록
-          pushPendingExpectation(drop.tokenId, finalX, finalY, now)
+          expectProgrammaticTokenMove(drop.tokenId, finalX, finalY, now)
           bulkSnapUpdates.push({
             id: drop.tokenId,
             _type: leadSnap.type,
@@ -728,7 +812,7 @@ function startStructMovementWatcher(store: any) {
             ) {
               continue
             }
-            pushPendingExpectation(pid, pTargetX, pTargetY, now)
+            expectProgrammaticTokenMove(pid, pTargetX, pTargetY, now)
             bulkSnapUpdates.push({
               id: pid,
               _type: pSnap.type,
@@ -873,7 +957,7 @@ function startStructMovementWatcher(store: any) {
       lastRoomId = roomId
       lastRoomNotesRef = null
       ghostController?.reset()
-      pendingExpectations.clear()
+      clearAllSyncExpectations()
       dropSuppressedUntil.clear()
       queuedMoves.clear()
       queuedDrops.clear()
@@ -902,6 +986,7 @@ function startStructMovementWatcher(store: any) {
     if (
       cachedGroupsById.size === 0 &&
       cachedAutoContainers.length === 0 &&
+      cachedContainersByPanelId.size === 0 &&
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0 &&
       cachedFloatingTextEditableIds.size === 0 &&
@@ -1058,9 +1143,74 @@ function startStructMovementWatcher(store: any) {
     let addedDrop = false
     let addedOverlayAttach = false
     const overlayPropPatches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+    const scheduledOverlayActiveIds = new Set<string>()
 
     for (const [id, cur] of currentSnaps.entries()) {
       const prev = snapshotMap.get(id)
+
+      // 1-A) 스티커 <-> 부착 타겟 간 양방향 active(화면에 표시 여부) 동기화
+      if (
+        prev &&
+        prev.active !== cur.active &&
+        !consumeExpectedTokenActive(id, cur.active, now) &&
+        (cachedOverlayByStickerId.has(id) || cachedOverlaysByTargetId.has(id))
+      ) {
+        const visited = new Map<string, { dx: number; dy: number }>([[id, { dx: 0, dy: 0 }]])
+        const q: string[] = [id]
+        while (q.length > 0) {
+          const curNode = q.shift()!
+          const curRel = visited.get(curNode)!
+          const asSt = cachedOverlayByStickerId.get(curNode)
+          if (asSt?.targetId && !visited.has(asSt.targetId)) {
+            const cfg = resolveOverlayExtConfig(asSt.extConfig)
+            visited.set(asSt.targetId, {
+              dx: curRel.dx - cfg.offsetX,
+              dy: curRel.dy - cfg.offsetY
+            })
+            q.push(asSt.targetId)
+          }
+          for (const att of cachedOverlaysByTargetId.get(curNode) || []) {
+            if (!visited.has(att.stickerId)) {
+              const cfg = resolveOverlayExtConfig(att.extConfig)
+              visited.set(att.stickerId, {
+                dx: curRel.dx + cfg.offsetX,
+                dy: curRel.dy + cfg.offsetY
+              })
+              q.push(att.stickerId)
+            }
+          }
+        }
+
+        for (const [peerId, rel] of visited.entries()) {
+          if (peerId === id || scheduledOverlayActiveIds.has(peerId)) continue
+          const peerSnap = currentSnaps.get(peerId)
+          if (!peerSnap || (peerSnap.type !== "roomItem" && peerSnap.type !== "roomCharacter")) {
+            continue
+          }
+          if (peerSnap.active !== cur.active) {
+            scheduledOverlayActiveIds.add(peerId)
+            expectProgrammaticTokenActive(peerId, cur.active, now)
+            const patchData: Record<string, any> = { active: cur.active }
+            if (cur.active && cur.type === "roomItem" && peerSnap.type === "roomItem") {
+              const nextX = Math.round((cur.x + rel.dx) * 1000) / 1000
+              const nextY = Math.round((cur.y + rel.dy) * 1000) / 1000
+              if (
+                Math.abs(peerSnap.x - nextX) >= POS_EPSILON ||
+                Math.abs(peerSnap.y - nextY) >= POS_EPSILON
+              ) {
+                expectProgrammaticTokenMove(peerId, nextX, nextY, now)
+                patchData.x = nextX
+                patchData.y = nextY
+              }
+            }
+            overlayPropPatches.push({
+              id: peerId,
+              _type: peerSnap.type,
+              data: patchData
+            })
+          }
+        }
+      }
 
       // 1-B) 스티커 타겟의 설명란(memo/text) 또는 clickAction 변경 시 부착된 스티커로 단방향 동기화
       if (prev && cachedOverlaysByTargetId.has(id)) {
@@ -1103,7 +1253,7 @@ function startStructMovementWatcher(store: any) {
       if (!isNewlyCreated && !posChanged) continue
 
       // 우리가 패치한 연동 이동/스냅의 에코 반영이면 무시
-      if (consumePendingMatch(id, cur.x, cur.y, now)) {
+      if (consumeExpectedTokenMove(id, cur.x, cur.y, now)) {
         continue
       }
 
@@ -1167,6 +1317,7 @@ function startStructMovementWatcher(store: any) {
       ) {
         for (const entry of cachedAutoContainers) {
           if (entry.allowedTypes && !entry.allowedTypes.has(cur.type)) continue
+          if (!evaluateTagFilterExpression(cur.tags, entry.tagFilter)) continue
           let matchedContainer = false
           for (const cid of entry.containerTokenIds) {
             if (cid === id) continue
@@ -1197,23 +1348,42 @@ function startStructMovementWatcher(store: any) {
         }
       }
 
-      // 3) 구조체 & 스티커 연동 이동 감지
+      // 3) 구조체, 트레이 & 스티커 연동 이동 감지
       const hasGroupMove = cachedTokenToStructIds.has(id)
+      const hasTrayMove = cachedContainersByPanelId.has(id)
       const hasAttachedTarget = !!overlayEntry?.targetId
       const hasAttachedStickers = cachedOverlaysByTargetId.has(id)
-      if (!prev || (!hasGroupMove && !hasAttachedTarget && !hasAttachedStickers)) continue
+      if (!prev || (!hasGroupMove && !hasTrayMove && !hasAttachedTarget && !hasAttachedStickers)) {
+        continue
+      }
 
       const dxPx = cur.type === "roomCharacter" ? cur.x - prev.x : (cur.x - prev.x) * GRID_PX
       const dyPx = cur.type === "roomCharacter" ? cur.y - prev.y : (cur.y - prev.y) * GRID_PX
       if (Math.abs(dxPx) < 0.5 && Math.abs(dyPx) < 0.5) continue
 
-      pendingExpectations.delete(id)
+      // 트레이 이동 직전 스냅샷(snapshotMap)을 기준으로 올라와 있던 활성 자식 토큰 및 하위 피어를 즉시 캡처
+      const capturedPeers = collectCoMovePeers(id, snapshotMap, now)
+      if (capturedPeers.size === 0 && !hasGroupMove && !hasAttachedTarget && !hasAttachedStickers) {
+        continue
+      }
+
+      deleteExpectedTokenMove(id)
       const prevQueued = queuedMoves.get(id)
       if (prevQueued) {
         prevQueued.dxPx += dxPx
         prevQueued.dyPx += dyPx
+        if (capturedPeers.size > 0) {
+          prevQueued.capturedPeers = prevQueued.capturedPeers || new Set<string>()
+          for (const cp of capturedPeers) prevQueued.capturedPeers.add(cp)
+        }
       } else {
-        queuedMoves.set(id, { id, type: cur.type, dxPx, dyPx })
+        queuedMoves.set(id, {
+          id,
+          type: cur.type,
+          dxPx,
+          dyPx,
+          capturedPeers: capturedPeers.size > 0 ? capturedPeers : undefined
+        })
       }
       addedMove = true
     }
@@ -1276,6 +1446,7 @@ function startStructMovementWatcher(store: any) {
     refreshSyncIndexIfNeeded(state)
     if (
       cachedGroupsById.size === 0 &&
+      cachedContainersByPanelId.size === 0 &&
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0
     ) {
@@ -1312,7 +1483,7 @@ function startStructMovementWatcher(store: any) {
 
     const ghostIdSet = new Set<string>()
     for (const draggedId of nativelyDraggedIds) {
-      const peers = collectCoMovePeers(draggedId)
+      const peers = collectCoMovePeers(draggedId, snaps)
       for (const pid of peers) {
         if (nativelyDraggedIds.has(pid)) continue
         ghostIdSet.add(pid)

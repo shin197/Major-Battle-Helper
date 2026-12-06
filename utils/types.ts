@@ -141,6 +141,26 @@ export interface TagQueryOptions {
   exclude?: string[]
 }
 
+export interface TagFilterLiteral {
+  /** 정규화된 태그명 (예: "#버프") */
+  tag: string
+  /** true이면 NOT 조건 (!#버프) */
+  negated?: boolean
+}
+
+export interface TagFilterClause {
+  /** 괄호 내부에서 AND로 결합되는 태그 리터럴 목록 */
+  literals: TagFilterLiteral[]
+}
+
+/**
+ * 정형화된 DNF 태그 필터 식: 바깥은 OR, 안쪽은 AND, 개별 태그는 NOT 지원
+ * 예: (#A AND !#B) OR (#C AND #B)
+ */
+export interface TagFilterExpression {
+  clauses: TagFilterClause[]
+}
+
 export interface TokenTagUpdateOp {
   tokenId: string
   tagsToAdd?: string[]
@@ -204,7 +224,9 @@ export interface SubscriberVarTarget {
 }
 
 export interface OverlayExtConfig {
-  /** 부착을 허용할 타겟 필터: 태그 목록 (하나라도 포함 시 허용, 비어있으면 태그 무관) */
+  /** 부착을 허용할 타겟 정형화 태그 필터 식 ((#A AND !#B) OR ...) */
+  tagFilter?: TagFilterExpression
+  /** 구버전 단일 태그 배열 (읽기 시 tagFilter로 승격) */
   targetTagFilter?: string[]
   /** 부착을 허용할 타겟 이름/설명 키워드 (비어있으면 무관) */
   targetLabelFilter?: string
@@ -212,11 +234,10 @@ export interface OverlayExtConfig {
   copyDescription?: boolean
   /** 부착 시 타겟의 clickAction 속성 복사 여부 (기본 true) */
   copyClickAction?: boolean
-}
-
-export interface FloatingTextExtConfig {
-  /** 모두가 편집가능: clickAction(type==="message").text의 첫 줄을 ownerName으로 반영 후 text를 빈 문자열로 초기화 */
-  editableByAnyone?: boolean
+  /** 부착 타겟 좌상단 대비 상대 X 오프셋 (그리드 칸 단위, 기본 0) */
+  offsetX?: number
+  /** 부착 타겟 좌상단 대비 상대 Y 오프셋 (그리드 칸 단위, 기본 0) */
+  offsetY?: number
 }
 
 export interface TokenOwnerObjectHit {
@@ -289,6 +310,8 @@ export interface BoardStructInstance {
   autoArrangeOnDrop?: boolean
   /** 컨테이너 오브젝트 인스턴스별 허용 자식 토큰 타입 오버라이드 */
   allowedChildTypes?: BoardTokenType[]
+  /** 컨테이너 오브젝트 인스턴스별 수용 자식 태그 필터 식 */
+  childTagFilter?: TagFilterExpression
   /** 인스턴스별 컨테이너 레이아웃 오버라이드 (fieldKey -> ContainerLayoutConfig) */
   containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
   /** 개별 확장 오브젝트(무한가방, 순서덱, 구독자, 플로팅텍스트, 오버레이 등) 전용 설정 슬롯 */
@@ -323,6 +346,8 @@ export interface BoardStructTemplate {
   kind?: ExtensionObjectKind
   tags?: string[]
   syncMovement?: boolean
+  allowedChildTypes?: BoardTokenType[]
+  childTagFilter?: TagFilterExpression
   containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
   extConfig?: Record<string, any>
   parts: StructTemplatePartSpec[]

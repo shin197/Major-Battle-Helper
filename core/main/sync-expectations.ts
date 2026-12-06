@@ -1,0 +1,116 @@
+const EXPECT_TTL_MS = 15000
+const POS_EPSILON = 0.001
+
+interface PendingMoveExpectation {
+  x: number
+  y: number
+  expiresAt: number
+}
+
+interface PendingActiveExpectation {
+  active: boolean
+  expiresAt: number
+}
+
+const pendingMoves = new Map<string, PendingMoveExpectation[]>()
+const pendingActives = new Map<string, PendingActiveExpectation[]>()
+
+export function expectProgrammaticTokenMove(
+  tokenId: string,
+  x: number,
+  y: number,
+  now = Date.now()
+): void {
+  if (!tokenId) return
+  const existing = (pendingMoves.get(tokenId) || [])
+    .filter((item) => item.expiresAt > now)
+    .slice(-12)
+  existing.push({ x, y, expiresAt: now + EXPECT_TTL_MS })
+  pendingMoves.set(tokenId, existing)
+}
+
+export function consumeExpectedTokenMove(
+  tokenId: string,
+  x: number,
+  y: number,
+  now = Date.now()
+): boolean {
+  const list = pendingMoves.get(tokenId)
+  if (!list || list.length === 0) return false
+
+  const activeList = list.filter((item) => item.expiresAt > now)
+  const matchIdx = activeList.findIndex(
+    (item) => Math.abs(item.x - x) < POS_EPSILON && Math.abs(item.y - y) < POS_EPSILON
+  )
+
+  if (matchIdx === -1) {
+    if (activeList.length === 0) pendingMoves.delete(tokenId)
+    else pendingMoves.set(tokenId, activeList)
+    return false
+  }
+
+  const remaining = activeList.slice(matchIdx + 1)
+  if (remaining.length === 0) pendingMoves.delete(tokenId)
+  else pendingMoves.set(tokenId, remaining)
+  return true
+}
+
+export function getLatestExpectedTokenBase(
+  tokenId: string,
+  now = Date.now()
+): { x: number; y: number } | null {
+  const list = pendingMoves.get(tokenId)
+  if (!list || list.length === 0) return null
+  const activeList = list.filter((item) => item.expiresAt > now)
+  if (activeList.length === 0) {
+    pendingMoves.delete(tokenId)
+    return null
+  }
+  pendingMoves.set(tokenId, activeList)
+  const latest = activeList[activeList.length - 1]
+  return { x: latest.x, y: latest.y }
+}
+
+export function deleteExpectedTokenMove(tokenId: string): void {
+  pendingMoves.delete(tokenId)
+}
+
+export function expectProgrammaticTokenActive(
+  tokenId: string,
+  active: boolean,
+  now = Date.now()
+): void {
+  if (!tokenId) return
+  const existing = (pendingActives.get(tokenId) || [])
+    .filter((item) => item.expiresAt > now)
+    .slice(-8)
+  existing.push({ active, expiresAt: now + EXPECT_TTL_MS })
+  pendingActives.set(tokenId, existing)
+}
+
+export function consumeExpectedTokenActive(
+  tokenId: string,
+  active: boolean,
+  now = Date.now()
+): boolean {
+  const list = pendingActives.get(tokenId)
+  if (!list || list.length === 0) return false
+
+  const activeList = list.filter((item) => item.expiresAt > now)
+  const matchIdx = activeList.findIndex((item) => item.active === active)
+  if (matchIdx === -1) {
+    if (activeList.length === 0) pendingActives.delete(tokenId)
+    else pendingActives.set(tokenId, activeList)
+    return false
+  }
+
+  const remaining = activeList.slice(matchIdx + 1)
+  if (remaining.length === 0) pendingActives.delete(tokenId)
+  else pendingActives.set(tokenId, remaining)
+  return true
+}
+
+export function clearAllSyncExpectations(): void {
+  pendingMoves.clear()
+  pendingActives.clear()
+}

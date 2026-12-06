@@ -10,15 +10,21 @@ import {
   isBuiltinLockedSchemaId
 } from "~utils/extension-objects"
 import { showToast } from "~utils/isolated/toast"
-import { parseTagInputList } from "~utils/tag-utils"
 import type {
   BoardStructInstance,
   BoardStructSchema,
   BoardToken,
-  ExtensionObjectKind
+  ExtensionObjectKind,
+  TagFilterExpression
 } from "~utils/types"
 
-import { TOKEN_TYPE_COLORS, TOKEN_TYPE_LABELS, tokenDisplayName } from "./shared-ui"
+import {
+  collectAvailableTagsPool,
+  TagFilterBuilder,
+  TOKEN_TYPE_COLORS,
+  TOKEN_TYPE_LABELS,
+  tokenDisplayName
+} from "./shared-ui"
 
 function shortOptionLabel(tk: BoardToken): string {
   const raw = tokenDisplayName(tk)
@@ -31,6 +37,7 @@ export interface CreateObjectCatalogProps {
   allTokensWithHidden: BoardToken[]
   schemas: BoardStructSchema[]
   existingStructs: BoardStructInstance[]
+  registeredTags?: string[]
   isSaving: boolean
   onCancel: () => void
   onRequestBoardPick: (label: string, onPick: (picked: BoardToken) => void) => void
@@ -51,6 +58,7 @@ export interface CreateObjectCatalogProps {
     }
     autoArrangeOnDrop: boolean
     offsetTop: number
+    childTagFilter?: TagFilterExpression
   }) => Promise<void>
   onCreateCustomStruct: (params: {
     schemaId: string
@@ -67,9 +75,11 @@ export interface CreateObjectCatalogProps {
       x: number
       y: number
     }
-    targetTagFilter: string[]
+    tagFilter?: TagFilterExpression
     targetLabelFilter: string
     copyClickAction: boolean
+    offsetX: number
+    offsetY: number
   }) => Promise<void>
   onCreateFloatingText: (params: {
     name: string
@@ -81,7 +91,6 @@ export interface CreateObjectCatalogProps {
       y: number
     }
     initialText: string
-    editableByAnyone: boolean
   }) => Promise<void>
   onOpenCustomSchemaTab: () => void
 }
@@ -92,6 +101,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
     allTokensWithHidden,
     schemas,
     existingStructs,
+    registeredTags,
     isSaving,
     onCancel,
     onRequestBoardPick,
@@ -147,6 +157,9 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [newPanelX, setNewPanelX] = useState<number>(0)
   const [newPanelY, setNewPanelY] = useState<number>(0)
   const [containerOffsetTop, setContainerOffsetTop] = useState<number>(0)
+  const [containerTagFilter, setContainerTagFilter] = useState<TagFilterExpression | undefined>(
+    undefined
+  )
 
   // Custom struct draft
   const [customSchemaId, setCustomSchemaId] = useState<string>(customSchemas[0]?.id || "")
@@ -170,9 +183,13 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [overlaySpawnH, setOverlaySpawnH] = useState<number>(2)
   const [overlaySpawnX, setOverlaySpawnX] = useState<number>(0)
   const [overlaySpawnY, setOverlaySpawnY] = useState<number>(0)
-  const [overlayTagFilterInput, setOverlayTagFilterInput] = useState("")
+  const [overlayTagFilter, setOverlayTagFilter] = useState<TagFilterExpression | undefined>(
+    undefined
+  )
   const [overlayLabelFilter, setOverlayLabelFilter] = useState("")
   const [overlayCopyAction, setOverlayCopyAction] = useState(true)
+  const [overlayOffsetX, setOverlayOffsetX] = useState<number>(0)
+  const [overlayOffsetY, setOverlayOffsetY] = useState<number>(0)
 
   // Floating Text draft
   const floatingTextCount = existingStructs.filter(
@@ -192,7 +209,11 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [ftInitialText, setFtInitialText] = useState<string>(
     preselectedTokens.find((t) => t.type === "roomItem")?.ownerName || ""
   )
-  const [ftEditableByAnyone, setFtEditableByAnyone] = useState<boolean>(false)
+
+  const availableTags = useMemo(
+    () => collectAvailableTagsPool(registeredTags, existingStructs, allTokensWithHidden),
+    [registeredTags, existingStructs, allTokensWithHidden]
+  )
 
   useEffect(() => {
     setSelectedKind(defaultKind)
@@ -650,6 +671,13 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
             </div>
           )}
 
+          <TagFilterBuilder
+            label="수용할 토큰 태그 필터 (선택)"
+            value={containerTagFilter}
+            availableTags={availableTags}
+            onChange={setContainerTagFilter}
+          />
+
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
             <button type="button" className="mb-st-btn" onClick={onCancel}>
               취소
@@ -673,7 +701,8 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                       }
                       : undefined,
                   autoArrangeOnDrop: true,
-                  offsetTop: containerOffsetTop
+                  offsetTop: containerOffsetTop,
+                  childTagFilter: containerTagFilter
                 })
               }
             >
@@ -842,19 +871,14 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
             </div>
           )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-            <div>
-              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
-                타겟 태그 필터 (선택)
-              </label>
-              <input
-                className="mb-st-input"
-                style={{ width: "100%", fontSize: "12px" }}
-                value={overlayTagFilterInput}
-                onChange={(e) => setOverlayTagFilterInput(e.target.value)}
-                placeholder="예: #카드 #유닛"
-              />
-            </div>
+          <TagFilterBuilder
+            label="자동 부착 허용 태그 필터 (선택)"
+            value={overlayTagFilter}
+            availableTags={availableTags}
+            onChange={setOverlayTagFilter}
+          />
+
+          <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: "8px" }}>
             <div>
               <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
                 타겟 이름 필터 (선택)
@@ -865,6 +889,32 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 value={overlayLabelFilter}
                 onChange={(e) => setOverlayLabelFilter(e.target.value)}
                 placeholder="예: 보스"
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                타겟 오프셋 X (칸)
+              </label>
+              <input
+                type="number"
+                step={0.5}
+                className="mb-st-input"
+                style={{ width: "100%", fontSize: "12px" }}
+                value={overlayOffsetX}
+                onChange={(e) => setOverlayOffsetX(Number(e.target.value) || 0)}
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                타겟 오프셋 Y (칸)
+              </label>
+              <input
+                type="number"
+                step={0.5}
+                className="mb-st-input"
+                style={{ width: "100%", fontSize: "12px" }}
+                value={overlayOffsetY}
+                onChange={(e) => setOverlayOffsetY(Number(e.target.value) || 0)}
               />
             </div>
           </div>
@@ -900,9 +950,11 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                         y: overlaySpawnY
                       }
                       : undefined,
-                  targetTagFilter: parseTagInputList(overlayTagFilterInput),
+                  tagFilter: overlayTagFilter,
                   targetLabelFilter: overlayLabelFilter.trim(),
-                  copyClickAction: overlayCopyAction
+                  copyClickAction: overlayCopyAction,
+                  offsetX: overlayOffsetX,
+                  offsetY: overlayOffsetY
                 })
               }
             >
@@ -1075,15 +1127,6 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
             </div>
           )}
 
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", fontSize: "12px" }}>
-            <input
-              type="checkbox"
-              checked={ftEditableByAnyone}
-              onChange={(e) => setFtEditableByAnyone(e.target.checked)}
-            />
-            <span>모두가 편집가능 (클릭 액션 메시지 첫 줄로 문구 변경)</span>
-          </label>
-
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
             <button type="button" className="mb-st-btn" onClick={onCancel}>
               취소
@@ -1105,8 +1148,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                         y: ftSpawnY
                       }
                       : undefined,
-                  initialText: ftInitialText,
-                  editableByAnyone: ftEditableByAnyone
+                  initialText: ftInitialText
                 })
               }
             >

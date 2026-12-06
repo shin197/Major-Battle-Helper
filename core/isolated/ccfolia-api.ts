@@ -359,16 +359,25 @@ export const ccf = {
         overlayStructId,
         targetTokenId
       ),
+    applyOverlayOffset: (
+      overlayStructId: string,
+      offsetX: number,
+      offsetY: number
+    ) =>
+      ccfoliaRPC<{ moved: boolean }>(
+        "structs.applyOverlayOffset",
+        overlayStructId,
+        offsetX,
+        offsetY
+      ),
     setFloatingText: (
       structId: string,
-      text: string | null,
-      options?: { ensureMessageClickAction?: boolean }
+      text: string | null
     ) =>
       ccfoliaRPC<{ ok: boolean; ownerName: string | null; reason?: string }>(
         "structs.setFloatingText",
         structId,
-        text,
-        options
+        text
       ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)

@@ -3,14 +3,14 @@ import React, { useMemo, useState } from "react"
 import { ccf } from "~core/isolated/ccfolia-api"
 import { resolveOverlayExtConfig, resolveStructKind } from "~utils/extension-objects"
 import { showToast } from "~utils/isolated/toast"
-import { formatTagBracket, parseTagInputList } from "~utils/tag-utils"
 import type { BoardStructPartRef, BoardToken, OverlayExtConfig } from "~utils/types"
 
 import {
+  collectAvailableTagsPool,
   DeleteObjectFooterCard,
   shortTokenOptionLabel,
   type SpecializedObjectEditorProps,
-  StructTagsCard,
+  TagFilterBuilder,
   TOKEN_TYPE_COLORS,
   TOKEN_TYPE_LABELS,
   tokenDisplayName
@@ -32,8 +32,6 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
     onRequestBoardPick,
     onBulkManipulate,
     onSaveAsTemplate,
-    onAddStructTags,
-    onRemoveStructTag,
     onDeleteObject
   } = props
 
@@ -48,6 +46,16 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
     for (const tk of allTokensWithHidden) m.set(tk.id, tk)
     return m
   }, [allTokensWithHidden])
+
+  const availableTags = useMemo(
+    () =>
+      collectAvailableTagsPool(
+        storeData.registeredTags,
+        storeData.structs,
+        allTokensWithHidden
+      ),
+    [storeData.registeredTags, storeData.structs, allTokensWithHidden]
+  )
 
   const liveSticker = stickerRef?.tokenId ? tokenById.get(stickerRef.tokenId) || null : null
   const liveTarget = targetRef?.tokenId ? tokenById.get(targetRef.tokenId) || null : null
@@ -76,20 +84,40 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
   )
 
   const extCfg = useMemo(() => resolveOverlayExtConfig(struct.extConfig), [struct.extConfig])
-  const [tagFilterInput, setTagFilterInput] = useState(() =>
-    extCfg.targetTagFilter.map(formatTagBracket).join(" ")
-  )
 
   const patchExtConfig = (patch: Partial<OverlayExtConfig>) => {
-    onUpdateDraft((s) => ({
-      ...s,
-      extConfig: {
+    onUpdateDraft((s) => {
+      const nextExt = {
         ...(s.extConfig || {}),
         copyDescription: true,
         ...patch
-      },
-      updatedAt: Date.now()
-    }))
+      }
+      if ("tagFilter" in patch) {
+        delete nextExt.targetTagFilter
+      }
+      return {
+        ...s,
+        extConfig: nextExt,
+        updatedAt: Date.now()
+      }
+    })
+  }
+
+  const handleOffsetChange = (nextOx: number, nextOy: number) => {
+    const ox = Number.isFinite(nextOx) ? Math.round(nextOx * 1000) / 1000 : 0
+    const oy = Number.isFinite(nextOy) ? Math.round(nextOy * 1000) / 1000 : 0
+    patchExtConfig({ offsetX: ox, offsetY: oy })
+    if (targetRef?.tokenId) {
+      void ccf.structs.applyOverlayOffset(struct.id, ox, oy).catch(() => {})
+    }
+  }
+
+  const handleCaptureCurrentOffset = () => {
+    if (!liveSticker || !liveTarget) return
+    const dx = Math.round((liveSticker.x - liveTarget.x) * 1000) / 1000
+    const dy = Math.round((liveSticker.y - liveTarget.y) * 1000) / 1000
+    patchExtConfig({ offsetX: dx, offsetY: dy })
+    showToast(`현재 상대 위치 (${dx}, ${dy})칸을 오프셋으로 설정했습니다.`)
   }
 
   const handleAttachTarget = async (nextTargetId: string | null) => {
@@ -101,6 +129,7 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
         return
       }
       if (nextTargetId) {
+        await ccf.structs.applyOverlayOffset(struct.id, extCfg.offsetX, extCfg.offsetY)
         const tgt = tokenById.get(nextTargetId)
         onUpdateDraft(
           (s) => ({
@@ -241,7 +270,7 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
               </div>
               <div style={{ fontSize: "11px", color: "#94a3b8" }}>
                 {liveSticker
-                  ? `좌표 (${Math.round(liveSticker.x)}, ${Math.round(liveSticker.y)}) · 크기 ${liveSticker.width}×${liveSticker.height}칸`
+                  ? `좌표 (${Math.round(liveSticker.x * 100) / 100}, ${Math.round(liveSticker.y * 100) / 100}) · 크기 ${liveSticker.width}×${liveSticker.height}칸`
                   : "장면 외 / 숨김"}
               </div>
             </div>
@@ -251,7 +280,7 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
         )}
       </div>
 
-      {/* 부착 타겟 상태 */}
+      {/* 부착 타겟 상태 & 오프셋 옵션 */}
       <div
         className="mb-st-card"
         style={{
@@ -344,7 +373,7 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
               </div>
               <div style={{ fontSize: "11px", color: "#94a3b8" }}>
                 {liveTarget
-                  ? `좌표 (${Math.round(liveTarget.x)}, ${Math.round(liveTarget.y)})`
+                  ? `좌표 (${Math.round(liveTarget.x * 100) / 100}, ${Math.round(liveTarget.y * 100) / 100})`
                   : "장면 외 / 숨김"}
               </div>
             </div>
@@ -382,42 +411,97 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
             부착
           </button>
         </div>
+
+        {/* 부착 오프셋 옵션 */}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "end",
+            gap: "8px",
+            paddingTop: "6px",
+            borderTop: "1px solid rgba(255,255,255,.07)"
+          }}
+        >
+          <div style={{ width: "105px" }}>
+            <label
+              style={{ display: "block", fontSize: "10.5px", color: "#cbd5e1", marginBottom: "3px" }}
+            >
+              오프셋 X (칸)
+            </label>
+            <input
+              type="number"
+              step={0.5}
+              className="mb-st-input"
+              style={{ width: "100%", fontSize: "12px", padding: "4px 7px" }}
+              value={extCfg.offsetX}
+              onChange={(e) =>
+                handleOffsetChange(Number(e.target.value) || 0, extCfg.offsetY)
+              }
+            />
+          </div>
+          <div style={{ width: "105px" }}>
+            <label
+              style={{ display: "block", fontSize: "10.5px", color: "#cbd5e1", marginBottom: "3px" }}
+            >
+              오프셋 Y (칸)
+            </label>
+            <input
+              type="number"
+              step={0.5}
+              className="mb-st-input"
+              style={{ width: "100%", fontSize: "12px", padding: "4px 7px" }}
+              value={extCfg.offsetY}
+              onChange={(e) =>
+                handleOffsetChange(extCfg.offsetX, Number(e.target.value) || 0)
+              }
+            />
+          </div>
+          {liveSticker && liveTarget && (
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{ padding: "4px 8px", fontSize: "11px" }}
+              onClick={handleCaptureCurrentOffset}
+            >
+              현재 위치 기준
+            </button>
+          )}
+          {(extCfg.offsetX !== 0 || extCfg.offsetY !== 0) && (
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{ padding: "4px 8px", fontSize: "11px" }}
+              onClick={() => handleOffsetChange(0, 0)}
+            >
+              0, 0 초기화
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 자동 부착 조건 & 클릭 액션 복사 */}
       <div className="mb-st-card" style={{ gap: "8px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-          <div>
-            <label
-              style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
-            >
-              타겟 태그 필터 (선택)
-            </label>
-            <input
-              className="mb-st-input"
-              style={{ width: "100%", fontSize: "12px" }}
-              value={tagFilterInput}
-              onChange={(e) => {
-                setTagFilterInput(e.target.value)
-                patchExtConfig({ targetTagFilter: parseTagInputList(e.target.value) })
-              }}
-              placeholder="예: #카드 #유닛"
-            />
-          </div>
-          <div>
-            <label
-              style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
-            >
-              타겟 이름 필터 (선택)
-            </label>
-            <input
-              className="mb-st-input"
-              style={{ width: "100%", fontSize: "12px" }}
-              value={extCfg.targetLabelFilter}
-              onChange={(e) => patchExtConfig({ targetLabelFilter: e.target.value })}
-              placeholder="예: 보스"
-            />
-          </div>
+        <TagFilterBuilder
+          label="자동 부착 허용 태그 필터"
+          value={extCfg.tagFilter}
+          availableTags={availableTags}
+          onChange={(nextExpr) => patchExtConfig({ tagFilter: nextExpr })}
+        />
+
+        <div>
+          <label
+            style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
+          >
+            타겟 이름/설명 키워드 필터 (선택)
+          </label>
+          <input
+            className="mb-st-input"
+            style={{ width: "100%", fontSize: "12px" }}
+            value={extCfg.targetLabelFilter}
+            onChange={(e) => patchExtConfig({ targetLabelFilter: e.target.value })}
+            placeholder="예: 보스"
+          />
         </div>
 
         <label
@@ -434,17 +518,9 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
             checked={extCfg.copyClickAction}
             onChange={(e) => patchExtConfig({ copyClickAction: e.target.checked })}
           />
-          <span>타겟 클릭 액션 복사 (설명란은 항상 자동 복사됨)</span>
+          <span>타겟 클릭 액션 복사 (설명란·표시 여부는 자동 동기화)</span>
         </label>
       </div>
-
-      {/* 태그 */}
-      <StructTagsCard
-        struct={struct}
-        isSaving={isSaving}
-        onAddTags={onAddStructTags}
-        onRemoveTag={onRemoveStructTag}
-      />
 
       {/* 연결 해제 */}
       <DeleteObjectFooterCard

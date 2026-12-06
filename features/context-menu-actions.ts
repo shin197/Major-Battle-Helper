@@ -6,7 +6,11 @@ import {
   quickCreateObjectFromSingleToken,
   quickGroupFromSelection
 } from "~features/struct-manager"
-import { EXTENSION_OBJECT_META_MAP, isBuiltinLockedSchemaId } from "~utils/extension-objects"
+import {
+  EXTENSION_OBJECT_META_MAP,
+  isBuiltinLockedSchemaId,
+  sanitizeFloatingTextSingleLine
+} from "~utils/extension-objects"
 import { isFeatureEnabledSync } from "~utils/feature-manager"
 import { showToast } from "~utils/isolated/toast"
 
@@ -348,10 +352,11 @@ async function injectContextMenuItems(paper: HTMLElement) {
               try {
                 const raw = await ccf.tokens.getById(tokenId)
                 const curText = typeof raw?.ownerName === "string" ? raw.ownerName : ""
-                const nextInput = prompt(
-                  `[라벨] 표시할 한 줄 문구를 입력하세요.\n(비워두고 확인을 누르면 라벨이 제거됩니다.)`,
-                  curText
-                )
+                const nextInput = await openLabelInputDialog({
+                  title: "공유 라벨 문구 수정",
+                  description: "모두가 편집 가능한 라벨 문구를 수정합니다.",
+                  initialValue: curText
+                })
                 if (nextInput === null) return
                 const res = await ccf.structs.setFloatingText(primary.structId, nextInput)
                 if (!res.ok) {
@@ -364,6 +369,12 @@ async function injectContextMenuItems(paper: HTMLElement) {
               } catch (err: any) {
                 showToast(`\u{2757} 라벨 변경 실패: ${err?.message || "오류"}`)
               }
+            })
+          )
+        } else if (selectType === "item") {
+          items.push(
+            createBtn("\u{1F4AC} 라벨 설정...", async () => {
+              await promptStaticScreenTokenLabel(tokenId)
             })
           )
         }
@@ -414,7 +425,12 @@ async function injectContextMenuItems(paper: HTMLElement) {
           })
         )
       } else if (selectType === "item") {
-        // 스크린 패널: 트레이, 라벨, 스티커 (+ 커스텀 스키마 존재 시)
+        // 스크린 패널: 단순 라벨 설정 + 확장 오브젝트(트레이, 공유 라벨, 스티커, 커스텀)
+        items.push(
+          createBtn("\u{1F4AC} 라벨 설정...", async () => {
+            await promptStaticScreenTokenLabel(tokenId)
+          })
+        )
         const subEntries: Array<
           | { kind: "item"; label: string; onClick: () => Promise<void> }
           | { kind: "divider" }
@@ -749,5 +765,206 @@ async function promptOverlapPriority(validTokensInfo: Array<{ id: string; _type:
   } catch (err) {
     console.error("[MajorBattle] 다중 객체 겹침 우선도 설정 중 오류:", err)
     showToast("\u{2757} 겹침 우선도 설정 중 오류가 발생했습니다.")
+  }
+}
+
+function openLabelInputDialog(opts: {
+  title: string
+  description?: string
+  initialValue: string
+}): Promise<string | null> {
+  return new Promise((resolve) => {
+    const existing = document.getElementById("mbh-screen-label-dialog-backdrop")
+    if (existing) existing.remove()
+
+    const backdrop = document.createElement("div")
+    backdrop.id = "mbh-screen-label-dialog-backdrop"
+    Object.assign(backdrop.style, {
+      position: "fixed",
+      inset: "0",
+      zIndex: "21000",
+      background: "rgba(0, 0, 0, 0.58)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif'
+    })
+
+    const modal = document.createElement("div")
+    Object.assign(modal.style, {
+      width: "min(380px, calc(100vw - 32px))",
+      background: "#181b23",
+      border: "1px solid rgba(255, 255, 255, 0.14)",
+      borderRadius: "11px",
+      padding: "16px 18px",
+      boxShadow: "0 18px 48px rgba(0, 0, 0, 0.65)",
+      color: "#f8fafc",
+      display: "flex",
+      flexDirection: "column",
+      gap: "10px"
+    })
+
+    const titleEl = document.createElement("div")
+    titleEl.textContent = `\u{1F4AC} ${opts.title}`
+    Object.assign(titleEl.style, {
+      fontSize: "14px",
+      fontWeight: "700",
+      color: "#fde047"
+    })
+    modal.appendChild(titleEl)
+
+    if (opts.description) {
+      const descEl = document.createElement("div")
+      descEl.textContent = opts.description
+      Object.assign(descEl.style, {
+        fontSize: "11.5px",
+        color: "#94a3b8",
+        lineHeight: "1.4"
+      })
+      modal.appendChild(descEl)
+    }
+
+    const input = document.createElement("input")
+    input.type = "text"
+    input.value = opts.initialValue
+    input.placeholder = "표시할 한 줄 문구 입력 (비우면 라벨 제거)"
+    Object.assign(input.style, {
+      width: "100%",
+      boxSizing: "border-box",
+      padding: "8px 10px",
+      borderRadius: "7px",
+      border: "1px solid rgba(255, 255, 255, 0.18)",
+      background: "#0f172a",
+      color: "#f8fafc",
+      fontSize: "13px",
+      outline: "none"
+    })
+    modal.appendChild(input)
+
+    const footer = document.createElement("div")
+    Object.assign(footer.style, {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: "8px",
+      marginTop: "2px"
+    })
+
+    const makeDialogBtn = (label: string, variant: "ghost" | "secondary" | "primary") => {
+      const btn = document.createElement("button")
+      btn.type = "button"
+      btn.textContent = label
+      Object.assign(btn.style, {
+        padding: "6px 12px",
+        borderRadius: "6px",
+        fontSize: "12px",
+        fontWeight: "600",
+        cursor: "pointer",
+        border:
+          variant === "primary"
+            ? "1px solid #2563eb"
+            : "1px solid rgba(255, 255, 255, 0.14)",
+        background:
+          variant === "primary"
+            ? "#2563eb"
+            : variant === "secondary"
+              ? "rgba(255, 255, 255, 0.06)"
+              : "transparent",
+        color: variant === "ghost" ? "#fca5a5" : "#f8fafc"
+      })
+      return btn
+    }
+
+    let settled = false
+    const finish = (val: string | null) => {
+      if (settled) return
+      settled = true
+      window.removeEventListener("keydown", onKey, true)
+      backdrop.remove()
+      resolve(val)
+    }
+
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault()
+        ev.stopPropagation()
+        finish(null)
+      }
+    }
+    window.addEventListener("keydown", onKey, true)
+
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation()
+      if (ev.key === "Enter") {
+        ev.preventDefault()
+        finish(input.value)
+      }
+    })
+
+    const clearBtn = makeDialogBtn("비우기", "ghost")
+    clearBtn.addEventListener("click", () => finish(""))
+
+    const rightBtns = document.createElement("div")
+    Object.assign(rightBtns.style, { display: "flex", gap: "6px", marginLeft: "auto" })
+
+    const cancelBtn = makeDialogBtn("취소", "secondary")
+    cancelBtn.addEventListener("click", () => finish(null))
+
+    const applyBtn = makeDialogBtn("적용", "primary")
+    applyBtn.addEventListener("click", () => finish(input.value))
+
+    if (opts.initialValue) {
+      footer.appendChild(clearBtn)
+    }
+    rightBtns.appendChild(cancelBtn)
+    rightBtns.appendChild(applyBtn)
+    footer.appendChild(rightBtns)
+    modal.appendChild(footer)
+
+    modal.addEventListener("click", (ev) => ev.stopPropagation())
+    backdrop.addEventListener("click", () => finish(null))
+
+    backdrop.appendChild(modal)
+    document.body.appendChild(backdrop)
+    setTimeout(() => {
+      input.focus()
+      input.select()
+    }, 0)
+  })
+}
+
+async function promptStaticScreenTokenLabel(tokenId: string) {
+  try {
+    const raw = await ccf.tokens.getById(tokenId)
+    if (!raw || raw._type !== "roomItem") {
+      showToast("\u{2757} 스크린 패널 정보를 찾을 수 없습니다.")
+      return
+    }
+    const curText = typeof raw.ownerName === "string" ? raw.ownerName : ""
+    const nextInput = await openLabelInputDialog({
+      title: "스크린 패널 라벨 설정",
+      description: "스크린 패널 중앙에 표시할 고정 문구를 설정합니다.",
+      initialValue: curText
+    })
+    if (nextInput === null) return
+
+    const clean = sanitizeFloatingTextSingleLine(nextInput)
+    if (clean.length === 0) {
+      // 일반 스크린 패널에서 빈 값을 넣을 때는 ownerName: null만 적용하고 clickAction은 건드리지 않음
+      await ccf.tokens.patch(tokenId, { ownerName: null })
+      showToast("스크린 패널 라벨을 비웠습니다.")
+    } else {
+      const patchData: Record<string, any> = {
+        owner: null,
+        ownerName: clean
+      }
+      if (raw.closed === true) {
+        patchData.closed = false
+      }
+      await ccf.tokens.patch(tokenId, patchData)
+      showToast(`\u{1F4AC} '${clean}'`)
+    }
+  } catch (err: any) {
+    showToast(`\u{2757} 라벨 설정 실패: ${err?.message || "오류"}`)
   }
 }
