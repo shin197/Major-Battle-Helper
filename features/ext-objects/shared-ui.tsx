@@ -527,22 +527,27 @@ export function TagFilterBuilder({
     return Array.from(set)
   }, [availableTags, localExtraTags, clauses])
 
-  const toggleDraftTag = (tag: string) => {
+  const cycleDraftTag = (tag: string) => {
     if (disabled) return
     const norm = normalizeTagName(tag)
     if (!norm) return
     setDraftLiterals((prev) => {
-      const exists = prev.some((x) => x.tag === norm)
-      if (exists) return prev.filter((x) => x.tag !== norm)
-      return [...prev, { tag: norm, negated: false }]
+      const idx = prev.findIndex((x) => x.tag === norm)
+      if (idx === -1) {
+        return [...prev, { tag: norm, negated: false }]
+      }
+      if (!prev[idx].negated) {
+        return prev.map((x, i) => (i === idx ? { ...x, negated: true } : x))
+      }
+      return prev.filter((_, i) => i !== idx)
     })
   }
 
-  const toggleDraftNegated = (tag: string, negated: boolean) => {
+  const removeDraftTag = (tag: string) => {
     if (disabled) return
-    setDraftLiterals((prev) =>
-      prev.map((x) => (x.tag === tag ? { ...x, negated } : x))
-    )
+    const norm = normalizeTagName(tag)
+    if (!norm) return
+    setDraftLiterals((prev) => prev.filter((x) => x.tag !== norm))
   }
 
   const handleAddCustomTagsToDraft = () => {
@@ -688,28 +693,37 @@ export function TagFilterBuilder({
             minWidth: 0
           }}
         >
-          {/* 등록된/존재하는 태그 선택 풀 + 직접 입력 */}
+          {/* 등록된/존재하는 태그 선택 풀 + 직접 입력 (클릭 시 없음 → #태그 → NOT #태그 순환) */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
             {allPoolTags.map((tg) => {
-              const selected = draftLiterals.some((x) => x.tag === tg)
+              const draftLit = draftLiterals.find((x) => x.tag === tg)
+              const isIncluded = !!draftLit && !draftLit.negated
+              const isNegated = !!draftLit?.negated
               return (
                 <button
                   key={tg}
                   type="button"
-                  onClick={() => toggleDraftTag(tg)}
+                  onClick={() => cycleDraftTag(tg)}
                   style={{
                     padding: "2px 8px",
                     borderRadius: "999px",
                     fontSize: "11px",
+                    fontWeight: isIncluded || isNegated ? 600 : 400,
                     cursor: "pointer",
-                    background: selected ? "rgba(56,189,248,.24)" : "rgba(255,255,255,.05)",
-                    border: selected
-                      ? "1px solid rgba(56,189,248,.65)"
-                      : "1px solid rgba(255,255,255,.1)",
-                    color: selected ? "#bae6fd" : "#94a3b8"
+                    background: isNegated
+                      ? "rgba(239,68,68,.22)"
+                      : isIncluded
+                        ? "rgba(56,189,248,.24)"
+                        : "rgba(255,255,255,.05)",
+                    border: isNegated
+                      ? "1px solid rgba(248,113,113,.6)"
+                      : isIncluded
+                        ? "1px solid rgba(56,189,248,.65)"
+                        : "1px solid rgba(255,255,255,.1)",
+                    color: isNegated ? "#fecaca" : isIncluded ? "#bae6fd" : "#94a3b8"
                   }}
                 >
-                  {tg}
+                  {isNegated ? `NOT ${tg}` : tg}
                 </button>
               )
             })}
@@ -740,7 +754,7 @@ export function TagFilterBuilder({
             </div>
           </div>
 
-          {/* 선택된 태그들의 NOT 설정 및 AND 괄호 추가 버튼 */}
+          {/* 선택된 태그들의 AND 괄호 미리보기 및 추가 버튼 */}
           {draftLiterals.length > 0 && (
             <div
               style={{
@@ -780,29 +794,12 @@ export function TagFilterBuilder({
                         color: lit.negated ? "#fecaca" : "#e0f2fe"
                       }}
                     >
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "3px",
-                          cursor: "pointer",
-                          fontSize: "10.5px",
-                          color: lit.negated ? "#fca5a5" : "#94a3b8"
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={!!lit.negated}
-                          onChange={(e) => toggleDraftNegated(lit.tag, e.target.checked)}
-                        />
-                        <span>NOT</span>
-                      </label>
                       <span style={{ fontWeight: 700 }}>
-                        {lit.negated ? `!${lit.tag}` : lit.tag}
+                        {lit.negated ? `NOT ${lit.tag}` : lit.tag}
                       </span>
                       <button
                         type="button"
-                        onClick={() => toggleDraftTag(lit.tag)}
+                        onClick={() => removeDraftTag(lit.tag)}
                         style={{
                           background: "none",
                           border: "none",
