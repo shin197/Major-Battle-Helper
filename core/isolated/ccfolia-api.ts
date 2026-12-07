@@ -167,12 +167,16 @@ export const ccf = {
         targetType: "roomItem" | "roomMarker"
       }>("tokens.convertPanels", tokenIds, targetType),
     toggleInspector: () => ccfoliaRPC<void>("tokens.toggleInspector"),
-    setSelectedObjects: (objects: Array<{ selectType: string; id: string }>) =>
-      ccfoliaRPC<void>("tokens.setSelectedObjects", objects)
+    setSelectedObjects: (
+      objects: Array<{ selectType: string; id: string }>,
+      skipBulkSync?: boolean
+    ) => ccfoliaRPC<void>("tokens.setSelectedObjects", objects, skipBulkSync)
   },
   getAllTokens: () => ccfoliaRPC<any[]>("tokens.getAll"),
-  setSelectedObjects: (objects: Array<{ selectType: string; id: string }>) =>
-    ccfoliaRPC<void>("tokens.setSelectedObjects", objects),
+  setSelectedObjects: (
+    objects: Array<{ selectType: string; id: string }>,
+    skipBulkSync?: boolean
+  ) => ccfoliaRPC<void>("tokens.setSelectedObjects", objects, skipBulkSync),
   deleteSelectedObjectsWithUndo: () => ccfoliaRPC<boolean>("tokens.deleteSelectedObjectsWithUndo"),
   patchToken: (tokenId: string, updates: Record<string, any>) =>
     ccfoliaRPC<void>("tokens.patch", tokenId, updates),

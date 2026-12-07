@@ -41,8 +41,9 @@ const deselectPanel = (p: HTMLElement) => {
 
 const isEventInsideSelectionArea = (e: Event): boolean => {
   if (!(e.target instanceof Element)) return false
+  if (document.getElementById("mb-struct-picker-banner")) return false
   const isUI = e.target.closest(
-    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, #mb-struct-overlay, #mb-struct-picker-banner, input, textarea, button"
+    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, .MuiAppBar-root, header, #mb-struct-root, #mb-struct-overlay, #mb-struct-picker-banner, #mb-struct-header-btn, #mbh-screen-label-dialog-backdrop, input, textarea, button"
   )
   if (isUI) return false
   return true
@@ -70,6 +71,8 @@ const addGlobalStyle = () => {
   }
   [${SELECTED_ATTR}="true"][aria-disabled="true"],
   [${SELECTED_ATTR}="true"]:has([aria-disabled="true"]) { outline: 2px dashed #ff6a6a !important; outline-offset: 2px; }
+  /* 코코포리아 네이티브 선택 아웃라인(.movable img) 색상 오버라이드 (제거 시 outline: none !important;) */
+  #root .movable img { outline: none !important; }
 `
   document.head.appendChild(style)
 }
@@ -83,13 +86,69 @@ const intersects = (a: DOMRect, b: DOMRect) =>
   )
 
 /** =========================
- * 선택(휠 드래그) 박스
+ * 선택(휠 드래그 / 클릭) 상태
  * ========================= */
 let selecting = false
+let rectSelectPending = false
+let rectSelectMoved = false
+let rectPendingRoot: HTMLElement | null = null
+let rectPointerId: number | null = null
 let selectStart = { x: 0, y: 0 }
 let selectRectEl: HTMLDivElement | null = null
 let selectMode: SelectMode = "replace"
 const selected = new Set<HTMLElement>()
+
+let leftClickPending = false
+let leftClickMoved = false
+let leftClickRoot: HTMLElement | null = null
+let leftClickWasAlreadySelected = false
+let leftPointerId: number | null = null
+let isSpaceDown = false
+
+let blockingCtrlDrag = false
+let blockingCtrlTokenDragPending = false
+let ctrlPointerId: number | null = null
+let ctrlStart = { x: 0, y: 0 }
+
+const pruneDisconnectedSelected = () => {
+  for (const el of Array.from(selected)) {
+    if (!el.isConnected) selected.delete(el)
+  }
+}
+
+const matchesTargetId = (domId: string, targetIds: Set<string>): boolean => {
+  if (targetIds.has(domId)) return true
+  for (const tid of targetIds) {
+    if (domId.includes(tid) || tid.includes(domId)) return true
+  }
+  return false
+}
+
+const applyExternalSelection = (objects: Array<{ selectType?: string; id?: string }>) => {
+  pruneDisconnectedSelected()
+  const targetIds = new Set(
+    (Array.isArray(objects) ? objects : [])
+      .map((o) => (typeof o?.id === "string" ? o.id : ""))
+      .filter(Boolean)
+  )
+
+  for (const el of Array.from(selected)) {
+    const domId = findItemIdFromDom(el)
+    if (!domId || !matchesTargetId(domId, targetIds)) {
+      deselectPanel(el)
+    }
+  }
+
+  if (targetIds.size === 0) return
+
+  for (const panel of getPanels()) {
+    const domId = findItemIdFromDom(panel)
+    if (!domId) continue
+    if (matchesTargetId(domId, targetIds) && !selected.has(panel)) {
+      selectPanel(panel)
+    }
+  }
+}
 
 const ensureSelectRect = () => {
   if (!selectRectEl) {
@@ -142,7 +201,7 @@ const syncReduxSelection = async (excludeLocked = false) => {
       }
     }
 
-    await ccf.setSelectedObjects(objects)
+    await ccf.setSelectedObjects(objects, true)
   } catch (err) {
     console.warn("[BattleHelper] Redux 선택 동기화 실패:", err)
   }
@@ -432,95 +491,165 @@ const finishGroupDrag = async () => {
 /** =========================
  * 핸들러
  * ========================= */
+const resetPointerStates = () => {
+  rectSelectPending = false
+  rectSelectMoved = false
+  rectPendingRoot = null
+  rectPointerId = null
+  selecting = false
+  hideSelectRect()
+  selectMode = "replace"
+
+  leftClickPending = false
+  leftClickMoved = false
+  leftClickRoot = null
+  leftClickWasAlreadySelected = false
+  leftPointerId = null
+
+  blockingCtrlDrag = false
+  blockingCtrlTokenDragPending = false
+  ctrlPointerId = null
+}
+
 const onPointerDown = (e: PointerEvent) => {
   if (!e.isTrusted) return
 
   // ==================================================
-  // 1. 휠클릭 (가운데 버튼) 로직: 드래그 선택 & 개별 토큰 선택
+  // 1. 휠클릭 (가운데 버튼) 로직: 클릭 선택 & 사각형 드래그 선택
   // ==================================================
   if (e.button === 1) {
-    if (!isEventInsideSelectionArea(e)) return
+    // if (!isEventInsideSelectionArea(e)) return
     e.preventDefault()
+    pruneDisconnectedSelected()
 
     const root = getPanelRoot(e.target)
+    const mode: SelectMode = e.shiftKey ? "subtract" : e.ctrlKey ? "add" : "replace"
 
-    // A. 토큰 위에서 Ctrl 또는 Shift를 누르고 휠클릭을 한 경우 (개별 선택/해제)
-    if (root && (e.ctrlKey || e.shiftKey)) {
+    rectSelectPending = true
+    rectSelectMoved = false
+    rectPendingRoot = root
+    rectPointerId = e.pointerId
+    selectMode = mode
+    selectStart = { x: e.clientX, y: e.clientY }
+    return
+  }
+
+  // ==================================================
+  // 2. Ctrl + 좌클릭/드래그 차단 (토큰 위 Ctrl+클릭은 alt-click.ts에 양보, 빈 공간 및 드래그는 원천 차단)
+  // ==================================================
+  if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (!isEventInsideSelectionArea(e)) return
+    const root = getPanelRoot(e.target)
+    ctrlPointerId = e.pointerId
+    ctrlStart = { x: e.clientX, y: e.clientY }
+
+    if (!root) {
+      blockingCtrlDrag = true
+      blockingCtrlTokenDragPending = false
+      suppressNextClick = true
+      e.preventDefault()
       e.stopImmediatePropagation()
       e.stopPropagation()
-
-      if (!groupDragging && !selecting) {
-        if (e.shiftKey) {
-          // Shift + 휠클릭: 선택에서 무조건 제외
-          if (selected.has(root)) deselectPanel(root)
-        } else if (e.ctrlKey) {
-          // Ctrl + 휠클릭: 선택/해제 토글 (기존 동작)
-          if (selected.has(root)) deselectPanel(root)
-          else selectPanel(root)
-        }
-        suppressNextClick = true
-        void syncReduxSelection()
-      }
-      return
+    } else {
+      blockingCtrlDrag = false
+      blockingCtrlTokenDragPending = true
     }
-
-    // B. 빈 공간에서 휠클릭 한 경우 (기존의 사각형 드래그 선택)
-    startRectSelection(
-      e,
-      e.shiftKey ? "subtract" : e.ctrlKey ? "add" : "replace"
-    )
     return
   }
 
   // ==================================================
-  // 2. Ctrl + 좌클릭 로직 (새로운 액션을 위해 비워둠!)
+  // 3. 일반 좌클릭 로직 (수정키 없음): 단일 선택 / 그룹 드래그 / 빈 공간 해제
   // ==================================================
-  if (e.button === 0 && e.ctrlKey) {
+  if (e.button === 0 && !e.altKey && !e.shiftKey && !e.metaKey && !isSpaceDown) {
     if (!isEventInsideSelectionArea(e)) return
-    // 기존의 토큰 선택 로직은 위쪽(휠클릭)으로 이사갔습니다.
-    // ✨ 여기에 질문자님이 원하시는 "새로운 액션 바인딩"을 마음껏 구현하시면 됩니다!
-
-    // 예:
-    // console.log("Ctrl + 좌클릭 발동!");
-    // doSomethingNew();
-
-    return
-  }
-
-  // ==================================================
-  // 3. 기본 좌클릭 로직: 그룹 드래그 시작 또는 선택 초기화
-  // ==================================================
-  if (e.button === 0) {
-    // 💡 컨텍스트 메뉴나 UI 요소(버튼, 입력창 등)를 클릭한 경우 선택 해제를 방지합니다.
-    if (!isEventInsideSelectionArea(e)) return
+    pruneDisconnectedSelected()
 
     const root = getPanelRoot(e.target)
-    if (root && selected.has(root) && selected.size > 0) {
-      // 드래그가 시작될 수 있으므로 잠긴 토큰 임시 제외 (네이티브 드래그 고스트 방지)
-      void syncReduxSelection(true)
+    if (root) {
+      const wasAlreadySelected = selected.has(root)
+      leftClickPending = true
+      leftClickMoved = false
+      leftClickRoot = root
+      leftClickWasAlreadySelected = wasAlreadySelected
+      leftPointerId = e.pointerId
+      dragStart = { x: e.clientX, y: e.clientY }
 
-      const leaderId =
-        findItemIdFromDom(e.target as HTMLElement) || findItemIdFromDom(root)
-      if (leaderId) {
-        beginGroupDrag(root, leaderId, e.clientX, e.clientY)
+      if (wasAlreadySelected && selected.size > 1) {
+        // 이미 다중 선택된 그룹의 일원을 잡은 경우 -> 그룹 드래그 준비 (잠긴 토큰 임시 제외)
+        void syncReduxSelection(true)
+
+        const leaderId =
+          findItemIdFromDom(e.target as HTMLElement) || findItemIdFromDom(root)
+        if (leaderId) {
+          beginGroupDrag(root, leaderId, e.clientX, e.clientY)
+        } else {
+          console.warn(
+            "[API Drag] ❌ 클릭한 요소에서 ID를 찾지 못했습니다.",
+            e.target
+          )
+        }
       } else {
-        console.warn(
-          "[API Drag] ❌ 클릭한 요소에서 ID를 찾지 못했습니다.",
-          e.target
-        )
+        // 미선택 토큰이거나 단독 선택 토큰 -> 즉시 이 토큰만 점선 테두리 선택
+        if (!wasAlreadySelected) {
+          selected.forEach((el) => {
+            el.setAttribute(SELECTED_ATTR, "false")
+          })
+          selected.clear()
+          selectPanel(root)
+        }
+        lockedTokensExcluded = isPanelLocked(root)
       }
     } else if (!selecting) {
-      if (!root) clearSelection(true)
+      if (selected.size > 0) clearSelection(true)
     }
   }
 }
 
 const onPointerMove = (e: PointerEvent) => {
   if (!e.isTrusted) return
+
+  if (
+    (blockingCtrlDrag || blockingCtrlTokenDragPending) &&
+    (ctrlPointerId === null || e.pointerId === ctrlPointerId)
+  ) {
+    if (!blockingCtrlDrag) {
+      if (Math.hypot(e.clientX - ctrlStart.x, e.clientY - ctrlStart.y) >= DRAG_THRESHOLD) {
+        blockingCtrlDrag = true
+        blockingCtrlTokenDragPending = false
+        suppressNextClick = true
+      }
+    }
+    if (blockingCtrlDrag) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      e.stopPropagation()
+      return
+    }
+  }
+
+  if (rectSelectPending && (rectPointerId === null || e.pointerId === rectPointerId)) {
+    if (!rectSelectMoved) {
+      if (Math.hypot(e.clientX - selectStart.x, e.clientY - selectStart.y) < DRAG_THRESHOLD) {
+        return
+      }
+      rectSelectMoved = true
+      startRectSelection({ clientX: selectStart.x, clientY: selectStart.y } as PointerEvent, selectMode)
+    }
+    updateRectSelection(e)
+    return
+  }
+
   if (selecting) {
     updateRectSelection(e)
     return
   }
+
+  if (leftClickPending && (leftPointerId === null || e.pointerId === leftPointerId)) {
+    if (!leftClickMoved && Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) >= DRAG_THRESHOLD) {
+      leftClickMoved = true
+    }
+  }
+
   if (groupDragging) {
     if (
       Math.abs(e.clientX - dragStart.x) < DRAG_THRESHOLD &&
@@ -533,13 +662,88 @@ const onPointerMove = (e: PointerEvent) => {
 
 const onPointerUp = (e: PointerEvent) => {
   if (!e.isTrusted) return
-  if (e.button === 1 && selecting) {
-    endRectSelection()
+
+  if (
+    e.button === 0 &&
+    (blockingCtrlDrag || blockingCtrlTokenDragPending) &&
+    (ctrlPointerId === null || e.pointerId === ctrlPointerId)
+  ) {
+    const wasBlocked = blockingCtrlDrag
+    blockingCtrlDrag = false
+    blockingCtrlTokenDragPending = false
+    ctrlPointerId = null
+    if (wasBlocked) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      e.stopPropagation()
+      return
+    }
+  }
+
+  if (e.button === 1 && (rectSelectPending || selecting)) {
+    const moved = rectSelectMoved
+    const root = rectPendingRoot
+    const mode = selectMode
+
+    rectSelectPending = false
+    rectSelectMoved = false
+    rectPendingRoot = null
+    rectPointerId = null
+
+    if (moved) {
+      endRectSelection()
+    } else {
+      selecting = false
+      hideSelectRect()
+      selectMode = "replace"
+
+      if (root) {
+        if (mode === "subtract") {
+          if (selected.has(root)) deselectPanel(root)
+        } else if (mode === "add") {
+          if (selected.has(root)) deselectPanel(root)
+          else selectPanel(root)
+        } else {
+          selected.forEach((el) => {
+            if (el !== root) el.setAttribute(SELECTED_ATTR, "false")
+          })
+          selected.clear()
+          selectPanel(root)
+        }
+        suppressNextClick = true
+        void syncReduxSelection()
+      } else if (mode === "replace" && selected.size > 0) {
+        clearSelection(true)
+      }
+    }
     return
   }
-  
-  // 마우스에서 손을 떼면 잠시 제외했던 잠긴 토큰들을 다시 Redux에 동기화
-  if (lockedTokensExcluded) {
+
+  if (e.button === 0 && leftClickPending) {
+    const moved = leftClickMoved
+    const root = leftClickRoot
+    const wasAlreadySelected = leftClickWasAlreadySelected
+
+    leftClickPending = false
+    leftClickMoved = false
+    leftClickRoot = null
+    leftClickWasAlreadySelected = false
+    leftPointerId = null
+
+    if (!moved && root && wasAlreadySelected && selected.size > 1) {
+      // 다중 선택 중 하나를 드래그 없이 단순 좌클릭 -> 해당 토큰만 단독 선택으로 전환
+      selected.forEach((el) => {
+        if (el !== root) el.setAttribute(SELECTED_ATTR, "false")
+      })
+      selected.clear()
+      selectPanel(root)
+      void syncReduxSelection(false)
+    } else if (lockedTokensExcluded || root) {
+      // 잠긴 토큰 포함 해제 복원 또는 좌클릭/드래그 완료 후 Redux 동기화
+      void syncReduxSelection(false)
+    }
+  } else if (lockedTokensExcluded) {
+    // 마우스에서 손을 떼면 잠시 제외했던 잠긴 토큰들을 다시 Redux에 동기화
     void syncReduxSelection(false)
   }
 
@@ -548,9 +752,15 @@ const onPointerUp = (e: PointerEvent) => {
 
 const onMouseDown = (e: MouseEvent) => {
   if (!e.isTrusted) return
+  if (!isEventInsideSelectionArea(e)) return
   if (e.button === 1) {
-    if (!isEventInsideSelectionArea(e)) return
     e.preventDefault()
+    return
+  }
+  if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.altKey) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    e.stopPropagation()
   }
 }
 
@@ -566,9 +776,17 @@ const onClickCapture = (e: MouseEvent) => {
 const onKeyDown = (e: KeyboardEvent) => {
   if (!e.isTrusted) return
 
+  if (e.code === "Space") {
+    const active = document.activeElement as HTMLElement | null
+    const tag = active?.tagName?.toLowerCase()
+    if (tag !== "input" && tag !== "textarea" && !active?.isContentEditable) {
+      isSpaceDown = true
+    }
+  }
+
   // 1. ESC 키: 선택 취소 및 드래그 취소 (기존 로직 유지)
   if (e.key === "Escape") {
-    if (selecting) endRectSelection()
+    resetPointerStates()
     if (groupDragging) {
       clearGhosts()
       groupDragging = false
@@ -900,24 +1118,24 @@ const onKeyDown = (e: KeyboardEvent) => {
 
     if (tokensToCopy.length > 0) {
       e.preventDefault()
-      ;(async () => {
-        const tokenDatas = []
-        for (const el of tokensToCopy) {
-          const domId = findItemIdFromDom(el)
-          if (!domId) continue
+        ; (async () => {
+          const tokenDatas = []
+          for (const el of tokensToCopy) {
+            const domId = findItemIdFromDom(el)
+            if (!domId) continue
 
-          const tokenData = await fetchTokenData(domId)
-          if (!tokenData) continue
+            const tokenData = await fetchTokenData(domId)
+            if (!tokenData) continue
 
-          tokenDatas.push(tokenData)
-        }
-        await buildAndCopyBundle(tokenDatas)
-      })()
+            tokenDatas.push(tokenData)
+          }
+          await buildAndCopyBundle(tokenDatas)
+        })()
       return
     }
 
     // 다중 선택(휠 드래그)이 비어있고, 코코포리아 기본 선택에 캐릭터가 잡혀 있는 경우 단일/기본 선택 캐릭터 복사 지원
-    ;(async () => {
+    ; (async () => {
       try {
         const state = await ccf.getReduxState()
         const selectedObjects = state?.app?.state?.selectedObjects || []
@@ -939,14 +1157,43 @@ const onKeyDown = (e: KeyboardEvent) => {
   }
 }
 
+const onKeyUp = (e: KeyboardEvent) => {
+  if (e.code === "Space") {
+    isSpaceDown = false
+  }
+}
+
+const onPointerCancel = () => {
+  resetPointerStates()
+  if (groupDragging) {
+    clearGhosts()
+    groupDragging = false
+    dragLeader = null
+  }
+}
+
+const onWindowBlur = () => {
+  isSpaceDown = false
+  onPointerCancel()
+}
+
+const onSyncBulkSelection = (e: Event) => {
+  const detail = (e as CustomEvent<{ objects?: Array<{ selectType?: string; id?: string }> }>).detail
+  applyExternalSelection(detail?.objects || [])
+}
+
 // 💡 contents/ 껍데기에서 이 함수를 호출하여 기능을 켭니다!
 export function initBulkDrag() {
   addGlobalStyle()
+  window.addEventListener("mbh:sync-bulk-selection", onSyncBulkSelection)
   window.addEventListener("pointerdown", onPointerDown, true)
   window.addEventListener("pointermove", onPointerMove, true)
   window.addEventListener("pointerup", onPointerUp, true)
+  window.addEventListener("pointercancel", onPointerCancel, true)
   window.addEventListener("mousedown", onMouseDown, true)
   window.addEventListener("keydown", onKeyDown, true)
+  window.addEventListener("keyup", onKeyUp, true)
+  window.addEventListener("blur", onWindowBlur)
   window.addEventListener("click", onClickCapture, true)
   // console.log("[API Drag] 스크립트 연결 완료 (aria-roledescription 모드)")
 }

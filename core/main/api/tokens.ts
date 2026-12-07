@@ -43,7 +43,10 @@ function pickChangedFields(existing: any, updates: Record<string, any>): Record<
 let lastHoveredTokenId: string | null = null
 
 export const tokens = {
-  setSelectedObjects: (objects: Array<{ selectType: string; id: string }>) => {
+  setSelectedObjects: (
+    objects: Array<{ selectType: string; id: string }>,
+    skipBulkSync = false
+  ) => {
     const { store, appActions } = getServices()
     if (!appActions || typeof appActions.appStateMutate !== "function") {
       console.warn("[BattleHelper] appStateMutate를 찾을 수 없어 Redux 동기화를 건너뜁니다.")
@@ -55,6 +58,14 @@ export const tokens = {
         state.selectedObjects = objects
       })
     )
+
+    if (!skipBulkSync) {
+      window.dispatchEvent(
+        new CustomEvent("mbh:sync-bulk-selection", {
+          detail: { objects }
+        })
+      )
+    }
   },
 
   deleteSelectedObjectsWithUndo: async () => {
