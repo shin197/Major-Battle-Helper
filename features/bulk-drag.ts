@@ -43,7 +43,7 @@ const isEventInsideSelectionArea = (e: Event): boolean => {
   if (!(e.target instanceof Element)) return false
   if (document.getElementById("mb-struct-picker-banner")) return false
   const isUI = e.target.closest(
-    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, .MuiAppBar-root, header, #mb-struct-root, #mb-struct-overlay, #mb-struct-picker-banner, #mb-struct-header-btn, #mbh-screen-label-dialog-backdrop, input, textarea, button"
+    ".MuiDialog-root, .MuiPopover-root, .MuiMenu-root, .MuiDrawer-root, .MuiAppBar-root, header, #mb-struct-root, #mb-struct-overlay, #mb-struct-picker-banner, #mb-struct-header-btn, #mbh-screen-label-dialog-backdrop, #mbh-rotate-step-btn, #mbh-rotate-step-menu, #mbh-angle-dialog-backdrop, input, textarea, button"
   )
   if (isUI) return false
   return true

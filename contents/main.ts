@@ -3,6 +3,7 @@ import type { PlasmoCSConfig } from "plasmo"
 import { initTokenAltClick } from "~features/alt-click"
 import { initBulkDrag } from "~features/bulk-drag"
 import { initPingSystem } from "~features/ping" // 👈 임포트 추가
+import { initTokenRotate } from "~features/token-rotate"
 import {
   loadMainFeatures,
   type FeatureDefinition
@@ -25,6 +26,7 @@ const mainFeatures: FeatureDefinition[] = [
     defaultEnabled: true
   },
   { id: "bulk-drag", name: "다중 드래그", init: initBulkDrag },
+  { id: "bulk-drag", name: "토큰 회전 세부 조정", init: initTokenRotate },
   {
     id: "alt-click",
     name: "화면 핑 시스템",

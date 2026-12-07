@@ -72,7 +72,7 @@ async function handleModeCommand(
 
     if (sub === "sync") {
       const res = await syncCurrentScoreboard()
-      showToast(`🔄 전광판 동기화 완료: [${res.currentMode.name}] ${res.characterName}`)
+      showToast(`\u{1F4D0} 전광판 동기화 완료: [${res.currentMode.name}] ${res.characterName}`)
       return
     }
 
