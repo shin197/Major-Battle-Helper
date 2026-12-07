@@ -8,9 +8,9 @@ import {
   ALL_TOKEN_TYPES,
   collectAvailableTagsPool,
   ContainerLayoutEditor,
-  DeleteObjectFooterCard,
   formatContainerLayoutSummary,
   hasAnyLayoutConfig,
+  SingleTokenHeaderBar,
   type SpecializedObjectEditorProps,
   TagFilterBuilder,
   TOKEN_TYPE_COLORS,
@@ -166,152 +166,58 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 }}>
-      {/* 헤더: 트레이 이름 + 즉시 정렬 + 템플릿 저장 */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr auto auto",
-          gap: "8px",
-          alignItems: "end"
-        }}
-      >
-        <div>
-          <label
-            style={{
-              display: "block",
-              fontSize: "11.5px",
-              color: "#94a3b8",
-              marginBottom: "4px"
-            }}
-          >
-            트레이 이름
-          </label>
-          <input
-            className="mb-st-input"
-            style={{ width: "100%" }}
-            value={struct.name}
-            onChange={(e) =>
-              onUpdateDraft((s) => ({
-                ...s,
-                name: e.target.value,
-                updatedAt: Date.now()
-              }))
-            }
-          />
-        </div>
-
-        <button
-          type="button"
-          className="mb-st-btn mb-st-btn-primary"
-          disabled={!livePanelToken || isArranging}
-          onClick={() => void onArrangeContainer(panelField, 0)}
-        >
-          {isArranging ? "정렬 중..." : "\u{2728} 내부 토큰 정렬"}
-        </button>
-
-        <button
-          type="button"
-          className="mb-st-btn mb-st-btn-pick"
-          disabled={isSaving || !panelRef}
-          onClick={() => void onSaveAsTemplate()}
-        >
-          {"\u{1F4E6}"} 템플릿 저장
-        </button>
-      </div>
-
-      {/* 귀속된 기준 패널 (변경 불가, 읽기 전용) */}
-      <div className="mb-st-card" style={{ gap: "8px" }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "8px"
-          }}
-        >
-          <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
-            기준 패널
-          </span>
-
-          {livePanelToken && livePanelToken.visible !== false && (
-            <button
-              type="button"
-              className="mb-st-btn"
-              style={{ padding: "4px 9px", fontSize: "11.5px" }}
-              onClick={() => void onBulkManipulate([livePanelToken], "select", true)}
-            >
-              {"\u{1F3AF}"} 보드에서 선택
-            </button>
-          )}
-        </div>
-
-        {panelRef ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              padding: "8px 10px",
-              borderRadius: "8px",
-              background: "rgba(15,23,42,.55)",
-              border: livePanelToken
-                ? "1px solid rgba(52,211,153,.3)"
-                : "1px solid rgba(245,158,11,.35)",
-              minWidth: 0
-            }}
-          >
-            {livePanelToken?.imageUrl || panelRef.lastImageUrl ? (
-              <img
-                className="mb-st-thumb"
-                src={livePanelToken?.imageUrl || panelRef.lastImageUrl}
-                alt=""
-              />
-            ) : (
-              <div className="mb-st-thumb" />
+      {/* 통합 상단 바: 기준 패널 + 이름 편집(펜 아이콘) + 정렬/선택/템플릿/해제 */}
+      <SingleTokenHeaderBar
+        struct={struct}
+        liveToken={livePanelToken}
+        tokenRef={panelRef}
+        metaText={
+          livePanelToken
+            ? `좌표 (${Math.round(livePanelToken.x)}, ${Math.round(livePanelToken.y)}) · 크기 ${livePanelToken.width}×${livePanelToken.height}칸`
+            : panelRef
+              ? "장면 외 / 숨김"
+              : "기준 패널 정보 없음"
+        }
+        extraBadges={
+          <>
+            {angleInfo && angleInfo.quantized !== 0 && (
+              <span className="mb-st-badge" style={{ color: "#93c5fd" }}>
+                회전 {angleInfo.quantized}°
+              </span>
             )}
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                <span
-                  style={{
-                    fontWeight: 700,
-                    fontSize: "13px",
-                    color: "#f8fafc",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap"
-                  }}
-                >
-                  {livePanelToken ? tokenDisplayName(livePanelToken) : panelRef.lastLabel || panelRef.tokenId}
-                </span>
-                <span
-                  className="mb-st-badge"
-                  style={{
-                    color: TOKEN_TYPE_COLORS[livePanelToken?.type || panelRef.tokenType || "roomItem"]
-                  }}
-                >
-                  {TOKEN_TYPE_LABELS[livePanelToken?.type || panelRef.tokenType || "roomItem"]}
-                </span>
-                {angleInfo && angleInfo.quantized !== 0 && (
-                  <span className="mb-st-badge" style={{ color: "#93c5fd" }}>
-                    회전 {angleInfo.quantized}°
-                  </span>
-                )}
-                {!livePanelToken && (
-                  <span className="mb-st-badge mb-st-badge-warn">장면 외 / 숨김</span>
-                )}
-              </div>
-              {livePanelToken && (
-                <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
-                  좌표 ({Math.round(livePanelToken.x)}, {Math.round(livePanelToken.y)}) · 크기{" "}
-                  {livePanelToken.width}×{livePanelToken.height}칸
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div style={{ fontSize: "12px", color: "#94a3b8" }}>기준 패널 정보 없음</div>
-        )}
-      </div>
+            {panelRef && !livePanelToken && (
+              <span className="mb-st-badge mb-st-badge-warn">장면 외 / 숨김</span>
+            )}
+          </>
+        }
+        isSaving={isSaving}
+        extraActions={
+          <button
+            type="button"
+            className="mb-st-btn mb-st-btn-primary"
+            style={{ padding: "5px 9px", fontSize: "11.5px" }}
+            disabled={!livePanelToken || isArranging}
+            title="트레이 내부 토큰을 지금 정렬합니다."
+            onClick={() => void onArrangeContainer(panelField, 0)}
+          >
+            {isArranging ? "정렬 중..." : "\u{2728} 정렬"}
+          </button>
+        }
+        onRename={(nextName) =>
+          onUpdateDraft((s) => ({
+            ...s,
+            name: nextName,
+            updatedAt: Date.now()
+          }))
+        }
+        onSelectToken={
+          livePanelToken && livePanelToken.visible !== false
+            ? () => void onBulkManipulate([livePanelToken], "select", true)
+            : undefined
+        }
+        onSaveAsTemplate={() => void onSaveAsTemplate()}
+        onUnlink={() => void onDeleteObject("unlink_only")}
+      />
 
       {/* 스냅 설정 & 허용 토큰 종류 & 태그 필터 */}
       <div className="mb-st-card" style={{ gap: "10px" }}>
@@ -622,12 +528,6 @@ export function ContainerEditorPanel(props: SpecializedObjectEditorProps) {
         </div>
       )}
 
-      {/* 연결 해제 */}
-      <DeleteObjectFooterCard
-        objectLabel="트레이"
-        isSaving={isSaving}
-        onUnlinkOnly={() => onDeleteObject("unlink_only")}
-      />
     </div>
   )
 }

@@ -6,11 +6,8 @@ import { showToast } from "~utils/isolated/toast"
 import type { BoardStructPartRef, BoardToken } from "~utils/types"
 
 import {
-  DeleteObjectFooterCard,
-  type SpecializedObjectEditorProps,
-  TOKEN_TYPE_COLORS,
-  TOKEN_TYPE_LABELS,
-  tokenDisplayName
+  SingleTokenHeaderBar,
+  type SpecializedObjectEditorProps
 } from "./shared-ui"
 
 function extractFirstRef(val: any): BoardStructPartRef | null {
@@ -97,50 +94,34 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 }}>
-      {/* 헤더: 이름 + 보드 선택 + 템플릿 저장 */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr auto",
-          gap: "8px",
-          alignItems: "end"
-        }}
-      >
-        <div>
-          <label
-            style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
-          >
-            라벨 이름
-          </label>
-          <input
-            className="mb-st-input"
-            style={{ width: "100%" }}
-            value={struct.name}
-            onChange={(e) =>
-              onUpdateDraft((s) => ({ ...s, name: e.target.value, updatedAt: Date.now() }))
-            }
-          />
-        </div>
-        <div style={{ display: "flex", gap: "6px" }}>
-          {livePanel && (
-            <button
-              type="button"
-              className="mb-st-btn"
-              onClick={() => void onBulkManipulate([livePanel], "select", true)}
-            >
-              {"\u{1F3AF}"} 보드에서 선택
-            </button>
-          )}
-          <button
-            type="button"
-            className="mb-st-btn mb-st-btn-pick"
-            disabled={isSaving}
-            onClick={() => void onSaveAsTemplate()}
-          >
-            {"\u{1F4E6}"} 템플릿 저장
-          </button>
-        </div>
-      </div>
+      {/* 통합 상단 바: 기준 토큰 + 이름 편집(펜 아이콘) + 선택/템플릿/해제 */}
+      <SingleTokenHeaderBar
+        struct={struct}
+        liveToken={livePanel}
+        tokenRef={panelRef}
+        fallbackTokenType="roomItem"
+        metaText={
+          livePanel
+            ? `좌표 (${Math.round(livePanel.x)}, ${Math.round(livePanel.y)}) · 크기 ${livePanel.width}×${livePanel.height}칸`
+            : panelRef
+              ? "장면 외 / 숨김"
+              : "기준 토큰 정보 없음"
+        }
+        extraBadges={
+          panelRef && !livePanel ? (
+            <span className="mb-st-badge mb-st-badge-warn">장면 외 / 숨김</span>
+          ) : undefined
+        }
+        isSaving={isSaving}
+        onRename={(nextName) =>
+          onUpdateDraft((s) => ({ ...s, name: nextName, updatedAt: Date.now() }))
+        }
+        onSelectToken={
+          livePanel ? () => void onBulkManipulate([livePanel], "select", true) : undefined
+        }
+        onSaveAsTemplate={() => void onSaveAsTemplate()}
+        onUnlink={() => void onDeleteObject("unlink_only")}
+      />
 
       {/* 라벨 문구 입력 카드 */}
       <div className="mb-st-card" style={{ borderColor: "rgba(253,224,71,.35)", gap: "8px" }}>
@@ -186,75 +167,6 @@ export function FloatingTextEditorPanel(props: SpecializedObjectEditorProps) {
         </div>
       </div>
 
-      {/* 귀속된 기준 스크린 토큰 (변경 불가, 읽기 전용) */}
-      <div className="mb-st-card" style={{ gap: "8px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
-            기준 토큰
-          </span>
-          <span
-            className="mb-st-badge"
-            style={{
-              color: TOKEN_TYPE_COLORS.roomItem,
-              background: `${TOKEN_TYPE_COLORS.roomItem}18`,
-              border: `1px solid ${TOKEN_TYPE_COLORS.roomItem}44`
-            }}
-          >
-            {TOKEN_TYPE_LABELS.roomItem}
-          </span>
-        </div>
-
-        {panelRef ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "9px",
-              padding: "8px 10px",
-              borderRadius: "8px",
-              background: "rgba(15,23,42,.55)",
-              border: "1px solid rgba(255,255,255,.08)",
-              minWidth: 0
-            }}
-          >
-            {(livePanel?.imageUrl || panelRef.lastImageUrl) && (
-              <img
-                className="mb-st-thumb"
-                src={livePanel?.imageUrl || panelRef.lastImageUrl}
-                alt=""
-              />
-            )}
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 700,
-                  color: "#f8fafc",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap"
-                }}
-              >
-                {livePanel ? tokenDisplayName(livePanel) : panelRef.lastLabel || panelRef.tokenId}
-              </div>
-              <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                {livePanel
-                  ? `좌표 (${Math.round(livePanel.x)}, ${Math.round(livePanel.y)}) · 크기 ${livePanel.width}×${livePanel.height}칸`
-                  : "장면 외 / 숨김"}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ fontSize: "12px", color: "#94a3b8" }}>기준 토큰 정보 없음</div>
-        )}
-      </div>
-
-      {/* 연결 해제 */}
-      <DeleteObjectFooterCard
-        objectLabel="라벨"
-        isSaving={isSaving}
-        onUnlinkOnly={() => onDeleteObject("unlink_only")}
-      />
     </div>
   )
 }

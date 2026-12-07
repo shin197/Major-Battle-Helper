@@ -1490,7 +1490,7 @@ function StructManagerApp() {
   }
 
   // 저장 헬퍼 (시나리오 텍스트 #MBH_STRUCTS에 기록 + 구조체→직접 소속 파츠 단방향 태그 동기화)
-  const persistStore = async (nextData: BoardStructStoreData, toastMsg?: string) => {
+  const persistStore = async (nextData: BoardStructStoreData, toastMsg?: string): Promise<boolean> => {
     setIsSaving(true)
     try {
       const prevSnapshot = savedStoreRef.current
@@ -1547,12 +1547,15 @@ function StructManagerApp() {
         }
       }
 
-      savedStoreRef.current = JSON.parse(JSON.stringify(nextData))
-      await refreshFromBoard(nextData)
+      const clonedSaved: BoardStructStoreData = JSON.parse(JSON.stringify(nextData))
+      savedStoreRef.current = clonedSaved
+      await refreshFromBoard(clonedSaved)
       if (toastMsg) showToast(toastMsg)
+      return true
     } catch (err: any) {
       console.error("[MBH Structs] 저장 실패:", err)
       showToast(`\u{2757} 저장 실패: ${err?.message || "알 수 없는 오류"}`)
+      return false
     } finally {
       setIsSaving(false)
     }
@@ -1746,6 +1749,30 @@ function StructManagerApp() {
     return JSON.stringify(savedStoreRef.current) !== JSON.stringify(storeData)
   }, [storeData])
 
+  const handleApplyAndClose = async () => {
+    if (isSaving) return
+    if (hasUnsavedChanges) {
+      const ok = await persistStore(
+        storeData,
+        "\u{2705} 확장 오브젝트 및 태그 설정이 적용되었습니다."
+      )
+      if (!ok) return
+    }
+    setIsOpen(false)
+  }
+
+  const handleRequestCloseModal = async () => {
+    if (isSaving) return
+    if (viewMode === "manager" && hasUnsavedChanges) {
+      const ok = await persistStore(
+        storeData,
+        "\u{2705} 변경사항이 시나리오 텍스트에 저장되었습니다."
+      )
+      if (!ok) return
+    }
+    setIsOpen(false)
+  }
+
   const handleTransferAndBindTokens = (
     structId: string,
     fieldKey: string,
@@ -1837,8 +1864,8 @@ function StructManagerApp() {
 
     const confirmMsg =
       mode === "delete_tokens"
-        ? `'${target.name}' 오브젝트와 소속된 보드 토큰들을 모두 삭제하시겠습니까?\n(삭제된 보드 토큰은 되돌리기 어렵습니다.)`
-        : `'${target.name}' 오브젝트 연결을 해제하시겠습니까?\n(보드 위의 토큰들은 삭제되지 않고 그대로 유지됩니다.)`
+        ? `오브젝트와 소속된 보드 토큰들을 모두 삭제하시겠습니까?\n(삭제된 보드 토큰은 되돌리기 어렵습니다.)`
+        : `오브젝트 등록을 해제하시겠습니까?\n(보드 위의 토큰들은 삭제되지 않고 그대로 유지됩니다.)`
 
     if (!confirm(confirmMsg)) return
 
@@ -1854,11 +1881,11 @@ function StructManagerApp() {
           `\u{1F5D1}\u{FE0F} '${target.name}' 및 소속 보드 토큰 ${res.deletedTokenCount}개를 삭제했습니다.`
         )
       } else {
-        showToast(`\u{1F513} '${target.name}' 연결을 해제했습니다.`)
+        showToast(`\u{26D3}\u{FE0F}\u{200D}\u{1F4A5} '${target.name}' 등록을 해제했습니다.`)
       }
     } catch (err: any) {
-      console.error("[MBH ExtObj] 삭제 실패:", err)
-      showToast(`\u{2757} 삭제 실패: ${err?.message || "알 수 없는 오류"}`)
+      console.error("[MBH ExtObj] 해제 실패:", err)
+      showToast(`\u{2757} 해제 실패: ${err?.message || "알 수 없는 오류"}`)
     } finally {
       setIsSaving(false)
     }
@@ -3232,7 +3259,9 @@ function StructManagerApp() {
       <div
         id="mb-struct-overlay"
         style={{ display: pickerTarget || isImagePicking ? "none" : "flex" }}
-        onClick={(e) => e.target === e.currentTarget && setIsOpen(false)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) void handleRequestCloseModal()
+        }}
       >
         <div id="mb-struct-dialog">
           {/* Header */}
@@ -3288,7 +3317,7 @@ function StructManagerApp() {
               )}
             </div>
 
-            <button className="mb-st-close" onClick={() => setIsOpen(false)} title="닫기">
+            <button className="mb-st-close" onClick={() => void handleRequestCloseModal()} title="닫기">
               ×
             </button>
           </div>
@@ -3997,11 +4026,11 @@ function StructManagerApp() {
                                 color: "#fde68a",
                                 borderColor: "rgba(251,191,36,.35)"
                               }}
-                              title="보드 토큰은 남기고 오브젝트 연결 해제"
+                              title="보드 토큰은 남기고 확장 오브젝트 등록 해제"
                               disabled={isSaving}
                               onClick={() => void handleDeleteExtensionObject(st.id, "unlink_only")}
                             >
-                              해제
+                              {"\u{26D3}\u{FE0F}\u{200D}\u{1F4A5}"}해제
                             </button>
                           </div>
                         </div>
@@ -4058,41 +4087,6 @@ function StructManagerApp() {
               </div>
 
               <div className="mb-st-main">
-                {hasUnsavedChanges && !isCreatingExtObject && (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "10px",
-                      padding: "8px 12px",
-                      borderRadius: "8px",
-                      background: "rgba(250,204,21,.1)",
-                      border: "1px solid rgba(250,204,21,.4)",
-                      fontSize: "12px",
-                      color: "#fef08a"
-                    }}
-                  >
-                    <span>
-                      {"\u{26A0}\u{FE0F}"} <b>저장되지 않은 변경사항</b>이 있습니다. 보드 동기화에 반영하려면 저장해주세요.
-                    </span>
-                    <button
-                      type="button"
-                      className="mb-st-btn mb-st-btn-primary"
-                      style={{ padding: "4px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
-                      disabled={isSaving}
-                      onClick={() =>
-                        void persistStore(
-                          storeData,
-                          "\u{2705} 확장 오브젝트 설정이 저장되었습니다."
-                        )
-                      }
-                    >
-                      {isSaving ? "저장 중..." : "\u{1F4BE} 지금 저장"}
-                    </button>
-                  </div>
-                )}
-
                 {isCreatingExtObject ? (
                   <CreateObjectCatalog
                     preselectedTokens={creatorPreselectedTokens}
@@ -4192,89 +4186,74 @@ function StructManagerApp() {
                     <>
                       <div
                         style={{
-                          display: "grid",
-                          gridTemplateColumns: "1fr 1fr auto",
-                          gap: "10px",
-                          alignItems: "end"
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                          minWidth: 0
                         }}
                       >
-                        <div>
-                          <label
-                            style={{
-                              display: "block",
-                              fontSize: "12px",
-                              color: "#94a3b8",
-                              marginBottom: "5px"
-                            }}
-                          >
-                            오브젝트 이름
-                          </label>
-                          <input
-                            className="mb-st-input"
-                            style={{ width: "100%" }}
-                            value={selectedStruct.name}
-                            onChange={(e) =>
-                              updateStructDraft(selectedStruct.id, (s) => ({
+                        <input
+                          className="mb-st-input"
+                          style={{ flex: "1 1 160px", minWidth: 0 }}
+                          placeholder="오브젝트 이름"
+                          value={selectedStruct.name}
+                          onChange={(e) =>
+                            updateStructDraft(selectedStruct.id, (s) => ({
+                              ...s,
+                              name: e.target.value,
+                              updatedAt: Date.now()
+                            }))
+                          }
+                        />
+                        <select
+                          className="mb-st-select"
+                          style={{ flex: "1 1 140px", minWidth: 0 }}
+                          value={selectedStruct.schemaId}
+                          onChange={(e) => {
+                            const nextSc = storeData.schemas.find((x) => x.id === e.target.value)
+                            updateStructDraft(
+                              selectedStruct.id,
+                              (s) => ({
                                 ...s,
-                                name: e.target.value,
+                                schemaId: e.target.value,
+                                kind: nextSc?.builtinKind || "custom",
                                 updatedAt: Date.now()
-                              }))
-                            }
-                          />
-                        </div>
-                        <div>
-                          <label
-                            style={{
-                              display: "block",
-                              fontSize: "12px",
-                              color: "#94a3b8",
-                              marginBottom: "5px"
-                            }}
-                          >
-                            커스텀 스키마
-                          </label>
-                          <select
-                            className="mb-st-select"
-                            style={{ width: "100%" }}
-                            value={selectedStruct.schemaId}
-                            onChange={(e) => {
-                              const nextSc = storeData.schemas.find((x) => x.id === e.target.value)
-                              updateStructDraft(
-                                selectedStruct.id,
-                                (s) => ({
-                                  ...s,
-                                  schemaId: e.target.value,
-                                  kind: nextSc?.builtinKind || "custom",
-                                  updatedAt: Date.now()
-                                }),
-                                true
-                              )
-                            }}
-                          >
-                            {customSchemasOnly.map((sc) => (
-                              <option key={sc.id} value={sc.id}>
-                                {sc.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              }),
+                              true
+                            )
+                          }}
+                        >
+                          {customSchemasOnly.map((sc) => (
+                            <option key={sc.id} value={sc.id}>
+                              {sc.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
                           <button
                             className="mb-st-btn mb-st-btn-pick"
+                            style={{ padding: "6px 10px", fontSize: "12px" }}
                             disabled={isSaving}
                             onClick={() => void handleSaveStructAsTemplate(selectedStruct)}
                           >
-                            {"\u{1F4E6}"} 템플릿 저장
+                            {"\u{1F4E6}"} 템플릿
                           </button>
                           <button
                             className="mb-st-btn"
-                            style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
+                            style={{
+                              padding: "6px 10px",
+                              fontSize: "12px",
+                              borderColor: "rgba(251,191,36,.4)",
+                              color: "#fde68a"
+                            }}
                             disabled={isSaving}
+                            title="보드 토큰은 남기고 구조체 등록을 해제합니다."
                             onClick={() =>
                               void handleDeleteExtensionObject(selectedStruct.id, "unlink_only")
                             }
                           >
-                            {"\u{1F513}"} 연결 해제
+                            {"\u{26D3}\u{FE0F}\u{200D}\u{1F4A5}"}해제
                           </button>
                         </div>
                       </div>
@@ -4460,7 +4439,7 @@ function StructManagerApp() {
                           const targetFilterLabel =
                             targetType === "struct" && field.targetSchemaId
                               ? storeData.schemas.find((s) => s.id === field.targetSchemaId)?.name ||
-                                null
+                              null
                               : null
 
                           return (
@@ -7063,35 +7042,13 @@ function StructManagerApp() {
                   </button>
                 </>
               ) : (
-                <>
-                  <button className="mb-st-btn" onClick={() => refreshFromBoard()}>
-                    새로고침
-                  </button>
-                  <button
-                    className="mb-st-btn mb-st-btn-primary"
-                    style={
-                      hasUnsavedChanges
-                        ? {
-                          boxShadow: "0 0 0 2px rgba(250,204,21,.55)",
-                          borderColor: "#facc15"
-                        }
-                        : undefined
-                    }
-                    disabled={isSaving}
-                    onClick={() =>
-                      persistStore(
-                        storeData,
-                        "\u{2705} 확장 오브젝트 및 태그 설정이 시나리오 텍스트(#MBH_STRUCTS)에 저장되었습니다."
-                      )
-                    }
-                  >
-                    {isSaving
-                      ? "저장 중..."
-                      : hasUnsavedChanges
-                        ? "\u{1F4BE} 변경사항 저장 (미저장)"
-                        : "시나리오 텍스트에 저장"}
-                  </button>
-                </>
+                <button
+                  className="mb-st-btn mb-st-btn-primary"
+                  disabled={isSaving}
+                  onClick={() => void handleApplyAndClose()}
+                >
+                  {isSaving ? "적용 중..." : "적용"}
+                </button>
               )}
             </div>
           </div>

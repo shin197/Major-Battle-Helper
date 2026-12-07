@@ -5,13 +5,13 @@ import { showToast } from "~utils/isolated/toast"
 import type { BoardStructPartRef, BoardToken } from "~utils/types"
 
 import {
-  DeleteObjectFooterCard,
   shortTokenOptionLabel,
   type SpecializedObjectEditorProps,
   StructTagsCard,
   TOKEN_TYPE_COLORS,
   TOKEN_TYPE_LABELS,
-  tokenDisplayName
+  tokenDisplayName,
+  UNLINK_BTN_LABEL
 } from "./shared-ui"
 
 function extractRefs(val: any): BoardStructPartRef[] {
@@ -108,53 +108,44 @@ export function GroupEditorPanel(props: SpecializedObjectEditorProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 }}>
-      {/* 헤더: 그룹 이름 + 연동 이동 + 템플릿 저장 */}
+      {/* 상단 바: 그룹 이름 + 연동 이동 + 템플릿 + 해제 */}
       <div
         style={{
-          display: "grid",
-          gridTemplateColumns: "1fr auto auto",
+          display: "flex",
+          alignItems: "center",
           gap: "8px",
-          alignItems: "end"
+          flexWrap: "wrap",
+          minWidth: 0
         }}
       >
-        <div>
-          <label
-            style={{
-              display: "block",
-              fontSize: "11.5px",
-              color: "#94a3b8",
-              marginBottom: "4px"
-            }}
-          >
-            그룹 이름
-          </label>
-          <input
-            className="mb-st-input"
-            style={{ width: "100%" }}
-            value={struct.name}
-            onChange={(e) =>
-              onUpdateDraft((s) => ({
-                ...s,
-                name: e.target.value,
-                updatedAt: Date.now()
-              }))
-            }
-          />
-        </div>
+        <input
+          className="mb-st-input"
+          style={{ flex: "1 1 160px", minWidth: 0 }}
+          placeholder="그룹 이름"
+          value={struct.name}
+          onChange={(e) =>
+            onUpdateDraft((s) => ({
+              ...s,
+              name: e.target.value,
+              updatedAt: Date.now()
+            }))
+          }
+        />
 
         <label
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: "6px",
-            padding: "7px 10px",
+            padding: "6px 10px",
             borderRadius: "7px",
             fontSize: "12px",
             cursor: "pointer",
             background: struct.syncMovement ? "rgba(52,211,153,.12)" : "rgba(255,255,255,.03)",
             border: struct.syncMovement
               ? "1px solid rgba(52,211,153,.4)"
-              : "1px solid rgba(255,255,255,.1)"
+              : "1px solid rgba(255,255,255,.1)",
+            flexShrink: 0
           }}
         >
           <input
@@ -174,10 +165,28 @@ export function GroupEditorPanel(props: SpecializedObjectEditorProps) {
         <button
           type="button"
           className="mb-st-btn mb-st-btn-pick"
+          style={{ padding: "6px 10px", fontSize: "12px" }}
           disabled={isSaving || refs.length < 2}
+          title="현재 그룹 구성을 템플릿으로 저장"
           onClick={() => void onSaveAsTemplate()}
         >
-          {"\u{1F4E6}"} 템플릿 저장
+          {"\u{1F4E6}"} 템플릿
+        </button>
+
+        <button
+          type="button"
+          className="mb-st-btn"
+          style={{
+            padding: "6px 10px",
+            fontSize: "12px",
+            borderColor: "rgba(251,191,36,.4)",
+            color: "#fde68a"
+          }}
+          disabled={isSaving}
+          title="보드 토큰은 남기고 그룹 등록을 해제합니다."
+          onClick={() => void onDeleteObject("unlink_only")}
+        >
+          {UNLINK_BTN_LABEL}
         </button>
       </div>
 
@@ -397,12 +406,6 @@ export function GroupEditorPanel(props: SpecializedObjectEditorProps) {
         onRemoveTag={onRemoveStructTag}
       />
 
-      {/* 연결 해제 */}
-      <DeleteObjectFooterCard
-        objectLabel="그룹"
-        isSaving={isSaving}
-        onUnlinkOnly={() => onDeleteObject("unlink_only")}
-      />
     </div>
   )
 }

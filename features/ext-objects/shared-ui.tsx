@@ -9,6 +9,7 @@ import {
 } from "~utils/tag-utils"
 import type {
   BoardStructInstance,
+  BoardStructPartRef,
   BoardStructSchema,
   BoardStructStoreData,
   BoardToken,
@@ -429,6 +430,8 @@ export function StructTagsCard({
   )
 }
 
+export const UNLINK_BTN_LABEL = "\u{26D3}\u{FE0F}\u{200D}\u{1F4A5}해제"
+
 export interface DeleteObjectFooterCardProps {
   objectLabel: string
   tokenCount?: number
@@ -454,11 +457,224 @@ export function DeleteObjectFooterCard({
         type="button"
         className="mb-st-btn"
         style={{ borderColor: "rgba(251,191,36,.4)", color: "#fde68a" }}
+        title={`보드 토큰은 남기고 ${objectLabel} 등록을 해제합니다.`}
         disabled={isSaving}
         onClick={() => void onUnlinkOnly()}
       >
-        {"\u{1F513}"} {objectLabel} 연결 해제
+        {UNLINK_BTN_LABEL}
       </button>
+    </div>
+  )
+}
+
+export interface SingleTokenHeaderBarProps {
+  struct: BoardStructInstance
+  liveToken: BoardToken | null
+  tokenRef: BoardStructPartRef | null
+  fallbackTokenType?: BoardTokenType
+  metaText?: string
+  extraBadges?: React.ReactNode
+  isSaving: boolean
+  extraActions?: React.ReactNode
+  onRename: (nextName: string) => void
+  onSelectToken?: () => void
+  onSaveAsTemplate: () => void
+  onUnlink: () => void
+}
+
+export function SingleTokenHeaderBar({
+  struct,
+  liveToken,
+  tokenRef,
+  fallbackTokenType = "roomItem",
+  metaText,
+  extraBadges,
+  isSaving,
+  extraActions,
+  onRename,
+  onSelectToken,
+  onSaveAsTemplate,
+  onUnlink
+}: SingleTokenHeaderBarProps) {
+  const [isEditingName, setIsEditingName] = React.useState(false)
+
+  React.useEffect(() => {
+    setIsEditingName(false)
+  }, [struct.id])
+
+  const effectiveType: BoardTokenType =
+    liveToken?.type || tokenRef?.tokenType || fallbackTokenType
+  const thumbUrl = liveToken?.imageUrl || tokenRef?.lastImageUrl
+  const primaryTitle = liveToken
+    ? tokenDisplayName(liveToken)
+    : tokenRef?.lastLabel || struct.name || tokenRef?.tokenId || "기준 토큰"
+
+  return (
+    <div
+      className="mb-st-card"
+      style={{
+        padding: "10px 12px",
+        gap: "8px"
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "10px",
+          flexWrap: "wrap",
+          minWidth: 0
+        }}
+      >
+        {/* 좌측: 기준 토큰 썸네일 + 이름(펜 아이콘 인라인 편집) + 메타 */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            minWidth: 0,
+            flex: "1 1 220px"
+          }}
+        >
+          {thumbUrl ? (
+            <img className="mb-st-thumb" src={thumbUrl} alt="" />
+          ) : (
+            <div className="mb-st-thumb" />
+          )}
+
+          <div style={{ minWidth: 0, flex: 1 }}>
+            {isEditingName ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                <input
+                  className="mb-st-input"
+                  style={{ flex: 1, fontSize: "12.5px", padding: "3px 8px" }}
+                  autoFocus
+                  value={struct.name}
+                  placeholder="오브젝트 이름"
+                  onChange={(e) => onRename(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "Escape") {
+                      e.preventDefault()
+                      setIsEditingName(false)
+                    }
+                  }}
+                  onBlur={() => setIsEditingName(false)}
+                />
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  flexWrap: "wrap",
+                  minWidth: 0
+                }}
+              >
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: "13px",
+                    color: "#f8fafc",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    maxWidth: "240px"
+                  }}
+                  title={primaryTitle}
+                >
+                  {primaryTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingName(true)}
+                  title={`오브젝트 이름 편집 (현재: ${struct.name})`}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "#94a3b8",
+                    cursor: "pointer",
+                    padding: "1px 3px",
+                    fontSize: "12px",
+                    lineHeight: 1,
+                    borderRadius: "4px",
+                    flexShrink: 0
+                  }}
+                >
+                  {"\u{270F}\u{FE0F}"}
+                </button>
+                <span
+                  className="mb-st-badge"
+                  style={{
+                    color: TOKEN_TYPE_COLORS[effectiveType],
+                    background: `${TOKEN_TYPE_COLORS[effectiveType]}18`,
+                    border: `1px solid ${TOKEN_TYPE_COLORS[effectiveType]}44`
+                  }}
+                >
+                  {TOKEN_TYPE_LABELS[effectiveType]}
+                </span>
+                {extraBadges}
+              </div>
+            )}
+
+            {metaText && (
+              <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
+                {metaText}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 우측: 빠른 액션 + 해제 */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+            flexShrink: 0,
+            flexWrap: "wrap"
+          }}
+        >
+          {extraActions}
+          {liveToken && onSelectToken && (
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{ padding: "5px 9px", fontSize: "11.5px" }}
+              title="보드에서 기준 토큰 선택"
+              onClick={onSelectToken}
+            >
+              {"\u{1F3AF}"} 선택
+            </button>
+          )}
+          <button
+            type="button"
+            className="mb-st-btn mb-st-btn-pick"
+            style={{ padding: "5px 9px", fontSize: "11.5px" }}
+            disabled={isSaving || !tokenRef}
+            title="현재 설정을 템플릿으로 저장"
+            onClick={onSaveAsTemplate}
+          >
+            {"\u{1F4E6}"} 템플릿
+          </button>
+          <button
+            type="button"
+            className="mb-st-btn"
+            style={{
+              padding: "5px 9px",
+              fontSize: "11.5px",
+              borderColor: "rgba(251,191,36,.4)",
+              color: "#fde68a"
+            }}
+            disabled={isSaving}
+            title="보드 토큰은 남기고 확장 오브젝트 등록을 해제합니다."
+            onClick={onUnlink}
+          >
+            {UNLINK_BTN_LABEL}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

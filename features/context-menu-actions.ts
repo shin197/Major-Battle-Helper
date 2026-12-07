@@ -584,21 +584,21 @@ async function injectContextMenuItems(paper: HTMLElement) {
         items.push(
           createBtn(
             isCustomKind
-              ? { prefix: "\u{1F513} '", name: customRawName, suffix: "' 연결 해제" }
-              : `\u{1F513} ${meta.shortLabel} 연결 해제`,
+              ? { prefix: "\u{26D3}\u{FE0F}\u{200D}\u{1F4A5} '", name: customRawName, suffix: "' 해제" }
+              : `\u{26D3}\u{FE0F}\u{200D}\u{1F4A5} ${meta.shortLabel} 해제`,
             async () => {
               if (
                 !confirm(
-                  `${fullTargetLabel} 연결을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
+                  `${fullTargetLabel} 등록을 해제하시겠습니까?\n(보드 위의 토큰은 그대로 남습니다.)`
                 )
               ) {
                 return
               }
               try {
                 await ccf.structs.deleteStructWithMode(primary.structId, "unlink_only")
-                showToast(`\u{1F513} ${fullTargetLabel} 연결을 해제했습니다.`)
+                showToast(`\u{26D3}\u{FE0F}\u{200D}\u{1F4A5} ${fullTargetLabel} 등록을 해제했습니다.`)
               } catch (err: any) {
-                showToast(`\u{2757} 연결 해제 실패: ${err?.message || "오류"}`)
+                showToast(`\u{2757} 해제 실패: ${err?.message || "오류"}`)
               }
             })
         )

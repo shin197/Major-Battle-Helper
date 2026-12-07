@@ -7,8 +7,8 @@ import type { BoardStructPartRef, BoardToken, OverlayExtConfig } from "~utils/ty
 
 import {
   collectAvailableTagsPool,
-  DeleteObjectFooterCard,
   shortTokenOptionLabel,
+  SingleTokenHeaderBar,
   type SpecializedObjectEditorProps,
   TagFilterBuilder,
   TOKEN_TYPE_COLORS,
@@ -170,115 +170,34 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 }}>
-      {/* 헤더: 이름 + 빠른 액션 */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr auto",
-          gap: "8px",
-          alignItems: "end"
-        }}
-      >
-        <div>
-          <label
-            style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}
-          >
-            스티커 이름
-          </label>
-          <input
-            className="mb-st-input"
-            style={{ width: "100%" }}
-            value={struct.name}
-            onChange={(e) =>
-              onUpdateDraft((s) => ({ ...s, name: e.target.value, updatedAt: Date.now() }))
-            }
-          />
-        </div>
-        <div style={{ display: "flex", gap: "6px" }}>
-          {liveSticker && (
-            <button
-              type="button"
-              className="mb-st-btn"
-              onClick={() => void onBulkManipulate([liveSticker], "select", true)}
-            >
-              {"\u{1F3AF}"} 보드에서 선택
-            </button>
-          )}
-          <button
-            type="button"
-            className="mb-st-btn mb-st-btn-pick"
-            disabled={isSaving}
-            onClick={() => void onSaveAsTemplate()}
-          >
-            {"\u{1F4E6}"} 템플릿 저장
-          </button>
-        </div>
-      </div>
-
-      {/* 귀속된 스티커 본체 토큰 (변경 불가, 읽기 전용) */}
-      <div className="mb-st-card" style={{ gap: "8px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#e2e8f0" }}>
-            스티커 본체
-          </span>
-          <span
-            className="mb-st-badge"
-            style={{
-              color: TOKEN_TYPE_COLORS[stickerType],
-              background: `${TOKEN_TYPE_COLORS[stickerType]}18`,
-              border: `1px solid ${TOKEN_TYPE_COLORS[stickerType]}44`
-            }}
-          >
-            {TOKEN_TYPE_LABELS[stickerType]}
-          </span>
-        </div>
-
-        {stickerRef ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "9px",
-              padding: "8px 10px",
-              borderRadius: "8px",
-              background: "rgba(15,23,42,.55)",
-              border: "1px solid rgba(255,255,255,.08)",
-              minWidth: 0
-            }}
-          >
-            {(liveSticker?.imageUrl || stickerRef.lastImageUrl) && (
-              <img
-                className="mb-st-thumb"
-                src={liveSticker?.imageUrl || stickerRef.lastImageUrl}
-                alt=""
-              />
-            )}
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 700,
-                  color: "#f8fafc",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap"
-                }}
-              >
-                {liveSticker
-                  ? tokenDisplayName(liveSticker)
-                  : stickerRef.lastLabel || stickerRef.tokenId}
-              </div>
-              <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                {liveSticker
-                  ? `좌표 (${Math.round(liveSticker.x * 100) / 100}, ${Math.round(liveSticker.y * 100) / 100}) · 크기 ${liveSticker.width}×${liveSticker.height}칸`
-                  : "장면 외 / 숨김"}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ fontSize: "12px", color: "#94a3b8" }}>본체 토큰 정보 없음</div>
-        )}
-      </div>
+      {/* 통합 상단 바: 스티커 본체 + 이름 편집(펜 아이콘) + 선택/템플릿/해제 */}
+      <SingleTokenHeaderBar
+        struct={struct}
+        liveToken={liveSticker}
+        tokenRef={stickerRef}
+        fallbackTokenType={stickerType}
+        metaText={
+          liveSticker
+            ? `좌표 (${Math.round(liveSticker.x * 100) / 100}, ${Math.round(liveSticker.y * 100) / 100}) · 크기 ${liveSticker.width}×${liveSticker.height}칸`
+            : stickerRef
+              ? "장면 외 / 숨김"
+              : "본체 토큰 정보 없음"
+        }
+        extraBadges={
+          stickerRef && !liveSticker ? (
+            <span className="mb-st-badge mb-st-badge-warn">장면 외 / 숨김</span>
+          ) : undefined
+        }
+        isSaving={isSaving}
+        onRename={(nextName) =>
+          onUpdateDraft((s) => ({ ...s, name: nextName, updatedAt: Date.now() }))
+        }
+        onSelectToken={
+          liveSticker ? () => void onBulkManipulate([liveSticker], "select", true) : undefined
+        }
+        onSaveAsTemplate={() => void onSaveAsTemplate()}
+        onUnlink={() => void onDeleteObject("unlink_only")}
+      />
 
       {/* 부착 타겟 상태 & 오프셋 옵션 */}
       <div
@@ -522,12 +441,6 @@ export function OverlayEditorPanel(props: SpecializedObjectEditorProps) {
         </label>
       </div>
 
-      {/* 연결 해제 */}
-      <DeleteObjectFooterCard
-        objectLabel="스티커"
-        isSaving={isSaving}
-        onUnlinkOnly={() => onDeleteObject("unlink_only")}
-      />
     </div>
   )
 }
