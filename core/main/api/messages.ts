@@ -671,6 +671,15 @@ function _tagMessageItems() {
       item.setAttribute("data-msg-id", msg.id || msg._id || "")
       item.setAttribute("data-msg-from", msg.from || msg.name || "")
       item.setAttribute("data-msg-type", msg.type || "text")
+      const tsMeta = msg.extend?.topSecret
+      if (tsMeta) {
+        item.setAttribute(
+          "data-msg-top-secret",
+          tsMeta.revealed ? "revealed" : "sealed"
+        )
+      } else {
+        item.removeAttribute("data-msg-top-secret")
+      }
     }
 
     // 내 UID 마킹 (isolated world에서 접근 가능하도록)
@@ -680,6 +689,15 @@ function _tagMessageItems() {
       document.documentElement.getAttribute("data-mb-my-uid") !== myUid
     ) {
       document.documentElement.setAttribute("data-mb-my-uid", myUid)
+    }
+
+    const currentRoomId = state.app?.state?.roomId
+    const roomOwner = currentRoomId
+      ? state.entities?.rooms?.entities?.[currentRoomId]?.owner
+      : null
+    const isGmAttr = myUid && roomOwner && myUid === roomOwner ? "true" : "false"
+    if (document.documentElement.getAttribute("data-mb-is-gm") !== isGmAttr) {
+      document.documentElement.setAttribute("data-mb-is-gm", isGmAttr)
     }
 
     document.dispatchEvent(new CustomEvent("mb-tags-applied"))

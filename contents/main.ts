@@ -10,6 +10,7 @@ import {
 } from "~utils/feature-manager"
 
 import { initCoreEngine } from "../core/main/bridge"
+import { initTopSecretDice } from "../core/main/top-secret"
 import { initStructGroupMovement } from "../core/main/struct-sync"
 
 export const config: PlasmoCSConfig = {
@@ -24,6 +25,11 @@ const mainFeatures: FeatureDefinition[] = [
     name: "코어 엔진",
     init: initCoreEngine,
     defaultEnabled: true
+  },
+  {
+    id: "chat-input",
+    name: "탑 시크릿 다이스",
+    init: initTopSecretDice
   },
   { id: "bulk-drag", name: "다중 드래그", init: initBulkDrag },
   { id: "bulk-drag", name: "토큰 회전 세부 조정", init: initTokenRotate },

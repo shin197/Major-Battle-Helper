@@ -58,6 +58,7 @@ export function getServices() {
   const deckActions = resolveDeckActions(req) // 👈 덱(Deck) 액션 탈취
   const diceActions = resolveDiceActions(req) // 👈 주사위(Dice) 액션 탈취
   const noteActions = resolveNoteActions(req) // 👈 룸 노트(RoomNote) 액션 탈취
+  const diceBotApi = resolveDiceBotApi(req) // 👈 다이스봇(BCDice) API 탈취
 
   const state = store.getState()
   const roomId = state.app?.state?.roomId
@@ -78,6 +79,7 @@ export function getServices() {
     deckActions,
     diceActions,
     noteActions,
+    diceBotApi,
     roomId,
     rc
   }
@@ -362,14 +364,14 @@ function resolveRoomActions(req: any) {
 function pickRoomActions(mod: any) {
   if (!mod || typeof mod !== "object") return null
 
-  if (typeof mod.addRoomMarker === "function") return mod
+  if (typeof mod.addRoomMarker === "function" || typeof mod.addRoomMessageGroup === "function") return mod
 
   // 난독화된 경우 내부 문자열로 탐색
   for (const key of Object.keys(mod)) {
     const val = mod[key]
     if (typeof val === "function") {
       const fnStr = val.toString()
-      if (fnStr.includes("updateRoomMarker")) return mod
+      if (fnStr.includes("updateRoomMarker") || fnStr.includes("messageGroups")) return mod
     }
   }
   return null
@@ -554,5 +556,88 @@ function pickDiceActions(mod: any) {
       }
     }
   }
+  return null
+}
+
+export interface DiceBotApiExports {
+  sendDiceBotCommand: (system: string | null, command: string) => Promise<any>
+  getDiceBotCommandPattern?: ((system: string) => Promise<RegExp | null>) | null
+}
+
+function resolveDiceBotApi(req: any): DiceBotApiExports | null {
+  window.__CCFOLIA_MOD_CACHE__ ??= {}
+
+  const cachedId = window.__CCFOLIA_MOD_CACHE__.diceBotApiId
+  if (cachedId != null) {
+    try {
+      const mod = req(cachedId)
+      const picked = pickDiceBotApi(mod)
+      if (picked) return picked
+    } catch { }
+  }
+
+  // 1. 알려진 ID(10841) 먼저 시도
+  try {
+    const mod = req(10841)
+    const picked = pickDiceBotApi(mod)
+    if (picked) {
+      window.__CCFOLIA_MOD_CACHE__.diceBotApiId = 10841
+      return picked
+    }
+  } catch { }
+
+  // 2. 동적 탐색 (Fallback)
+  const modId = findModuleIdByExportShape(req, (mod) => !!pickDiceBotApi(mod))
+  if (modId != null) {
+    window.__CCFOLIA_MOD_CACHE__.diceBotApiId = modId
+    return pickDiceBotApi(req(modId))
+  }
+
+  return null
+}
+
+function pickDiceBotApi(mod: any): DiceBotApiExports | null {
+  if (!mod || typeof mod !== "object") return null
+
+  if (typeof mod.sendDiceBotCommand === "function") {
+    return {
+      sendDiceBotCommand: mod.sendDiceBotCommand,
+      getDiceBotCommandPattern:
+        typeof mod.getDiceBotCommandPattern === "function"
+          ? mod.getDiceBotCommandPattern
+          : null
+    }
+  }
+
+  let sendFn: DiceBotApiExports["sendDiceBotCommand"] | null = null
+  let patternFn: DiceBotApiExports["getDiceBotCommandPattern"] = null
+
+  for (const key of Object.keys(mod)) {
+    const val = mod[key]
+    if (typeof val !== "function") continue
+    const fnStr = val.toString()
+
+    if (
+      !sendFn &&
+      (fnStr.includes("getDiceBotCommandPattern") ||
+        (fnStr.includes(".test(") && fnStr.includes("system") && fnStr.includes("command")))
+    ) {
+      sendFn = val
+    } else if (
+      !patternFn &&
+      (fnStr.includes("diceBotCommand") ||
+        (fnStr.includes("new RegExp") && fnStr.includes("system")))
+    ) {
+      patternFn = val
+    }
+  }
+
+  if (sendFn) {
+    return {
+      sendDiceBotCommand: sendFn,
+      getDiceBotCommandPattern: patternFn
+    }
+  }
+
   return null
 }

@@ -437,6 +437,7 @@ declare global {
       deckActionsId?: number
       diceActionsId?: number
       noteActionsId?: number
+      diceBotApiId?: number
     }
   }
 }

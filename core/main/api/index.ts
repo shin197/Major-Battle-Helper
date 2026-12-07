@@ -12,6 +12,7 @@ import { room } from "./room"
 import { ai } from "./ai"
 import { notes } from "./notes"
 import { structs } from "./structs"
+import { topSecret } from "../top-secret"
 
 export const buildAPI = () => {
   return {
@@ -22,6 +23,7 @@ export const buildAPI = () => {
     ai,
     notes,
     structs,
+    topSecret,
     getReduxState: () => {
       const { store } = getServices()
       return store.getState()

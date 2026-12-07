@@ -282,6 +282,26 @@ export const ccf = {
       ccfoliaRPC<string | null>("notes.upsertRoomNote", name, text, options)
   },
 
+  // ccf.topSecret
+  topSecret: {
+    peek: (messageId: string) =>
+      ccfoliaRPC<{
+        ok: boolean
+        charName?: string
+        command?: string
+        roll?: any
+        error?: string
+      }>("topSecret.peek", messageId),
+    reveal: (messageId: string) =>
+      ccfoliaRPC<{
+        ok: boolean
+        charName?: string
+        command?: string
+        roll?: any
+        error?: string
+      }>("topSecret.reveal", messageId)
+  },
+
   // ccf.structs
   structs: {
     getNormalizedTokens: (includeHidden?: boolean) => ccfoliaRPC<BoardToken[]>("structs.getNormalizedTokens", includeHidden),

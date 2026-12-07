@@ -2,6 +2,7 @@
 import type { PlasmoCSConfig } from "plasmo"
 
 import { initChatInputBox } from "~features/chat-input-box"
+import { initTopSecretUi } from "~features/top-secret-ui"
 import { initCustomClipboard } from "~features/clipboard-paste"
 import { initImageMagnifier } from "~features/magnifier"
 import { initSlotShortcuts } from "~features/slot-shortcut"
@@ -49,6 +50,7 @@ const isolatedFeatures: FeatureDefinition[] = [
   },
   { id: "slot-shortcuts", name: "슬롯 단축키", init: initSlotShortcuts },
   { id: "chat-input", name: "채팅 입력창", init: initChatInputBox },
+  { id: "chat-input", name: "탑 시크릿 다이스 UI", init: initTopSecretUi },
   { id: "log-pager", name: "채팅 로그 페이저", init: initChatLogPager },
   { id: "clipboard", name: "커스텀 클립보드", init: initCustomClipboard },
   { id: "mouse-tracker", name: "마우스 추적기", init: initMouseTracker },
