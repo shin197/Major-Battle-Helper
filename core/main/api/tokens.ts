@@ -4,6 +4,33 @@ import { generateRandomId } from "~utils/utils"
 
 import { getServices } from "../hijack"
 
+function isSameFieldValue(a: any, b: any): boolean {
+  if (a === b) return true
+  if (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6) return true
+  if (a != null && b != null && typeof a === "object" && typeof b === "object") {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b)
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+function pickChangedFields(existing: any, updates: Record<string, any>): Record<string, any> | null {
+  if (!existing) return updates
+  const diff: Record<string, any> = {}
+  let count = 0
+  for (const [k, v] of Object.entries(updates)) {
+    if (v === undefined || k === "_type") continue
+    if (!isSameFieldValue(existing[k], v)) {
+      diff[k] = v
+      count++
+    }
+  }
+  return count > 0 ? diff : null
+}
+
 let lastHoveredTokenId: string | null = null
 
 export const tokens = {
@@ -129,8 +156,11 @@ export const tokens = {
     const target = tokens.getById(tokenId)
     if (!target) throw new Error(`토큰 '${tokenId}'를 찾을 수 없습니다.`)
 
+    const changed = pickChangedFields(target, updates)
+    if (!changed) return
+
     const type = target._type
-    const payload = { ...updates, updatedAt: Date.now() }
+    const payload = { ...changed, updatedAt: Date.now() }
 
     // 타입에 따라 Firestore 저장 경로 분기
     if (type === "roomMarker") {
@@ -170,12 +200,28 @@ export const tokens = {
         "writeBatch 함수를 찾을 수 없습니다. (hijack.ts 확인 필요)"
       )
 
+    if (!updates || updates.length === 0) return
+
+    const meaningfulUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+    for (const item of updates) {
+      const existing = tokens.getById(item.id)
+      const changed = pickChangedFields(existing, item.data)
+      if (changed) {
+        meaningfulUpdates.push({
+          id: item.id,
+          _type: existing?._type || item._type,
+          data: changed
+        })
+      }
+    }
+    if (meaningfulUpdates.length === 0) return
+
     // 1. 빈 상자(Batch)를 만듭니다.
     const batch = writeBatch(db)
     const roomRef = doc(collection(db, "rooms"), roomId)
 
-    // 2. 상자에 업데이트할 토큰들을 차곡차곡 담습니다.
-    updates.forEach(({ id, _type, data }) => {
+    // 2. 실제로 값이 달라진 토큰들만 상자에 담습니다.
+    meaningfulUpdates.forEach(({ id, _type, data }) => {
       const payload = { ...data, updatedAt: Date.now() }
 
       if (_type === "roomMarker") {
@@ -196,7 +242,7 @@ export const tokens = {
       }
     })
 
-    // 3. 꽉 찬 상자를 서버로 단 한 번만 전송합니다!
+    // 3. 실제 변경분이 있을 때만 단 한 번 전송합니다.
     await batch.commit()
     // console.log(`[API] 🚀 ${updates.length}개 토큰 일괄(Batch) 업데이트 완료!`)
   },
@@ -312,9 +358,9 @@ export const tokens = {
         }
 
         if (createdId && payload.z !== undefined) {
-          // 확실한 적용을 위해 추가 딜레이
+          // 확실한 적용을 위해 추가 딜레이 (불필요한 _type 필드 오염 제거)
           setTimeout(() => {
-            tokens.patch(createdId as string, { z: payload.z, _type: "roomMarker" }).catch(() => { })
+            tokens.patch(createdId as string, { z: payload.z }).catch(() => { })
           }, 0)
         }
 

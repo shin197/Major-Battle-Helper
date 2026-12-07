@@ -1,4 +1,11 @@
-import type { BoardTokenType, CcfoliaParam, TagQueryOptions } from "./types"
+import type {
+  BoardTokenType,
+  CcfoliaParam,
+  TagFilterClause,
+  TagFilterExpression,
+  TagFilterLiteral,
+  TagQueryOptions
+} from "./types"
 
 /**
  * 현재 태그 부착을 지원하는 보드 토큰 타입
@@ -299,6 +306,87 @@ export function matchesTagQuery(
     return includeList.some((inc) => normalizedTags.has(inc))
   }
   return includeList.every((inc) => normalizedTags.has(inc))
+}
+
+/**
+ * 정형화된 태그 필터 식(DNF: 바깥 OR, 안쪽 AND, 리터럴 NOT)을 정규화합니다.
+ */
+export function normalizeTagFilterExpression(
+  expr?: TagFilterExpression | null
+): TagFilterExpression {
+  if (!expr || !Array.isArray(expr.clauses)) {
+    return { clauses: [] }
+  }
+  const clauses: TagFilterClause[] = []
+  for (const rawClause of expr.clauses) {
+    if (!rawClause || !Array.isArray(rawClause.literals)) continue
+    const seen = new Map<string, boolean>()
+    const literals: TagFilterLiteral[] = []
+    for (const rawLit of rawClause.literals) {
+      if (!rawLit) continue
+      const normTag = normalizeTagName(String(rawLit.tag || ""))
+      if (!normTag) continue
+      const negated = rawLit.negated === true
+      const key = `${negated ? "!" : ""}${normTag}`
+      if (seen.has(key)) continue
+      seen.set(key, true)
+      literals.push(negated ? { tag: normTag, negated: true } : { tag: normTag })
+    }
+    if (literals.length > 0) {
+      clauses.push({ literals })
+    }
+  }
+  return { clauses }
+}
+
+export function hasActiveTagFilter(expr?: TagFilterExpression | null): boolean {
+  if (!expr || !Array.isArray(expr.clauses)) return false
+  return expr.clauses.some(
+    (c) =>
+      Array.isArray(c?.literals) &&
+      c.literals.some((l) => !!normalizeTagName(String(l?.tag || "")))
+  )
+}
+
+/**
+ * 정형화된 DNF 태그 필터 식 평가기:
+ * - 조건이 비어있으면 항상 true
+ * - 바깥 clauses 중 하나라도(OR) 내부 모든 literals를 만족하면(AND, negated는 NOT) true
+ */
+export function evaluateTagFilterExpression(
+  tags: readonly string[] | undefined | null,
+  expr?: TagFilterExpression | null
+): boolean {
+  const normalizedExpr = normalizeTagFilterExpression(expr)
+  if (normalizedExpr.clauses.length === 0) return true
+
+  const tagSet = new Set(
+    (tags || []).map((t) => normalizeTagName(t)).filter(Boolean)
+  )
+
+  return normalizedExpr.clauses.some((clause) =>
+    clause.literals.every((lit) =>
+      lit.negated ? !tagSet.has(lit.tag) : tagSet.has(lit.tag)
+    )
+  )
+}
+
+export function formatTagFilterClause(clause: TagFilterClause): string {
+  const parts = (clause.literals || [])
+    .map((lit) => {
+      const norm = normalizeTagName(String(lit.tag || ""))
+      if (!norm) return ""
+      return lit.negated ? `!${norm}` : norm
+    })
+    .filter(Boolean)
+  if (parts.length === 0) return ""
+  return parts.length === 1 ? `(${parts[0]})` : `(${parts.join(" AND ")})`
+}
+
+export function formatTagFilterExpression(expr?: TagFilterExpression | null): string {
+  const norm = normalizeTagFilterExpression(expr)
+  if (norm.clauses.length === 0) return ""
+  return norm.clauses.map(formatTagFilterClause).filter(Boolean).join(" OR ")
 }
 
 /**

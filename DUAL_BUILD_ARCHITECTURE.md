@@ -115,6 +115,19 @@ Chrome MV3 자체는 `manifest.json`의 `content_scripts`에 `"world": "MAIN"`�
 * **단독 번들 검증**: `pnpm verify:public` (기본 대상: `build/chrome-mv3-prod`, 커스텀 경로 전달 가능)
 * **빌드 없이 소스 의존성 격리만 즉시 검사**: `pnpm verify:isolation` (`node verify-public-bundle.js --source-only`)
 
+---
+
+## 6. 개발 중 검증 워크플로우 (이중 빌드 생략 규칙)
+
+매 수정마다 `pnpm build:public`과 `pnpm build:major`를 모두 실행하면 빌드 시간이 크게 누적되므로, **일반 기능 개발 및 수정 단계에서는 풀 빌드를 생략**합니다.
+
+* **평상시 필수 검증 (코드 수정 후 기본 실행)**:
+  1. `pnpm exec tsc --noEmit` — 전체 TypeScript 타입 체크
+  2. `pnpm verify:isolation` (`node verify-public-bundle.js --source-only`) — 공용 코드에서 `major-battle/`로의 역방향 `import` 및 격리 위반 여부 즉시 검사
+* **전체 이중 빌드 (`pnpm build:public`, `pnpm build:major`) 실행 시점**:
+  * **사용자가 명시적으로 빌드 또는 최종 검증을 요청한 분기**에서만 실행합니다.
+  * 예외: `package.json`(manifest/스크립트), `.env.*`, `set-icon*.js` 등 **빌드 파이프라인 자체**를 수정한 경우에는 빌드 확인을 권장합니다.
+
 검증기는 다음 3단계를 모두 통과해야 성공 처리합니다:
 1. **소스 정적 격리 감사**: 공용 디렉터리(`contents/`, `features/`, `core/`, `utils/`, `popup.tsx`, `background.ts`) 내 `major-battle` 참조 0건 및 `contents/major-main.ts` 미존재 확인
 2. **매니페스트 무결성 검사**: `manifest.json`의 `name`/`description`/스크립트 목록에 메이저배틀 흔적 미포함 확인

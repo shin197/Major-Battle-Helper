@@ -11,6 +11,7 @@ import type {
   SpawnStructFromTemplateOptions,
   SpawnStructFromTemplateResult,
   TagQueryOptions,
+  TokenOwnerObjectHit,
   TokenTagUpdateOp
 } from "../../utils/types"
 
@@ -42,7 +43,14 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
     setTimeout(() => {
       window.removeEventListener("message", onMsg)
       reject(new Error(`ccfolia RPC timeout on method: ${method}`))
-    }, method === "messages.getExportData" || method === "structs.spawnStructFromTemplate" ? 30000 : 5000)
+    }, method === "messages.getExportData" ||
+      method === "structs.spawnStructFromTemplate" ||
+      method === "structs.deleteStructWithMode" ||
+      method === "structs.saveStore" ||
+      method === "structs.attachOverlayToTarget" ||
+      method === "structs.setFloatingText"
+      ? 30000
+      : 5000)
   })
 }
 
@@ -330,6 +338,46 @@ export const ccf = {
         "structs.spawnStructFromTemplate",
         templateId,
         options
+      ),
+    findOwnerObjectsOfToken: (tokenId: string) =>
+      ccfoliaRPC<TokenOwnerObjectHit[]>("structs.findOwnerObjectsOfToken", tokenId),
+    deleteStructWithMode: (
+      structId: string,
+      mode?: "unlink_only" | "delete_tokens"
+    ) =>
+      ccfoliaRPC<{ deletedStructIds: string[]; deletedTokenCount: number }>(
+        "structs.deleteStructWithMode",
+        structId,
+        mode
+      ),
+    attachOverlayToTarget: (
+      overlayStructId: string,
+      targetTokenId: string | null
+    ) =>
+      ccfoliaRPC<{ attached: boolean; targetId: string | null; reason?: string }>(
+        "structs.attachOverlayToTarget",
+        overlayStructId,
+        targetTokenId
+      ),
+    applyOverlayOffset: (
+      overlayStructId: string,
+      offsetX: number,
+      offsetY: number
+    ) =>
+      ccfoliaRPC<{ moved: boolean }>(
+        "structs.applyOverlayOffset",
+        overlayStructId,
+        offsetX,
+        offsetY
+      ),
+    setFloatingText: (
+      structId: string,
+      text: string | null
+    ) =>
+      ccfoliaRPC<{ ok: boolean; ownerName: string | null; reason?: string }>(
+        "structs.setFloatingText",
+        structId,
+        text
       ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)

@@ -8,15 +8,30 @@ import {
   mergeContainerLayoutConfig,
   roundGridCoord
 } from "~utils/container-layout"
+import {
+  BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_FLOATING_TEXT_SCHEMA_ID,
+  BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_OVERLAY_SCHEMA_ID,
+  EXTENSION_OBJECT_META_MAP,
+  isBuiltinLockedSchemaId,
+  resolveEffectiveAutoDelete,
+  resolveOverlayExtConfig,
+  resolveStructKind,
+  sanitizeFloatingTextSingleLine
+} from "~utils/extension-objects"
 import { findItemIdFromDom } from "~utils/main/token"
 import {
   addTagsToText,
   buildTokenTagPatchData,
+  evaluateTagFilterExpression,
   extractTagsFromText,
   getCharacterTagsParamText,
   getTokenTagSourceText,
+  hasActiveTagFilter,
   isTaggableTokenType,
   matchesTagQuery,
+  normalizeTagFilterExpression,
   normalizeTagName,
   removeTagsFromText,
   renameTagInText,
@@ -45,16 +60,24 @@ import type {
   StructTemplatePartSpec,
   StructTemplateTokenSnapshot,
   TagQueryOptions,
+  TokenOwnerObjectHit,
   TokenTagUpdateOp
 } from "~utils/types"
 
 import { getServices } from "../hijack"
+import {
+  expectProgrammaticTokenActive,
+  expectProgrammaticTokenMove
+} from "../sync-expectations"
 import { characters } from "./characters"
 import { notes } from "./notes"
 import { tokens } from "./tokens"
 
 export const STRUCT_NOTE_NAME = "#MBH_STRUCTS"
-export const DEFAULT_GROUP_SCHEMA_ID = "schema_group"
+export const DEFAULT_GROUP_SCHEMA_ID = BUILTIN_GROUP_SCHEMA_ID
+export const DEFAULT_CONTAINER_SCHEMA_ID = BUILTIN_CONTAINER_SCHEMA_ID
+export const DEFAULT_OVERLAY_SCHEMA_ID = BUILTIN_OVERLAY_SCHEMA_ID
+export const DEFAULT_FLOATING_TEXT_SCHEMA_ID = BUILTIN_FLOATING_TEXT_SCHEMA_ID
 const GRID_PX = 24
 
 export function createDefaultGroupSchema(): BoardStructSchema {
@@ -62,7 +85,9 @@ export function createDefaultGroupSchema(): BoardStructSchema {
     id: DEFAULT_GROUP_SCHEMA_ID,
     name: "그룹",
     description: "어떠한 토큰이든 자유롭게 묶어 함께 이동하는 기본 그룹 스키마",
+    builtinKind: "group",
     defaultSyncMovement: true,
+    autoDeleteWhenEmpty: true,
     fields: [
       {
         key: "tokens",
@@ -75,12 +100,355 @@ export function createDefaultGroupSchema(): BoardStructSchema {
   }
 }
 
-const DEFAULT_SCHEMAS: BoardStructSchema[] = [createDefaultGroupSchema()]
+export function createDefaultContainerSchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_CONTAINER_SCHEMA_ID,
+    name: "트레이",
+    description: "기준 패널 위에 토큰을 놓으면 격자 규칙에 따라 자동 정렬하는 트레이 내장 스키마",
+    builtinKind: "container",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "트레이 기준 패널",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker", "roomCharacter", "roomDeck", "roomDice"],
+        isContainer: true,
+        containerTargetType: "token",
+        autoArrangeOnDrop: true,
+        multiple: false
+      }
+    ]
+  }
+}
+
+export function createDefaultOverlaySchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_OVERLAY_SCHEMA_ID,
+    name: "스티커 (오버레이)",
+    description:
+      "같은 종류의 토큰에 완전히 겹쳐 놓으면 자동 부착되어 함께 이동하고 설명란과 클릭 액션을 복사하는 스티커 스키마",
+    builtinKind: "overlay",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "sticker",
+        label: "스티커 토큰",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false
+      },
+      {
+        key: "target",
+        label: "부착 타겟",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false,
+        optional: true
+      }
+    ]
+  }
+}
+
+export function createDefaultFloatingTextSchema(): BoardStructSchema {
+  return {
+    id: DEFAULT_FLOATING_TEXT_SCHEMA_ID,
+    name: "라벨",
+    description:
+      "스크린 토큰의 ownerName으로 모두에게 중앙 문구를 표시하는 내장 스키마",
+    builtinKind: "floating_text",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "기준 스크린 토큰",
+        targetType: "token",
+        allowedTypes: ["roomItem"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
+const DEFAULT_SCHEMAS: BoardStructSchema[] = [
+  createDefaultGroupSchema(),
+  createDefaultContainerSchema(),
+  createDefaultOverlaySchema(),
+  createDefaultFloatingTextSchema()
+]
+
+export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructSchema[] {
+  const map = new Map<string, BoardStructSchema>()
+  for (const sc of schemas || []) {
+    if (sc && sc.id) map.set(sc.id, sc)
+  }
+  const builtins = [
+    createDefaultGroupSchema(),
+    createDefaultContainerSchema(),
+    createDefaultOverlaySchema(),
+    createDefaultFloatingTextSchema()
+  ]
+  const head: BoardStructSchema[] = []
+  for (const b of builtins) {
+    head.push(b)
+    map.delete(b.id)
+  }
+  return [...head, ...Array.from(map.values())]
+}
 
 export function normalizePartRefs(val: BoardStructPartValue | undefined): BoardStructPartRef[] {
   if (!val) return []
   const arr = Array.isArray(val) ? val : [val]
   return arr.filter((r): r is BoardStructPartRef => !!r && !!(r.tokenId || r.structId))
+}
+
+/**
+ * 지정된 구조체 ID들을 삭제하고, 다른 구조체의 targetType === "struct" 필드 내 댕글링 포인터를
+ * 순환 참조 없이 연쇄 정리(Cascade)합니다.
+ */
+export function purgeDeletedStructsAndRefs(
+  storeData: BoardStructStoreData,
+  initialDeleteIds: Iterable<string>
+): {
+  nextStore: BoardStructStoreData
+  deletedIds: string[]
+  tagCleanupOps: TokenTagUpdateOp[]
+} {
+  const visitedDeleted = new Set<string>()
+  const queue: string[] = []
+  for (const id of initialDeleteIds) {
+    if (id && !visitedDeleted.has(id)) {
+      visitedDeleted.add(id)
+      queue.push(id)
+    }
+  }
+
+  if (queue.length === 0) {
+    return { nextStore: storeData, deletedIds: [], tagCleanupOps: [] }
+  }
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    schemaById.set(sc.id, sc)
+  }
+
+  const hadRefsBefore = new Set<string>()
+  for (const st of storeData.structs || []) {
+    const hasAny = Object.values(st.parts || {}).some(
+      (val) => normalizePartRefs(val).length > 0
+    )
+    if (hasAny) hadRefsBefore.add(st.id)
+  }
+
+  let workingStructs = (storeData.structs || []).map((st) => ({
+    ...st,
+    parts: { ...(st.parts || {}) }
+  }))
+
+  while (queue.length > 0) {
+    queue.length = 0
+    const surviving = workingStructs.filter((st) => !visitedDeleted.has(st.id))
+
+    for (const st of surviving) {
+      const schema = schemaById.get(st.schemaId) || null
+      let refRemoved = false
+
+      for (const [key, val] of Object.entries(st.parts || {})) {
+        const field = schema?.fields.find((f) => f.key === key)
+        if (field && (field.targetType || "token") !== "struct") continue
+
+        const refs = normalizePartRefs(val)
+        if (!refs.some((r) => !!r.structId)) continue
+
+        const filtered = refs.filter((r) => !r.structId || !visitedDeleted.has(r.structId))
+        if (filtered.length !== refs.length) {
+          refRemoved = true
+          const isMultiple = field ? !!field.multiple : Array.isArray(val)
+          st.parts[key] = isMultiple ? filtered : filtered[0] || null
+        }
+      }
+
+      if (refRemoved) {
+        st.updatedAt = Date.now()
+        const remainingCount = Object.values(st.parts || {}).reduce(
+          (sum, v) => sum + normalizePartRefs(v).length,
+          0
+        )
+        const kind = resolveStructKind(st, schema)
+        const minAliveRequired = kind === "group" ? 2 : 1
+        if (
+          remainingCount < minAliveRequired &&
+          hadRefsBefore.has(st.id) &&
+          resolveEffectiveAutoDelete(st, schema) &&
+          !visitedDeleted.has(st.id)
+        ) {
+          visitedDeleted.add(st.id)
+          queue.push(st.id)
+        }
+      }
+    }
+
+    workingStructs = surviving
+  }
+
+  // 삭제된 구조체들이 소유하던 태그를 계산 (생존 오브젝트가 동일 태그를 여전히 부여 중이면 유지)
+  const collectTagsByToken = (list: BoardStructInstance[]): Map<string, Set<string>> => {
+    const map = new Map<string, Set<string>>()
+    for (const st of list) {
+      const tags = (st.tags || []).map(normalizeTagName).filter(Boolean)
+      if (tags.length === 0) continue
+      const schema = schemaById.get(st.schemaId)
+      const kind = resolveStructKind(st, schema)
+      const fields = schema ? schema.fields : []
+      for (const f of fields) {
+        if ((f.targetType || "token") !== "token") continue
+        if (kind === "overlay" && f.key === "target") continue
+        for (const r of normalizePartRefs(st.parts?.[f.key])) {
+          if (!r.tokenId) continue
+          let set = map.get(r.tokenId)
+          if (!set) {
+            set = new Set<string>()
+            map.set(r.tokenId, set)
+          }
+          for (const tg of tags) set.add(tg)
+        }
+      }
+    }
+    return map
+  }
+
+  const prevTagMap = collectTagsByToken(storeData.structs || [])
+  const nextTagMap = collectTagsByToken(workingStructs)
+  const tagCleanupOps: TokenTagUpdateOp[] = []
+
+  for (const [tokenId, prevSet] of prevTagMap.entries()) {
+    const nextSet = nextTagMap.get(tokenId) || new Set<string>()
+    const tagsToRemove: string[] = []
+    for (const tg of prevSet) {
+      if (!nextSet.has(tg)) tagsToRemove.push(tg)
+    }
+    if (tagsToRemove.length > 0) {
+      tagCleanupOps.push({ tokenId, tagsToRemove })
+    }
+  }
+
+  return {
+    nextStore: {
+      ...storeData,
+      structs: workingStructs
+    },
+    deletedIds: Array.from(visitedDeleted),
+    tagCleanupOps
+  }
+}
+
+/**
+ * entities.roomScenes 내 모든 장면의 markers 객체 키(markerId)를 전수조사하여 반환합니다.
+ * - 마커는 _id를 따르지 않고 markers 딕셔너리의 키 자체가 마커 ID입니다.
+ * - 어느 장면이든 해당 마커 키가 존재하면 장면 전환으로 복구 가능하므로 영속(persistent) 상태로 간주합니다.
+ */
+export function collectSceneMarkerIds(reduxState?: any): Set<string> {
+  const result = new Set<string>()
+  try {
+    const state = reduxState ?? getServices().store?.getState()
+    const scenesDict = state?.entities?.roomScenes?.entities
+    if (!scenesDict || typeof scenesDict !== "object") return result
+    for (const scene of Object.values<any>(scenesDict)) {
+      const markers = scene?.markers
+      if (!markers || typeof markers !== "object") continue
+      for (const [markerKey, markerVal] of Object.entries(markers)) {
+        if (markerKey && markerVal) {
+          result.add(markerKey)
+        }
+      }
+    }
+  } catch {
+    // ignore scene read errors
+  }
+  return result
+}
+
+/**
+ * 현재 방 Redux 엔티티(existingRawTokenIds)와 모든 장면의 마커(sceneMarkerIds)를 기준으로
+ * 정리 대상 구조체 ID 목록을 산출합니다.
+ * - 마커 토큰이 현재 보드에 없더라도 어느 장면(roomScenes)에든 등록되어 있으면 생존한 것으로 간주합니다.
+ * - 그룹(group)은 생존 멤버가 1개 이하(<= 1)로 줄어들면 즉시 정리됩니다.
+ */
+export function collectEmptyAutoDeleteStructIds(
+  storeData: BoardStructStoreData,
+  existingRawTokenIds: Set<string>,
+  sceneMarkerIds?: Set<string>
+): string[] {
+  const effectiveSceneMarkers = sceneMarkerIds ?? collectSceneMarkerIds()
+  const isRefTokenAlive = (r: BoardStructPartRef): boolean => {
+    if (!r.tokenId) return false
+    if (existingRawTokenIds.has(r.tokenId)) return true
+    if ((r.tokenType === "roomMarker" || !r.tokenType) && effectiveSceneMarkers.has(r.tokenId)) {
+      return true
+    }
+    return false
+  }
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    schemaById.set(sc.id, sc)
+  }
+  const existingStructIds = new Set<string>((storeData.structs || []).map((s) => s.id))
+  const emptyIds: string[] = []
+
+  for (const st of storeData.structs || []) {
+    const schema = schemaById.get(st.schemaId) || null
+    if (!resolveEffectiveAutoDelete(st, schema)) continue
+    const kind = resolveStructKind(st, schema)
+
+    if (kind === "overlay") {
+      const stickerRefs = normalizePartRefs(st.parts?.sticker).filter((r) => !!r.tokenId)
+      if (stickerRefs.length === 0) continue
+      const hasAliveSticker = stickerRefs.some(isRefTokenAlive)
+      if (!hasAliveSticker) {
+        emptyIds.push(st.id)
+      }
+      continue
+    }
+
+    const allRefs: BoardStructPartRef[] = []
+    if (schema) {
+      for (const f of schema.fields) {
+        allRefs.push(...normalizePartRefs(st.parts?.[f.key]))
+      }
+    } else {
+      for (const val of Object.values(st.parts || {})) {
+        allRefs.push(...normalizePartRefs(val))
+      }
+    }
+
+    if (allRefs.length === 0) continue
+
+    const tokenRefs = allRefs.filter((r) => !!r.tokenId)
+    const structRefs = allRefs.filter((r) => !!r.structId)
+
+    const aliveTokenCount = tokenRefs.filter(isRefTokenAlive).length
+    const aliveStructCount = structRefs.filter(
+      (r) => !!r.structId && existingStructIds.has(r.structId)
+    ).length
+    const totalAliveCount = aliveTokenCount + aliveStructCount
+
+    if (kind === "group") {
+      if (totalAliveCount <= 1) {
+        emptyIds.push(st.id)
+      }
+    } else if (totalAliveCount === 0) {
+      emptyIds.push(st.id)
+    }
+  }
+
+  return emptyIds
 }
 
 function createDefaultStore(): BoardStructStoreData {
@@ -95,10 +463,9 @@ function createDefaultStore(): BoardStructStoreData {
 
 export function isRawTokenVisible(raw: any): boolean {
   if (!raw) return false
-  // 스크린 패널(roomItem) 등의 visible 플래그 및 active(집어넣기/숨김) 플래그 체크
+  // active(집어넣기/숨김) 및 visible 플래그 체크 (character의 invisible은 보드 표시 여부와 무관)
   if (raw.visible === false) return false
   if (raw.active === false) return false
-  if (raw.invisible === true) return false
   return true
 }
 
@@ -159,6 +526,10 @@ export function normalizeToken(raw: any): BoardToken {
     freezed: typeof raw.freezed === "boolean" ? raw.freezed : undefined,
     active: raw.active,
     hideStatus: typeof raw.hideStatus === "boolean" ? raw.hideStatus : undefined,
+    owner: raw.owner ?? null,
+    ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
+    closed: typeof raw.closed === "boolean" ? raw.closed : undefined,
+    clickAction: raw.clickAction && typeof raw.clickAction === "object" ? raw.clickAction : null,
     visible
   }
 }
@@ -283,7 +654,13 @@ function extractTemplateTokenPayload(raw: any, type: BoardTokenType): Record<str
       freezed: typeof raw.freezed === "boolean" ? raw.freezed : false,
       visible: typeof raw.visible === "boolean" ? raw.visible : true,
       closed: typeof raw.closed === "boolean" ? raw.closed : false,
-      active: typeof raw.active === "boolean" ? raw.active : true
+      active: typeof raw.active === "boolean" ? raw.active : true,
+      owner: raw.owner ?? null,
+      ownerName: typeof raw.ownerName === "string" ? raw.ownerName : null,
+      clickAction:
+        raw.clickAction && typeof raw.clickAction === "object"
+          ? deepClone(raw.clickAction)
+          : undefined
     })
   }
   if (type === "roomMarker") {
@@ -355,10 +732,7 @@ export const structs = {
       const parsed = JSON.parse(stripped) as Partial<BoardStructStoreData>
       return {
         version: typeof parsed.version === "number" ? parsed.version : 1,
-        schemas:
-          Array.isArray(parsed.schemas) && parsed.schemas.length > 0
-            ? parsed.schemas
-            : JSON.parse(JSON.stringify(DEFAULT_SCHEMAS)),
+        schemas: ensureBuiltinSchemas(Array.isArray(parsed.schemas) ? parsed.schemas : []),
         structs: Array.isArray(parsed.structs) ? parsed.structs : [],
         registeredTags: Array.isArray(parsed.registeredTags) ? parsed.registeredTags : [],
         templates: Array.isArray(parsed.templates) ? parsed.templates : []
@@ -371,15 +745,20 @@ export const structs = {
 
   /**
    * 시나리오 텍스트(#MBH_STRUCTS 노트)에 구조체 데이터를 JSON으로 저장합니다.
+   * - 내장 스키마(그룹·컨테이너·스티커·플로팅 텍스트)는 저장하지 않고 커스텀 스키마만 기록합니다.
    */
   saveStore: async (data: BoardStructStoreData): Promise<boolean> => {
     const { store, fsTools, db, roomId } = getServices()
     if (!roomId) throw new Error("방에 접속해 있지 않습니다.")
 
+    const customSchemasOnly = (data.schemas || []).filter(
+      (sc) => sc && !isBuiltinLockedSchemaId(sc.id)
+    )
+
     const payloadText = JSON.stringify(
       {
         version: data.version || 1,
-        schemas: data.schemas || [],
+        schemas: customSchemasOnly,
         structs: data.structs || [],
         registeredTags: Array.isArray(data.registeredTags) ? data.registeredTags : [],
         templates: Array.isArray(data.templates) ? data.templates : []
@@ -390,6 +769,12 @@ export const structs = {
 
     const existing = findStructNoteEntry()
     if (existing) {
+      if (
+        String(existing.note?.name || "").trim() === STRUCT_NOTE_NAME &&
+        String(existing.note?.text || "") === payloadText
+      ) {
+        return true
+      }
       await notes.updateRoomNote(existing.id, {
         name: STRUCT_NOTE_NAME,
         text: payloadText
@@ -429,7 +814,6 @@ export const structs = {
       await fsTools.addDoc(fsTools.collection(db, "rooms", roomId, "notes"), {
         name: STRUCT_NOTE_NAME,
         text: payloadText,
-        secret: true,
         owner: uid,
         createdAt: Date.now(),
         updatedAt: Date.now()
@@ -486,12 +870,14 @@ export const structs = {
     for (const st of storeData.structs) {
       const schema = schemaById.get(st.schemaId) || null
       if (!schema) continue
+      const kind = resolveStructKind(st, schema)
+      const isAttach = !!EXTENSION_OBJECT_META_MAP[kind]?.isAttachment
       for (const field of schema.fields) {
         if ((field.targetType || "token") !== "token") continue
         const refs = normalizePartRefs(st.parts?.[field.key])
         for (const r of refs) {
           if (!r.tokenId) continue
-          if (!tokenOwnerMap.has(r.tokenId)) {
+          if (!isAttach && !tokenOwnerMap.has(r.tokenId)) {
             tokenOwnerMap.set(r.tokenId, { struct: st, schema, field })
           }
           if (field.isContainer) {
@@ -503,16 +889,20 @@ export const structs = {
 
     const computeChildrenForContainer = (
       containerToken: BoardToken,
-      field: StructFieldDef
+      field: StructFieldDef,
+      st: BoardStructInstance
     ): BoardToken[] => {
+      const effectiveAllowed =
+        st.allowedChildTypes !== undefined ? st.allowedChildTypes : field.allowedTypes
       const allowedSet =
-        field.allowedTypes !== undefined ? new Set<BoardTokenType>(field.allowedTypes) : null
+        effectiveAllowed !== undefined ? new Set<BoardTokenType>(effectiveAllowed) : null
       return visibleTokens
         .filter((cand) => {
           if (cand.id === containerToken.id) return false
           if (containerTokenIds.has(cand.id)) return false
           if (!cand.visible) return false
           if (allowedSet && !allowedSet.has(cand.type)) return false
+          if (!evaluateTagFilterExpression(cand.tags, st.childTagFilter)) return false
           return isChildInsideContainer(cand, containerToken, domRects)
         })
         .sort((a, b) => {
@@ -608,7 +998,9 @@ export const structs = {
               continue
             }
 
-            const children = field.isContainer ? computeChildrenForContainer(liveToken, field) : []
+            const children = field.isContainer
+              ? computeChildrenForContainer(liveToken, field, st)
+              : []
             const childStructs = field.isContainer ? computeChildStructs(children, field) : []
             resolvedItems.push({
               status: "active",
@@ -727,12 +1119,14 @@ export const structs = {
     const st = storeData.structs.find((s) => s.id === structId)
     if (!st) return []
     const schema = storeData.schemas.find((sc) => sc.id === st.schemaId)
+    const kind = resolveStructKind(st, schema)
     const fields = schema ? schema.fields : []
 
     const ids: string[] = []
     const seen = new Set<string>()
     for (const field of fields) {
       if ((field.targetType || "token") !== "token") continue
+      if (kind === "overlay" && field.key === "target") continue
       for (const ref of normalizePartRefs(st.parts?.[field.key])) {
         if (ref.tokenId && !seen.has(ref.tokenId)) {
           seen.add(ref.tokenId)
@@ -883,7 +1277,7 @@ export const structs = {
     structId: string,
     fieldKey: string,
     tokenId: string,
-    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig }
+    options?: { itemIndex?: number; layoutOverride?: ContainerLayoutConfig; dryRun?: boolean }
   ): Promise<ContainerPlacementResult> => {
     const resolved = structs.resolveStruct(structId)
     if (!resolved) {
@@ -956,7 +1350,13 @@ export const structs = {
       const slot = findFreeSlotInInnerRect(geom, targetEff.width, targetEff.height, occupiedInside)
       if (slot) {
         const coords = effectiveGridTopLeftToTokenCoords(targetToken, slot.left, slot.top)
-        await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+        if (
+          !options?.dryRun &&
+          (Math.abs(targetToken.x - coords.x) >= 0.001 ||
+            Math.abs(targetToken.y - coords.y) >= 0.001)
+        ) {
+          await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+        }
         return {
           placed: true,
           x: coords.x,
@@ -984,7 +1384,13 @@ export const structs = {
         visibleOthers
       )
       const coords = effectiveGridTopLeftToTokenCoords(targetToken, adjSlot.left, adjSlot.top)
-      await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+      if (
+        !options?.dryRun &&
+        (Math.abs(targetToken.x - coords.x) >= 0.001 ||
+          Math.abs(targetToken.y - coords.y) >= 0.001)
+      ) {
+        await tokens.patch(targetToken.id, { x: coords.x, y: coords.y })
+      }
       return {
         placed: true,
         x: coords.x,
@@ -1080,8 +1486,8 @@ export const structs = {
     const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
     const fieldKeys: string[] = schema
       ? schema.fields
-          .filter((f) => (f.targetType || "token") === "token")
-          .map((f) => f.key)
+        .filter((f) => (f.targetType || "token") === "token")
+        .map((f) => f.key)
       : Object.keys(st.parts || {})
 
     interface RawEntry {
@@ -1183,8 +1589,17 @@ export const structs = {
       id: genEntityId("tpl"),
       name: (templateName || "").trim() || st.name,
       schemaId: st.schemaId,
+      kind: st.kind,
       tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
       syncMovement: st.syncMovement,
+      allowedChildTypes: Array.isArray(st.allowedChildTypes) ? [...st.allowedChildTypes] : undefined,
+      childTagFilter: hasActiveTagFilter(st.childTagFilter)
+        ? normalizeTagFilterExpression(st.childTagFilter)
+        : undefined,
+      extConfig:
+        st.extConfig && Object.keys(st.extConfig).length > 0
+          ? deepClone(st.extConfig)
+          : undefined,
       containerLayoutOverrides:
         st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
           ? deepClone(st.containerLayoutOverrides)
@@ -1339,7 +1754,16 @@ export const structs = {
             freezed: typeof payload.freezed === "boolean" ? payload.freezed : false,
             visible: typeof payload.visible === "boolean" ? payload.visible : true,
             closed: typeof payload.closed === "boolean" ? payload.closed : false,
-            active: typeof payload.active === "boolean" ? payload.active : true
+            active: typeof payload.active === "boolean" ? payload.active : true,
+            owner: payload.owner !== undefined ? payload.owner : undefined,
+            ownerName:
+              payload.ownerName === null || typeof payload.ownerName === "string"
+                ? payload.ownerName
+                : undefined,
+            clickAction:
+              payload.clickAction && typeof payload.clickAction === "object"
+                ? deepClone(payload.clickAction)
+                : undefined
           })
 
           const newItemId = await tokens.create("roomItem", itemPayload)
@@ -1404,10 +1828,21 @@ export const structs = {
     const newStruct: BoardStructInstance = stripUndefined({
       id: genEntityId("struct"),
       schemaId: tpl.schemaId,
+      kind: tpl.kind,
       name: (options?.name || "").trim() || `${tpl.name} ${sameSchemaCount + 1}`,
       parts: newParts,
       tags: Array.isArray(tpl.tags) && tpl.tags.length > 0 ? [...tpl.tags] : undefined,
       syncMovement: tpl.syncMovement,
+      allowedChildTypes: Array.isArray(tpl.allowedChildTypes)
+        ? [...tpl.allowedChildTypes]
+        : undefined,
+      childTagFilter: hasActiveTagFilter(tpl.childTagFilter)
+        ? normalizeTagFilterExpression(tpl.childTagFilter)
+        : undefined,
+      extConfig:
+        tpl.extConfig && Object.keys(tpl.extConfig).length > 0
+          ? deepClone(tpl.extConfig)
+          : undefined,
       containerLayoutOverrides:
         tpl.containerLayoutOverrides && Object.keys(tpl.containerLayoutOverrides).length > 0
           ? deepClone(tpl.containerLayoutOverrides)
@@ -1441,6 +1876,328 @@ export const structs = {
       createdTokenIds,
       linkedTokenIds
     }
+  },
+
+  /**
+   * 특정 보드 토큰(item / marker / character / deck / dice)을 소유하거나 부착 중인 확장 오브젝트 목록을 반환합니다.
+   */
+  findOwnerObjectsOfToken: (tokenId: string): TokenOwnerObjectHit[] => {
+    if (!tokenId) return []
+    const storeData = structs.loadStore()
+    const schemaById = new Map<string, BoardStructSchema>()
+    for (const sc of storeData.schemas || []) {
+      schemaById.set(sc.id, sc)
+    }
+
+    const hits: TokenOwnerObjectHit[] = []
+    for (const st of storeData.structs || []) {
+      const schema = schemaById.get(st.schemaId) || null
+      const kind = resolveStructKind(st, schema)
+      const fields = schema ? schema.fields : []
+      for (const field of fields) {
+        if ((field.targetType || "token") !== "token") continue
+        if (kind === "overlay" && field.key === "target") continue
+        const refs = normalizePartRefs(st.parts?.[field.key])
+        if (refs.some((r) => r.tokenId === tokenId)) {
+          hits.push({
+            structId: st.id,
+            name: st.name,
+            kind,
+            schemaId: st.schemaId,
+            fieldKey: field.key,
+            isContainer: !!field.isContainer
+          })
+          break
+        }
+      }
+    }
+    return hits
+  },
+
+  /**
+   * 확장 오브젝트를 삭제(연결만 해제 또는 소속 토큰까지 함께 삭제)하고 댕글링 포인터 및 구조체 태그를 정리합니다.
+   */
+  deleteStructWithMode: async (
+    structId: string,
+    mode: "unlink_only" | "delete_tokens" = "unlink_only"
+  ): Promise<{ deletedStructIds: string[]; deletedTokenCount: number }> => {
+    const storeData = structs.loadStore()
+    const target = storeData.structs.find((s) => s.id === structId)
+    if (!target) {
+      return { deletedStructIds: [], deletedTokenCount: 0 }
+    }
+
+    const ownedTokenIds = structs.getStructOwnedTokenIds(structId, storeData)
+    const { nextStore, deletedIds, tagCleanupOps } = purgeDeletedStructsAndRefs(storeData, [
+      structId
+    ])
+
+    await structs.saveStore(nextStore)
+
+    let deletedTokenCount = 0
+    if (mode === "delete_tokens" && ownedTokenIds.length > 0) {
+      for (const tid of ownedTokenIds) {
+        const raw = tokens.getById(tid)
+        if (!raw) continue
+        try {
+          if (raw._type === "roomCharacter") {
+            await characters.delete(tid)
+          } else {
+            await tokens.delete(tid)
+          }
+          deletedTokenCount++
+        } catch (err) {
+          console.warn(`[MBH Structs] 소속 토큰 삭제 실패(${tid}):`, err)
+        }
+      }
+    } else {
+      // 플로팅 텍스트 연결 해제 시 기준 스크린 토큰의 ownerName과 clickAction을 null로 초기화
+      const deletedSet = new Set(deletedIds)
+      for (const deletedSt of storeData.structs) {
+        if (!deletedSet.has(deletedSt.id)) continue
+        const sc = storeData.schemas.find((x) => x.id === deletedSt.schemaId) || null
+        if (resolveStructKind(deletedSt, sc) !== "floating_text") continue
+        const panelRef = normalizePartRefs(deletedSt.parts?.panel)[0]
+        if (!panelRef?.tokenId) continue
+        const rawPanel = tokens.getById(panelRef.tokenId)
+        if (rawPanel && rawPanel._type === "roomItem") {
+          try {
+            await tokens.patch(panelRef.tokenId, {
+              ownerName: null,
+              clickAction: null
+            })
+          } catch (err) {
+            console.warn(`[MBH Structs] 플로팅 텍스트 해제 초기화 실패(${panelRef.tokenId}):`, err)
+          }
+        }
+      }
+
+      if (tagCleanupOps.length > 0) {
+        await structs.updateTokensTags(tagCleanupOps)
+      }
+    }
+
+    return {
+      deletedStructIds: deletedIds,
+      deletedTokenCount
+    }
+  },
+
+  /**
+   * 스티커(overlay)를 대상 토큰에 부착하거나 해제하고, 부착 시 설명란(memo/text)과 clickAction을 복사합니다.
+   */
+  attachOverlayToTarget: async (
+    overlayStructId: string,
+    targetTokenId: string | null
+  ): Promise<{ attached: boolean; targetId: string | null; reason?: string }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === overlayStructId)
+    if (!st) {
+      return { attached: false, targetId: null, reason: "대상 스티커 오브젝트를 찾을 수 없습니다." }
+    }
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
+    if (resolveStructKind(st, schema) !== "overlay") {
+      return { attached: false, targetId: null, reason: "스티커(overlay) 오브젝트가 아닙니다." }
+    }
+
+    if (!targetTokenId) {
+      const nextStore: BoardStructStoreData = {
+        ...storeData,
+        structs: storeData.structs.map((s) =>
+          s.id === overlayStructId
+            ? { ...s, parts: { ...(s.parts || {}), target: null }, updatedAt: Date.now() }
+            : s
+        )
+      }
+      await structs.saveStore(nextStore)
+      return { attached: false, targetId: null }
+    }
+
+    const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
+    if (!stickerRef?.tokenId) {
+      return { attached: false, targetId: null, reason: "스티커 본체 토큰이 지정되어 있지 않습니다." }
+    }
+    if (stickerRef.tokenId === targetTokenId) {
+      return { attached: false, targetId: null, reason: "자기 자신에게는 부착할 수 없습니다." }
+    }
+
+    // 스티커끼리 부착 금지
+    const allStickerIds = new Set<string>()
+    for (const item of storeData.structs) {
+      const sc = storeData.schemas.find((x) => x.id === item.schemaId) || null
+      if (resolveStructKind(item, sc) !== "overlay") continue
+      for (const r of normalizePartRefs(item.parts?.sticker)) {
+        if (r.tokenId) allStickerIds.add(r.tokenId)
+      }
+    }
+    if (allStickerIds.has(targetTokenId)) {
+      return { attached: false, targetId: null, reason: "스티커끼리는 서로 부착할 수 없습니다." }
+    }
+
+    const rawSticker = tokens.getById(stickerRef.tokenId)
+    const rawTarget = tokens.getById(targetTokenId)
+    if (!rawSticker || !rawTarget) {
+      return { attached: false, targetId: null, reason: "보드에서 스티커 또는 타겟 토큰을 찾지 못했습니다." }
+    }
+    if (
+      (rawSticker._type !== "roomItem" && rawSticker._type !== "roomMarker") ||
+      rawSticker._type !== rawTarget._type
+    ) {
+      return {
+        attached: false,
+        targetId: null,
+        reason: "스크린 스티커는 스크린 토큰에, 마커 스티커는 마커 패널에만 부착할 수 있습니다."
+      }
+    }
+
+    const normTarget = normalizeToken(rawTarget)
+    const targetRef: BoardStructPartRef = {
+      tokenId: targetTokenId,
+      tokenType: rawTarget._type,
+      lastLabel: normTarget.label || targetTokenId.slice(0, 6),
+      lastImageUrl: normTarget.imageUrl
+    }
+
+    const nextStore: BoardStructStoreData = {
+      ...storeData,
+      structs: storeData.structs.map((s) =>
+        s.id === overlayStructId
+          ? { ...s, parts: { ...(s.parts || {}), target: targetRef }, updatedAt: Date.now() }
+          : s
+      )
+    }
+    await structs.saveStore(nextStore)
+
+    const cfg = resolveOverlayExtConfig(st.extConfig)
+    const patchData: Record<string, any> = {}
+
+    // 타겟 기준 오프셋 위치 스냅
+    const nextX = Math.round(((rawTarget.x ?? 0) + cfg.offsetX) * 1000) / 1000
+    const nextY = Math.round(((rawTarget.y ?? 0) + cfg.offsetY) * 1000) / 1000
+    if (
+      Math.abs((rawSticker.x ?? 0) - nextX) >= 0.001 ||
+      Math.abs((rawSticker.y ?? 0) - nextY) >= 0.001
+    ) {
+      expectProgrammaticTokenMove(stickerRef.tokenId, nextX, nextY)
+      patchData.x = nextX
+      patchData.y = nextY
+    }
+
+    // 타겟의 active(화면에 표시 여부) 따라가기
+    if (rawSticker._type === "roomItem") {
+      const targetActive = rawTarget.active !== false
+      const stickerActive = rawSticker.active !== false
+      if (stickerActive !== targetActive) {
+        expectProgrammaticTokenActive(stickerRef.tokenId, targetActive)
+        patchData.active = targetActive
+      }
+    }
+
+    if (cfg.copyDescription) {
+      if (rawSticker._type === "roomItem") {
+        const nextMemo = typeof rawTarget.memo === "string" ? rawTarget.memo : ""
+        if ((rawSticker.memo ?? "") !== nextMemo) patchData.memo = nextMemo
+      } else if (rawSticker._type === "roomMarker") {
+        const nextText = typeof rawTarget.text === "string" ? rawTarget.text : ""
+        if ((rawSticker.text ?? "") !== nextText) patchData.text = nextText
+      }
+    }
+    if (cfg.copyClickAction) {
+      const nextAction = rawTarget.clickAction !== undefined ? rawTarget.clickAction : null
+      const curAction = rawSticker.clickAction !== undefined ? rawSticker.clickAction : null
+      const sameAction =
+        curAction === nextAction ||
+        (curAction != null &&
+          nextAction != null &&
+          JSON.stringify(curAction) === JSON.stringify(nextAction))
+      if (!sameAction) {
+        patchData.clickAction = nextAction
+      }
+    }
+    if (Object.keys(patchData).length > 0) {
+      await tokens.patch(stickerRef.tokenId, patchData)
+    }
+
+    return { attached: true, targetId: targetTokenId }
+  },
+
+  /**
+   * 부착된 스티커에 타겟 기준 오프셋(offsetX, offsetY)을 즉시 보드 좌표로 반영합니다.
+   */
+  applyOverlayOffset: async (
+    overlayStructId: string,
+    offsetX: number,
+    offsetY: number
+  ): Promise<{ moved: boolean }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === overlayStructId)
+    if (!st) return { moved: false }
+    const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
+    const targetRef = normalizePartRefs(st.parts?.target)[0]
+    if (!stickerRef?.tokenId || !targetRef?.tokenId) return { moved: false }
+
+    const rawSticker = tokens.getById(stickerRef.tokenId)
+    const rawTarget = tokens.getById(targetRef.tokenId)
+    if (!rawSticker || !rawTarget) return { moved: false }
+
+    const safeOx = Number.isFinite(offsetX) ? offsetX : 0
+    const safeOy = Number.isFinite(offsetY) ? offsetY : 0
+    const nextX = Math.round(((rawTarget.x ?? 0) + safeOx) * 1000) / 1000
+    const nextY = Math.round(((rawTarget.y ?? 0) + safeOy) * 1000) / 1000
+    if (
+      Math.abs((rawSticker.x ?? 0) - nextX) < 0.001 &&
+      Math.abs((rawSticker.y ?? 0) - nextY) < 0.001
+    ) {
+      return { moved: false }
+    }
+
+    expectProgrammaticTokenMove(stickerRef.tokenId, nextX, nextY)
+    await tokens.patch(stickerRef.tokenId, { x: nextX, y: nextY })
+    return { moved: true }
+  },
+
+  /**
+   * 라벨(floating_text) 오브젝트의 기준 스크린 토큰에 owner: null, 단일 줄 ownerName,
+   * 그리고 모두가 편집 가능하도록 clickAction(type === "message")을 적용합니다.
+   */
+  setFloatingText: async (
+    structId: string,
+    text: string | null
+  ): Promise<{ ok: boolean; ownerName: string | null; reason?: string }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === structId)
+    if (!st) {
+      return { ok: false, ownerName: null, reason: "라벨 오브젝트를 찾을 수 없습니다." }
+    }
+    const schema = storeData.schemas.find((sc) => sc.id === st.schemaId) || null
+    if (resolveStructKind(st, schema) !== "floating_text") {
+      return { ok: false, ownerName: null, reason: "라벨 오브젝트가 아닙니다." }
+    }
+
+    const panelRef = normalizePartRefs(st.parts?.panel)[0]
+    if (!panelRef?.tokenId) {
+      return { ok: false, ownerName: null, reason: "기준 스크린 토큰이 지정되어 있지 않습니다." }
+    }
+    const raw = tokens.getById(panelRef.tokenId)
+    if (!raw || raw._type !== "roomItem") {
+      return { ok: false, ownerName: null, reason: "보드에서 기준 스크린 토큰을 찾지 못했습니다." }
+    }
+
+    const clean = sanitizeFloatingTextSingleLine(text)
+    const nextOwnerName = clean.length > 0 ? clean : null
+    const patchData: Record<string, any> = {
+      owner: null,
+      ownerName: nextOwnerName
+    }
+    if (raw.closed === true) {
+      patchData.closed = false
+    }
+    if (!raw.clickAction || typeof raw.clickAction !== "object" || raw.clickAction.type !== "message") {
+      patchData.clickAction = { type: "message", text: "" }
+    }
+
+    await tokens.patch(panelRef.tokenId, patchData)
+    return { ok: true, ownerName: nextOwnerName }
   },
 
   /**
