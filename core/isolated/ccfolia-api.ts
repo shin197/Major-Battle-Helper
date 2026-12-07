@@ -159,6 +159,13 @@ export const ccf = {
       ccfoliaRPC<string>("tokens.create", type, payload),
     createRoomItem: (payload: any) => ccfoliaRPC<string>("tokens.createRoomItem", payload),
     delete: (tokenId: string) => ccfoliaRPC<void>("tokens.delete", tokenId),
+    convertPanels: (tokenIds: string[], targetType: "roomItem" | "roomMarker") =>
+      ccfoliaRPC<{
+        convertedCount: number
+        skippedClosedCount: number
+        createdIds: string[]
+        targetType: "roomItem" | "roomMarker"
+      }>("tokens.convertPanels", tokenIds, targetType),
     toggleInspector: () => ccfoliaRPC<void>("tokens.toggleInspector"),
     setSelectedObjects: (objects: Array<{ selectType: string; id: string }>) =>
       ccfoliaRPC<void>("tokens.setSelectedObjects", objects)

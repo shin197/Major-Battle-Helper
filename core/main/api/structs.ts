@@ -2201,6 +2201,121 @@ export const structs = {
   },
 
   /**
+   * 스크린 패널 <-> 마커 패널 전환으로 토큰 ID와 타입이 변경될 때 구조체 참조를 안전하게 이관합니다.
+   */
+  migrateConvertedTokens: async (
+    conversions: Array<{
+      oldId: string
+      newId: string
+      newType: "roomItem" | "roomMarker"
+      label?: string
+      imageUrl?: string
+    }>
+  ): Promise<void> => {
+    if (!Array.isArray(conversions) || conversions.length === 0) return
+
+    const convMap = new Map(conversions.map((c) => [c.oldId, c]))
+    const storeData = structs.loadStore()
+    if (!storeData.structs || storeData.structs.length === 0) return
+
+    const schemaById = new Map<string, BoardStructSchema>()
+    for (const sc of storeData.schemas || []) {
+      schemaById.set(sc.id, sc)
+    }
+
+    let changed = false
+    const updatedStructs = storeData.structs.map((st) => {
+      const schema = schemaById.get(st.schemaId) || null
+      const kind = resolveStructKind(st, schema)
+      const nextParts: Record<string, BoardStructPartValue> = { ...(st.parts || {}) }
+      let stChanged = false
+
+      for (const [fieldKey, val] of Object.entries(nextParts)) {
+        const field = schema?.fields.find((f) => f.key === fieldKey)
+        if (field && (field.targetType || "token") !== "token") continue
+
+        const refs = normalizePartRefs(val)
+        if (!refs.some((r) => !!r.tokenId && convMap.has(r.tokenId))) continue
+
+        const nextRefs: BoardStructPartRef[] = []
+        for (const r of refs) {
+          const conv = r.tokenId ? convMap.get(r.tokenId) : undefined
+          if (!conv) {
+            nextRefs.push(r)
+            continue
+          }
+
+          stChanged = true
+          // 라벨(floating_text)은 스크린 토큰 전용이므로 마커 전환 시 연결 해제
+          if (kind === "floating_text" && conv.newType !== "roomItem") {
+            continue
+          }
+          if (field?.allowedTypes && !field.allowedTypes.includes(conv.newType)) {
+            continue
+          }
+
+          nextRefs.push({
+            ...r,
+            tokenId: conv.newId,
+            tokenType: conv.newType,
+            ...(conv.label !== undefined ? { lastLabel: conv.label } : {}),
+            ...(conv.imageUrl !== undefined ? { lastImageUrl: conv.imageUrl } : {})
+          })
+        }
+
+        const isMultiple = field ? !!field.multiple : Array.isArray(val)
+        nextParts[fieldKey] = isMultiple ? nextRefs : nextRefs[0] || null
+      }
+
+      // 스티커(overlay)는 스티커 본체와 부착 타겟의 타입이 같아야 하므로 불일치 시 부착 해제
+      if (stChanged && kind === "overlay") {
+        const stickerRef = normalizePartRefs(nextParts.sticker)[0]
+        const targetRef = normalizePartRefs(nextParts.target)[0]
+        if (
+          stickerRef?.tokenType &&
+          targetRef?.tokenType &&
+          stickerRef.tokenType !== targetRef.tokenType
+        ) {
+          nextParts.target = null
+        }
+      }
+
+      if (!stChanged) return st
+      changed = true
+      return {
+        ...st,
+        parts: nextParts,
+        updatedAt: Date.now()
+      }
+    })
+
+    if (!changed) return
+
+    const workingStore: BoardStructStoreData = {
+      ...storeData,
+      structs: updatedStructs
+    }
+    const { store: stState, roomId } = getServices()
+    const state = stState.getState()
+    const aliveIds = new Set<string>(
+      tokens.getAll().map((t: any) => t.id || t._id).filter(Boolean)
+    )
+    for (const c of conversions) {
+      aliveIds.add(c.newId)
+    }
+    const sceneMarkerIds = collectSceneMarkerIds(state)
+    const emptyIds = collectEmptyAutoDeleteStructIds(workingStore, aliveIds, sceneMarkerIds)
+    const { nextStore } = purgeDeletedStructsAndRefs(workingStore, emptyIds)
+    await structs.saveStore(nextStore)
+
+    window.dispatchEvent(new CustomEvent("mbh:structs-auto-changed", { detail: { migrated: true } }))
+    window.postMessage(
+      { source: "MBH_MAIN_EVENT", type: "mbh:structs-auto-changed", migrated: true },
+      "*"
+    )
+  },
+
+  /**
    * 화면 좌표(clientX, clientY) 아래에 있는 코코포리아 보드 토큰과 화면 bounding rect를 반환합니다.
    */
   getTokenAtPoint: (clientX: number, clientY: number): HoveredTokenHit | null => {

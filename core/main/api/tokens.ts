@@ -3,6 +3,15 @@ import { findItemIdFromDom } from "~utils/main/token"
 import { generateRandomId } from "~utils/utils"
 
 import { getServices } from "../hijack"
+import { structs } from "./structs"
+
+function stripUndefinedFields(obj: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
 
 function isSameFieldValue(a: any, b: any): boolean {
   if (a === b) return true
@@ -317,7 +326,14 @@ export const tokens = {
         return createdId
       }
     } else if (type === "roomMarker") {
-      baseTemplate = { ...baseTemplate, message: "", color: "#000000" }
+      baseTemplate = {
+        ...baseTemplate,
+        freezed: false,
+        text: "",
+        imageUrl: null,
+        angle: 0,
+        clickAction: null
+      }
     }
 
     // 💡 3. 기본값 위에 사용자가 입력한 payload를 덮어씌움
@@ -383,9 +399,12 @@ export const tokens = {
         const newMarkerId = Date.now().toString(16)
 
         const baseTemplate = {
-          message: "",
-          color: "#000000",
+          text: "",
+          imageUrl: null,
+          angle: 0,
+          clickAction: null,
           locked: false,
+          freezed: false,
           z: payload.z ?? maxZ,
           owner,
           createdAt: Date.now(),
@@ -559,6 +578,138 @@ export const tokens = {
       const tokenRef = doc(collection(db, "rooms", roomId, colName), tokenId)
       await deleteDoc(tokenRef)
       console.log(`[API] ${type}(${tokenId}) 삭제 완료`)
+    }
+  },
+
+  /**
+   * 스크린 패널(roomItem) <-> 마커 패널(roomMarker) 상호 전환
+   * - closed === true인 스크린 패널은 전환 대상에서 제외합니다.
+   * - 마커 text <-> 스크린 memo로 대응하며, x/y/z/width/height/locked/freezed/imageUrl/angle/clickAction을 보존합니다.
+   */
+  convertPanels: async (
+    tokenIds: string[],
+    targetType: "roomItem" | "roomMarker"
+  ): Promise<{
+    convertedCount: number
+    skippedClosedCount: number
+    createdIds: string[]
+    targetType: "roomItem" | "roomMarker"
+  }> => {
+    const uniqueIds = Array.from(new Set((tokenIds || []).filter(Boolean)))
+    if (uniqueIds.length === 0) {
+      return { convertedCount: 0, skippedClosedCount: 0, createdIds: [], targetType }
+    }
+
+    const postPatchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+    const conversions: Array<{
+      oldId: string
+      newId: string
+      newType: "roomItem" | "roomMarker"
+      label?: string
+      imageUrl?: string
+    }> = []
+    const createdIds: string[] = []
+    let skippedClosedCount = 0
+
+    for (const oldId of uniqueIds) {
+      const raw = tokens.getById(oldId)
+      if (!raw) continue
+      if (raw._type !== "roomItem" && raw._type !== "roomMarker") continue
+      if (raw._type === targetType) continue
+      if (raw.closed === true) {
+        skippedClosedCount++
+        continue
+      }
+
+      const clonedClickAction =
+        raw.clickAction !== undefined && raw.clickAction !== null
+          ? JSON.parse(JSON.stringify(raw.clickAction))
+          : null
+
+      const commonFields = {
+        x: typeof raw.x === "number" ? raw.x : 0,
+        y: typeof raw.y === "number" ? raw.y : 0,
+        z: typeof raw.z === "number" ? raw.z : 0,
+        width: typeof raw.width === "number" && raw.width > 0 ? raw.width : 2,
+        height: typeof raw.height === "number" && raw.height > 0 ? raw.height : 2,
+        locked: Boolean(raw.locked),
+        freezed: Boolean(raw.freezed),
+        angle: typeof raw.angle === "number" ? raw.angle : 0,
+        imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null,
+        clickAction: clonedClickAction
+      }
+
+      const payload =
+        targetType === "roomMarker"
+          ? stripUndefinedFields({
+              ...commonFields,
+              text: typeof raw.memo === "string" ? raw.memo : ""
+            })
+          : stripUndefinedFields({
+              ...commonFields,
+              memo: typeof raw.text === "string" ? raw.text : "",
+              type: "object",
+              active: true,
+              closed: false,
+              withoutOwner: false
+            })
+
+      const newId = await tokens.create(targetType, payload)
+      if (!newId) continue
+
+      createdIds.push(newId)
+      postPatchUpdates.push({
+        id: newId,
+        _type: targetType,
+        data: payload
+      })
+
+      const nextLabel =
+        targetType === "roomMarker"
+          ? String(payload.text || "").trim()
+          : String(payload.memo || "").trim()
+      conversions.push({
+        oldId,
+        newId,
+        newType: targetType,
+        label: nextLabel,
+        imageUrl: typeof payload.imageUrl === "string" ? payload.imageUrl : undefined
+      })
+    }
+
+    if (conversions.length === 0) {
+      return { convertedCount: 0, skippedClosedCount, createdIds: [], targetType }
+    }
+
+    // 코코포리아 내장 addRoomItem/addRoomMarker가 덮어쓴 속성(angle, locked, freezed, clickAction, z 등)을 최종 보정
+    await new Promise((r) => setTimeout(r, 30))
+    if (postPatchUpdates.length > 0) {
+      await tokens.patchBulk(postPatchUpdates)
+    }
+
+    // 기존 토큰 삭제 전에 구조체 참조를 새 토큰 ID/타입으로 이관하여 자동 삭제 방지
+    try {
+      await structs.migrateConvertedTokens(conversions)
+    } catch (err) {
+      console.warn("[API] 패널 전환 구조체 참조 이관 실패:", err)
+    }
+
+    // 새 토큰이 정상 생성된 항목에 한해서만 기존 토큰 삭제
+    for (const conv of conversions) {
+      try {
+        await tokens.delete(conv.oldId)
+      } catch (err) {
+        console.warn(`[API] 패널 전환 후 기존 토큰(${conv.oldId}) 삭제 실패:`, err)
+      }
+    }
+
+    tokens.setSelectedObjects([])
+
+    return {
+      convertedCount: conversions.length,
+      skippedClosedCount,
+      createdIds,
+      targetType
     }
   },
 

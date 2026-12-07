@@ -724,6 +724,28 @@ async function injectContextMenuItems(paper: HTMLElement) {
     return
   }
 
+  const convertPanelsWithToast = async (
+    tokenIds: string[],
+    targetType: "roomItem" | "roomMarker"
+  ) => {
+    const targetLabel = targetType === "roomMarker" ? "마커 패널" : "스크린 패널"
+    try {
+      const res = await ccf.tokens.convertPanels(tokenIds, targetType)
+      if (res.convertedCount === 0) {
+        showToast(`\u{2757} ${targetLabel}로 전환할 수 있는 토큰이 없습니다.`)
+        return
+      }
+      if (res.convertedCount === 1 && tokenIds.length === 1) {
+        showToast(`\u{2705} ${targetLabel}로 전환했습니다.`)
+      } else {
+        showToast(`\u{2705} ${res.convertedCount}개의 토큰을 ${targetLabel}로 전환했습니다.`)
+      }
+    } catch (err: any) {
+      console.error("[BattleHelper] 패널 전환 실패:", err)
+      showToast(`\u{2757} ${targetLabel} 전환 중 오류가 발생했습니다.`)
+    }
+  }
+
   // ==========================================
   // [단일 객체 우클릭 메뉴] - 스크린 패널(item) / 마커 패널(marker) / 캐릭터(character)
   // ==========================================
@@ -731,8 +753,34 @@ async function injectContextMenuItems(paper: HTMLElement) {
     (menuInfo.type === "item" || menuInfo.type === "marker" || menuInfo.type === "character") &&
     typeof menuInfo.id === "string"
   ) {
+    const convertItems: HTMLElement[] = []
+    if (menuInfo.type === "item" || menuInfo.type === "marker") {
+      try {
+        const raw = await ccf.tokens.getById(menuInfo.id)
+        if (menuInfo.type === "item" && raw?._type === "roomItem" && raw.closed !== true) {
+          convertItems.push(
+            createBtn("마커 패널로 전환", async () => {
+              await convertPanelsWithToast([menuInfo.id as string], "roomMarker")
+            })
+          )
+        } else if (
+          menuInfo.type === "marker" &&
+          raw?._type === "roomMarker" &&
+          raw.closed !== true
+        ) {
+          convertItems.push(
+            createBtn("스크린 패널로 전환", async () => {
+              await convertPanelsWithToast([menuInfo.id as string], "roomItem")
+            })
+          )
+        }
+      } catch (err) {
+        console.warn("[BattleHelper] 패널 전환 대상 조회 실패:", err)
+      }
+    }
+
     const extItems = await buildSingleTokenExtMenuItems(menuInfo.type, menuInfo.id, true)
-    insertItemsBeforeDelete(extItems, true)
+    insertItemsBeforeDelete([...convertItems, ...extItems], true)
     cleanupMenuDividers()
     return
   }
@@ -854,6 +902,40 @@ async function injectContextMenuItems(paper: HTMLElement) {
     ul.append(createBtn("겹침 우선도...", async () => {
       await promptOverlapPriority(validTokensInfo)
     }, "Z"))
+
+    // ==========================================
+    // [3-1] "마커 패널로 전환" / "스크린 패널로 전환" 버튼 (단일 종류 & 비공개 미포함 시에만)
+    // ==========================================
+    const isAllItems = selectedObjects.every((obj) => obj.selectType === "item")
+    const isAllMarkers = selectedObjects.every((obj) => obj.selectType === "marker")
+
+    if (
+      isAllItems &&
+      selectedTokensData.length === selectedObjects.length &&
+      selectedTokensData.every((t) => t._type === "roomItem" && t.closed !== true)
+    ) {
+      ul.append(
+        createBtn("마커 패널로 전환", async () => {
+          await convertPanelsWithToast(
+            selectedObjects.map((o) => o.id),
+            "roomMarker"
+          )
+        })
+      )
+    } else if (
+      isAllMarkers &&
+      selectedTokensData.length === selectedObjects.length &&
+      selectedTokensData.every((t) => t._type === "roomMarker" && t.closed !== true)
+    ) {
+      ul.append(
+        createBtn("스크린 패널로 전환", async () => {
+          await convertPanelsWithToast(
+            selectedObjects.map((o) => o.id),
+            "roomItem"
+          )
+        })
+      )
+    }
   }
 
   // ==========================================
