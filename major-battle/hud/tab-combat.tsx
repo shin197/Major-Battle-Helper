@@ -521,7 +521,7 @@ export function CombatTab({
               >
                 🎲 S={lastDice.S}
                 {typeof lastDice.unitCount === "number"
-                  ? ` · S.#=${lastDice.unitCount}`
+                  ? ` #️⃣${lastDice.unitCount}`
                   : ""}
               </span>
               <button
