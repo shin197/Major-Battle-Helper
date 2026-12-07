@@ -1,4 +1,8 @@
 import { getServices } from "../hijack"
+import {
+  beginProgrammaticTokenCreateScope,
+  markProgrammaticTokenCreated
+} from "../sync-expectations"
 import type { CcfoliaDiceToken } from "../../../utils/types"
 
 type UpdateDiceItem = Partial<CcfoliaDiceToken>
@@ -52,7 +56,14 @@ export const diceTokens = {
     }
 
     // 2. addDoc을 사용하여 새 문서 생성 (ID 자동 부여)
-    const docRef = await addDoc(diceRef, template)
+    const endCreateScope = beginProgrammaticTokenCreateScope()
+    let docRef: any
+    try {
+      docRef = await addDoc(diceRef, template)
+      markProgrammaticTokenCreated(docRef?.id)
+    } finally {
+      endCreateScope()
+    }
     console.log(`[API] 주사위 토큰 생성 완료: ${template.name}, ID: ${docRef.id}`)
 
     return docRef.id

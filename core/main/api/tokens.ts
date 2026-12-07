@@ -3,6 +3,10 @@ import { findItemIdFromDom } from "~utils/main/token"
 import { generateRandomId } from "~utils/utils"
 
 import { getServices } from "../hijack"
+import {
+  beginProgrammaticTokenCreateScope,
+  markProgrammaticTokenCreated
+} from "../sync-expectations"
 import { structs } from "./structs"
 
 function stripUndefinedFields(obj: Record<string, any>): Record<string, any> {
@@ -315,15 +319,19 @@ export const tokens = {
 
       if (addRoomItemFn) {
         const prevIds = store.getState().entities.roomItems?.ids || []
-        await store.dispatch(addRoomItemFn(payload))
-
-        let createdId: string | undefined = undefined;
-        // Redux 업데이트 지연을 대비한 폴링 (최대 1.5초)
-        for (let i = 0; i < 10; i++) {
-          const newIds = store.getState().entities.roomItems?.ids || []
-          createdId = newIds.find((id: string) => !prevIds.includes(id))
-          if (createdId) break;
-          await new Promise(r => setTimeout(r, 50))
+        const endItemScope = beginProgrammaticTokenCreateScope()
+        let createdId: string | undefined = undefined
+        try {
+          await store.dispatch(addRoomItemFn(payload))
+          for (let i = 0; i < 10; i++) {
+            const newIds = store.getState().entities.roomItems?.ids || []
+            createdId = newIds.find((id: string) => !prevIds.includes(id))
+            if (createdId) break
+            await new Promise((r) => setTimeout(r, 50))
+          }
+          markProgrammaticTokenCreated(createdId)
+        } finally {
+          endItemScope()
         }
 
         if (createdId && payload.z !== undefined) {
@@ -373,15 +381,19 @@ export const tokens = {
       // 2-A. 탈취 성공: 원본 Redux Thunk로 Dispatch
       if (addMarkerFn) {
         const prevMarkers = Object.keys(store.getState().entities.rooms?.entities[roomId]?.markers || {})
-        await store.dispatch(addMarkerFn(payload))
-
-        let createdId: string | undefined = undefined;
-        // Redux 업데이트 지연을 대비한 폴링 (최대 1.5초)
-        for (let i = 0; i < 10; i++) {
-          const newMarkers = Object.keys(store.getState().entities.rooms?.entities[roomId]?.markers || {})
-          createdId = newMarkers.find((id: string) => !prevMarkers.includes(id))
-          if (createdId) break;
-          await new Promise(r => setTimeout(r, 50))
+        const endMarkerScope = beginProgrammaticTokenCreateScope()
+        let createdId: string | undefined = undefined
+        try {
+          await store.dispatch(addMarkerFn(payload))
+          for (let i = 0; i < 10; i++) {
+            const newMarkers = Object.keys(store.getState().entities.rooms?.entities[roomId]?.markers || {})
+            createdId = newMarkers.find((id: string) => !prevMarkers.includes(id))
+            if (createdId) break
+            await new Promise((r) => setTimeout(r, 50))
+          }
+          markProgrammaticTokenCreated(createdId)
+        } finally {
+          endMarkerScope()
         }
 
         if (createdId && payload.z !== undefined) {
@@ -408,6 +420,7 @@ export const tokens = {
 
         // 💡 원본 코드에서 발견한 방식 그대로 ID 생성!
         const newMarkerId = Date.now().toString(16)
+        markProgrammaticTokenCreated(newMarkerId)
 
         const baseTemplate = {
           text: "",
@@ -441,6 +454,7 @@ export const tokens = {
       else if (type === "roomDeck") colName = "decks"
       else throw new Error(`지원하지 않는 토큰 생성 타입: ${type}`)
 
+      markProgrammaticTokenCreated(newId)
       const tokenRef = doc(collection(db, "rooms", roomId, colName), newId)
       await setDoc(tokenRef, newPayload)
       console.log(`[API] ${type}(${newId}) 생성 완료`)
@@ -481,6 +495,7 @@ export const tokens = {
 
     const newPayload = { ...baseTemplate, ...payload }
 
+    markProgrammaticTokenCreated(newId)
     const tokenRef = doc(collection(db, "rooms", roomId, "items"), newId)
     await setDoc(tokenRef, newPayload)
     console.log(`[API] roomItem(${newId}) 수동 생성 완료`)

@@ -29,16 +29,24 @@ import {
 } from "./co-drag-ghost"
 import {
   clearAllSyncExpectations,
+  clearEmptyClonedTrayOriginIfMoved,
   consumeExpectedTokenActive,
   consumeExpectedTokenMove,
   deleteExpectedTokenMove,
   expectProgrammaticTokenActive,
   expectProgrammaticTokenMove,
-  getLatestExpectedTokenBase
+  getLatestExpectedTokenBase,
+  isClonedTokenInteractionSuppressed,
+  isProgrammaticCreatedToken,
+  isProgrammaticTokenCreateActive,
+  markClonedTokenInteractionSuppressed,
+  markProgrammaticTokenCreated,
+  shouldSuppressClonedTrayChildCapture
 } from "./sync-expectations"
 import {
   collectEmptyAutoDeleteStructIds,
   collectSceneMarkerIds,
+  expandCloneGraph,
   normalizePartRefs,
   purgeDeletedStructsAndRefs,
   structs
@@ -76,6 +84,12 @@ interface RawTokenSnapshot {
   tags: string[]
   clickAction?: any
   clickActionJson: string
+  imageUrl: string
+  coverImageUrl: string
+  color: string
+  deckId: string
+  statusJson: string
+  paramsJson: string
 }
 
 interface DetectedMove {
@@ -164,7 +178,13 @@ function toSnapshot(id: string, type: BoardTokenType, raw: any): RawTokenSnapsho
     params,
     tags,
     clickAction,
-    clickActionJson: serializeClickAction(clickAction)
+    clickActionJson: serializeClickAction(clickAction),
+    imageUrl: String(raw.imageUrl || raw.iconUrl || ""),
+    coverImageUrl: String(raw.coverImageUrl || ""),
+    color: String(raw.color || ""),
+    deckId: String(raw.deckId || ""),
+    statusJson: Array.isArray(raw.status) ? serializeClickAction(raw.status) : "",
+    paramsJson: params ? serializeClickAction(params) : ""
   }
 }
 
@@ -232,6 +252,7 @@ function buildSyncIndex(): {
   overlaysByTargetId: Map<string, OverlaySyncEntry[]>
   allStickerTokenIds: Set<string>
   floatingTextEditableTokenIds: Set<string>
+  cloneableTokenIds: Set<string>
   hasAutoDelete: boolean
 } {
   const storeData = structs.loadStore()
@@ -285,6 +306,7 @@ function buildSyncIndex(): {
   const overlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   const allStickerTokenIds = new Set<string>()
   const floatingTextEditableTokenIds = new Set<string>()
+  const cloneableTokenIds = new Set<string>()
   let hasAutoDelete = false
 
   for (const st of storeData.structs || []) {
@@ -295,6 +317,23 @@ function buildSyncIndex(): {
     if (!schema) continue
 
     const kind = resolveStructKind(st, schema)
+    if (kind === "group") {
+      const groupRefs = normalizePartRefs(st.parts?.tokens)
+      if (groupRefs.length >= 2) {
+        for (const r of groupRefs) {
+          if (r.tokenId) cloneableTokenIds.add(r.tokenId)
+        }
+      }
+    } else if (kind === "container" || kind === "floating_text") {
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) cloneableTokenIds.add(panelRef.tokenId)
+    } else if (kind === "overlay") {
+      const stickerRef = normalizePartRefs(st.parts?.sticker)[0]
+      const targetRef = normalizePartRefs(st.parts?.target)[0]
+      if (stickerRef?.tokenId) cloneableTokenIds.add(stickerRef.tokenId)
+      if (stickerRef?.tokenId && targetRef?.tokenId) cloneableTokenIds.add(targetRef.tokenId)
+    }
+
     if (kind === "floating_text") {
       const panelRef = normalizePartRefs(st.parts?.panel)[0]
       if (panelRef?.tokenId) {
@@ -388,8 +427,174 @@ function buildSyncIndex(): {
     overlaysByTargetId,
     allStickerTokenIds,
     floatingTextEditableTokenIds,
+    cloneableTokenIds,
     hasAutoDelete
   }
+}
+
+function stripTrailingCopyNumber(name: string): string {
+  return (name || "").trim().replace(/(?:\s*\(\d+\))+\s*$/, "").trim()
+}
+
+function isVanillaDuplicateCandidateMatch(
+  cur: RawTokenSnapshot,
+  cand: RawTokenSnapshot
+): boolean {
+  if (cand.id === cur.id || !isSnapVisible(cand) || cand.type !== cur.type) return false
+  if (
+    Math.abs(cur.x - cand.x) >= POS_EPSILON ||
+    Math.abs(cur.y - cand.y) >= POS_EPSILON
+  ) {
+    return false
+  }
+
+  if (cur.type === "roomItem") {
+    return (
+      cur.imageUrl === cand.imageUrl &&
+      cur.coverImageUrl === cand.coverImageUrl &&
+      cur.width === cand.width &&
+      cur.height === cand.height &&
+      Math.abs(cur.angle - cand.angle) < POS_EPSILON &&
+      (cur.memo ?? "") === (cand.memo ?? "") &&
+      cur.closed === cand.closed &&
+      cur.clickActionJson === cand.clickActionJson &&
+      cur.deckId === cand.deckId
+    )
+  }
+
+  if (cur.type === "roomMarker") {
+    return (
+      cur.imageUrl === cand.imageUrl &&
+      cur.width === cand.width &&
+      cur.height === cand.height &&
+      Math.abs(cur.angle - cand.angle) < POS_EPSILON &&
+      (cur.text ?? "") === (cand.text ?? "") &&
+      cur.color === cand.color &&
+      cur.clickActionJson === cand.clickActionJson
+    )
+  }
+
+  if (cur.type === "roomCharacter") {
+    // 바닐라 캐릭터 '복제'는 원본과 같은 위치에 생성되며 이름 끝에 (0), (1) 등 숫자 접미사가 붙음
+    // (반면 바닐라 캐릭터 복사/붙여넣기는 접미사 없이 동일 이름으로 (-12*size, -12*size)에 배치됨)
+    if (!/\(\d+\)\s*$/.test(cur.label)) return false
+    if (cur.label.trim() === cand.label.trim()) return false
+    if (stripTrailingCopyNumber(cur.label) !== stripTrailingCopyNumber(cand.label)) {
+      return false
+    }
+    return (
+      cur.size === cand.size &&
+      Math.abs(cur.angle - cand.angle) < POS_EPSILON &&
+      cur.imageUrl === cand.imageUrl &&
+      cur.statusJson === cand.statusJson &&
+      cur.paramsJson === cand.paramsJson
+    )
+  }
+
+  // roomDeck, roomDice는 바닐라 코코포리아 '복제' 동작 규격이 정의되지 않아 트리거 감지 대상에서 보류
+  return false
+}
+
+function buildCloneEquivalenceSignature(
+  candId: string,
+  prevSnaps: Map<string, RawTokenSnapshot>,
+  cloneableTokenIds: Set<string>
+): string {
+  if (!cloneableTokenIds.has(candId)) return "__PLAIN__"
+  const rawLikeMap = new Map<string, any>()
+  for (const [tid, s] of prevSnaps.entries()) {
+    rawLikeMap.set(tid, {
+      id: tid,
+      _type: s.type,
+      active: s.active,
+      visible: s.visible
+    })
+  }
+  const storeData = structs.loadStore()
+  const expanded = expandCloneGraph([candId], storeData, rawLikeMap)
+  if (expanded.structs.length === 0) return "__PLAIN__"
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    if (sc?.id) schemaById.set(sc.id, sc)
+  }
+
+  const structSigs = expanded.structs
+    .map((st) => {
+      const kind = resolveStructKind(st, schemaById.get(st.schemaId) || null)
+      return `${kind}:${serializeClickAction(st.extConfig || null)}:${serializeClickAction(
+        st.containerLayoutOverrides || null
+      )}:${Boolean(st.syncMovement)}:${Boolean(st.autoArrangeOnDrop)}`
+    })
+    .sort()
+
+  const tokenSigs = expanded.tokenIds
+    .map((tid) => {
+      const s = prevSnaps.get(tid)
+      if (!s) return ""
+      const baseName = s.type === "roomCharacter" ? stripTrailingCopyNumber(s.label) : s.label
+      return `${s.type}@${s.x},${s.y},${s.width}x${s.height},${s.angle}:${s.imageUrl}:${baseName}`
+    })
+    .filter(Boolean)
+    .sort()
+
+  return `${structSigs.join("|")}##${tokenSigs.join("|")}`
+}
+
+function detectVanillaDuplicateSource(
+  cur: RawTokenSnapshot,
+  prevSnaps: Map<string, RawTokenSnapshot>,
+  cloneableTokenIds: Set<string>
+): string | null {
+  if (
+    cur.type !== "roomItem" &&
+    cur.type !== "roomMarker" &&
+    cur.type !== "roomCharacter"
+  ) {
+    return null
+  }
+
+  const matched: RawTokenSnapshot[] = []
+  for (const cand of prevSnaps.values()) {
+    if (isVanillaDuplicateCandidateMatch(cur, cand)) {
+      matched.push(cand)
+    }
+  }
+  if (matched.length === 0) return null
+
+  let maxZ = -Infinity
+  for (const c of matched) {
+    if (c.z > maxZ) maxZ = c.z
+  }
+  const topCands = matched.filter((c) => Math.abs(c.z - maxZ) < POS_EPSILON)
+
+  if (topCands.length > 1) {
+    const firstSig = buildCloneEquivalenceSignature(
+      topCands[0].id,
+      prevSnaps,
+      cloneableTokenIds
+    )
+    for (let i = 1; i < topCands.length; i++) {
+      const sig = buildCloneEquivalenceSignature(
+        topCands[i].id,
+        prevSnaps,
+        cloneableTokenIds
+      )
+      if (sig !== firstSig) {
+        console.warn(
+          "[MBH Clone] 동일 좌표·Z축에 서로 다른 구조의 원본 후보가 겹쳐 있어 바닐라 복제 확장을 보류합니다.",
+          { duplicatedId: cur.id, candidateIds: topCands.map((c) => c.id) }
+        )
+        return null
+      }
+    }
+  }
+
+  const chosen = topCands[topCands.length - 1]
+  if (!cloneableTokenIds.has(chosen.id)) {
+    return null
+  }
+  return chosen.id
 }
 
 function isRoomOwnerInState(state: any, roomId: string): boolean {
@@ -413,6 +618,7 @@ function startStructMovementWatcher(store: any) {
   let cachedOverlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   let cachedStickerTokenIds = new Set<string>()
   let cachedFloatingTextEditableIds = new Set<string>()
+  let cachedCloneableTokenIds = new Set<string>()
   let cachedHasAutoDelete = false
 
   let lastRoomItemsRef: any = null
@@ -423,6 +629,23 @@ function startStructMovementWatcher(store: any) {
   let lastRoomScenesRef: any = null
 
   const dropSuppressedUntil = new Map<string, number>()
+  const processedVanillaCloneIds = new Set<string>()
+  let vanillaCloneChain: Promise<void> = Promise.resolve()
+
+  const enqueueVanillaDuplicateReplication = (
+    sourceTokenId: string,
+    duplicatedTokenId: string
+  ) => {
+    vanillaCloneChain = vanillaCloneChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await structs.replicateVanillaDuplicate(sourceTokenId, duplicatedTokenId)
+        } catch (err) {
+          console.warn("[MBH Clone] 바닐라 복제 후속 확장 오브젝트 생성 실패:", err)
+        }
+      })
+  }
   const inFlightFloatingTextActions = new Map<string, { json: string; expiresAt: number }>()
   const queuedMoves = new Map<string, DetectedMove>()
   const queuedDrops = new Map<string, QueuedContainerDrop>()
@@ -520,6 +743,7 @@ function startStructMovementWatcher(store: any) {
     cachedOverlaysByTargetId = idx.overlaysByTargetId
     cachedStickerTokenIds = idx.allStickerTokenIds
     cachedFloatingTextEditableIds = idx.floatingTextEditableTokenIds
+    cachedCloneableTokenIds = idx.cloneableTokenIds
     cachedHasAutoDelete = idx.hasAutoDelete
     return true
   }
@@ -533,6 +757,9 @@ function startStructMovementWatcher(store: any) {
     if (!entries || entries.length === 0) return []
     const traySnap = snapsContext.get(trayId)
     if (!traySnap || !isSnapVisible(traySnap)) return []
+    if (shouldSuppressClonedTrayChildCapture(trayId, traySnap.x, traySnap.y, now)) {
+      return []
+    }
 
     const matched: string[] = []
     for (const [candId, rawCand] of snapsContext.entries()) {
@@ -959,6 +1186,7 @@ function startStructMovementWatcher(store: any) {
       ghostController?.reset()
       clearAllSyncExpectations()
       dropSuppressedUntil.clear()
+      processedVanillaCloneIds.clear()
       queuedMoves.clear()
       queuedDrops.clear()
       queuedOverlayAttaches.clear()
@@ -990,6 +1218,7 @@ function startStructMovementWatcher(store: any) {
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0 &&
       cachedFloatingTextEditableIds.size === 0 &&
+      cachedCloneableTokenIds.size === 0 &&
       !cachedHasAutoDelete
     ) {
       seeded = false
@@ -1144,6 +1373,16 @@ function startStructMovementWatcher(store: any) {
     let addedOverlayAttach = false
     const overlayPropPatches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
     const scheduledOverlayActiveIds = new Set<string>()
+    let newlyCreatedMarkerCount = 0
+    for (const [nid, ncur] of currentSnaps.entries()) {
+      if (!snapshotMap.has(nid)) {
+        if (isProgrammaticTokenCreateActive()) {
+          markProgrammaticTokenCreated(nid, now)
+        } else if (ncur.type === "roomMarker" && isSnapVisible(ncur)) {
+          newlyCreatedMarkerCount++
+        }
+      }
+    }
 
     for (const [id, cur] of currentSnaps.entries()) {
       const prev = snapshotMap.get(id)
@@ -1269,9 +1508,36 @@ function startStructMovementWatcher(store: any) {
         continue
       }
 
+      // 1-C) 바닐라 코코포리아 '복제' 액션 감지 및 확장 오브젝트 자동 복제 (방장 리더 단독 실행)
+      if (
+        isNewlyCreated &&
+        !scenesChanged &&
+        cachedCloneableTokenIds.size > 0 &&
+        !processedVanillaCloneIds.has(id) &&
+        !isProgrammaticTokenCreateActive() &&
+        !isProgrammaticCreatedToken(id, now) &&
+        !(cur.type === "roomMarker" && newlyCreatedMarkerCount > 1)
+      ) {
+        processedVanillaCloneIds.add(id)
+        const sourceId = detectVanillaDuplicateSource(
+          cur,
+          snapshotMap,
+          cachedCloneableTokenIds
+        )
+        if (sourceId) {
+          markProgrammaticTokenCreated(id, now)
+          markClonedTokenInteractionSuppressed(id, 4000, now)
+          enqueueVanillaDuplicateReplication(sourceId, id)
+          continue
+        }
+      }
+
+      const cloneInteractionSuppressed = isClonedTokenInteractionSuppressed(id, now)
+
       // 2-A) 미부착 스티커(overlay)의 완전 겹침 자동 부착 감지 (방장 단독 실행)
       const overlayEntry = cachedOverlayByStickerId.get(id)
       if (
+        !cloneInteractionSuppressed &&
         overlayEntry &&
         !overlayEntry.targetId &&
         (cur.type === "roomItem" || cur.type === "roomMarker")
@@ -1310,6 +1576,7 @@ function startStructMovementWatcher(store: any) {
         dropSuppressedUntil.delete(id)
       }
       if (
+        !cloneInteractionSuppressed &&
         suppressedExpiry <= now &&
         cachedAutoContainers.length > 0 &&
         !cachedContainerTokenIds.has(id) &&
@@ -1363,6 +1630,9 @@ function startStructMovementWatcher(store: any) {
 
       // 트레이 이동 직전 스냅샷(snapshotMap)을 기준으로 올라와 있던 활성 자식 토큰 및 하위 피어를 즉시 캡처
       const capturedPeers = collectCoMovePeers(id, snapshotMap, now)
+      if (hasTrayMove) {
+        clearEmptyClonedTrayOriginIfMoved(id, cur.x, cur.y)
+      }
       if (capturedPeers.size === 0 && !hasGroupMove && !hasAttachedTarget && !hasAttachedStickers) {
         continue
       }

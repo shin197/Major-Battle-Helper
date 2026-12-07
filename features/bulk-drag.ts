@@ -1047,113 +1047,47 @@ const onKeyDown = (e: KeyboardEvent) => {
     const winSel = window.getSelection()?.toString()
     if (winSel && winSel.length > 0) return
 
-    const tokensToCopy = Array.from(selected)
-
-    const buildAndCopyBundle = async (tokenDatas: any[]) => {
-      if (tokenDatas.length === 0) return
-
-      const toGridCoord = (t: any) =>
-        t._type === "roomCharacter"
-          ? { gx: (t.x || 0) / GRID_SIZE, gy: (t.y || 0) / GRID_SIZE }
-          : { gx: t.x || 0, gy: t.y || 0 }
-
-      let minX = Infinity,
-        maxX = -Infinity
-      let minY = Infinity,
-        maxY = -Infinity
-
-      for (const tokenData of tokenDatas) {
-        const { gx, gy } = toGridCoord(tokenData)
-        if (gx < minX) minX = gx
-        if (gx > maxX) maxX = gx
-        if (gy < minY) minY = gy
-        if (gy > maxY) maxY = gy
-      }
-
-      // 🌟 그룹의 '정중앙' 그리드 좌표를 계산하여 영점으로 삼습니다.
-      const originX = Math.round((minX + maxX) / 2)
-      const originY = Math.round((minY + maxY) / 2)
-
-      const bundleItems = []
-
-      for (const tokenData of tokenDatas) {
-        const {
-          id,
-          _id,
-          _type,
-          owner,
-          createdAt,
-          updatedAt,
-          speaking,
-          ...cleanData
-        } = tokenData
-
-        if (
-          _type === "roomCharacter" ||
-          _type === "roomItem" ||
-          _type === "roomMarker" ||
-          _type === "roomDeck" ||
-          _type === "roomDice"
-        ) {
-          const { gx, gy } = toGridCoord(tokenData)
-          bundleItems.push({
-            kind: _type,
-            data: cleanData,
-            dx: gx - originX, // 중심점으로부터 그리드 단위 상대 오프셋
-            dy: gy - originY
-          })
-        }
-      }
-
-      if (bundleItems.length === 0) return
-
-      const clipboardText = JSON.stringify({
-        kind: "ccfTokenBundle",
-        items: bundleItems
-      })
-
-      await navigator.clipboard.writeText(clipboardText)
-      showToast(`✅ ${bundleItems.length}개 토큰을 복사했습니다.`)
+    const seedIdSet = new Set<string>()
+    for (const el of Array.from(selected)) {
+      const domId = findItemIdFromDom(el)
+      if (domId) seedIdSet.add(domId)
     }
 
-    if (tokensToCopy.length > 0) {
-      e.preventDefault()
-        ; (async () => {
-          const tokenDatas = []
-          for (const el of tokensToCopy) {
-            const domId = findItemIdFromDom(el)
-            if (!domId) continue
-
-            const tokenData = await fetchTokenData(domId)
-            if (!tokenData) continue
-
-            tokenDatas.push(tokenData)
+    if (seedIdSet.size === 0) {
+      const reduxSelected = window.__MY_REDUX?.getState?.()?.app?.state?.selectedObjects
+      if (Array.isArray(reduxSelected)) {
+        for (const obj of reduxSelected) {
+          if (typeof obj?.id === "string" && obj.id) {
+            seedIdSet.add(obj.id)
           }
-          await buildAndCopyBundle(tokenDatas)
-        })()
-      return
+        }
+      }
     }
 
-    // 다중 선택(휠 드래그)이 비어있고, 코코포리아 기본 선택에 캐릭터가 잡혀 있는 경우 단일/기본 선택 캐릭터 복사 지원
-    ; (async () => {
-      try {
-        const state = await ccf.getReduxState()
-        const selectedObjects = state?.app?.state?.selectedObjects || []
-        if (!Array.isArray(selectedObjects) || selectedObjects.length === 0) return
-        if (!selectedObjects.some((o: any) => o.selectType === "character")) return
+    if (seedIdSet.size === 0) return
 
-        const allTokens = await ccf.tokens.getAll()
-        const selectedIdSet = new Set(selectedObjects.map((o: any) => o.id))
-        const matched = allTokens.filter((t: any) =>
-          selectedIdSet.has(t.id || t._id)
-        )
-        if (matched.length > 0) {
-          await buildAndCopyBundle(matched)
+    e.preventDefault()
+    e.stopImmediatePropagation()
+
+    void (async () => {
+      try {
+        const bundle = await ccf.structs.prepareCloneBundle(Array.from(seedIdSet))
+        if (!bundle || !Array.isArray(bundle.items) || bundle.items.length === 0) return
+
+        await navigator.clipboard.writeText(JSON.stringify(bundle))
+        const structCount = Array.isArray(bundle.structs) ? bundle.structs.length : 0
+        if (structCount > 0) {
+          showToast(
+            `✅ ${bundle.items.length}개 토큰 · ${structCount}개 확장 오브젝트를 복사했습니다.`
+          )
+        } else {
+          showToast(`✅ ${bundle.items.length}개 토큰을 복사했습니다.`)
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error("[BulkDrag] 클립보드 번들 복사 실패:", err)
       }
     })()
+    return
   }
 }
 

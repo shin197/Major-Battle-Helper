@@ -1,4 +1,8 @@
 import { getServices } from "../hijack"
+import {
+  beginProgrammaticTokenCreateScope,
+  markProgrammaticTokenCreated
+} from "../sync-expectations"
 import { generateRandomId } from "~utils/utils"
 import { tokens } from "./tokens"
 
@@ -35,7 +39,14 @@ export const decks = {
       createdAt: Date.now()
     }
 
-    const docRef = await addDoc(collection(db, "rooms", roomId, "decks"), payload)
+    const endCreateScope = beginProgrammaticTokenCreateScope()
+    let docRef: any
+    try {
+      docRef = await addDoc(collection(db, "rooms", roomId, "decks"), payload)
+      markProgrammaticTokenCreated(docRef?.id)
+    } finally {
+      endCreateScope()
+    }
     console.log(`[API] 덱(${docRef.id}) 커스텀 생성 완료 (카드 수: ${items.length})`)
 
     return docRef.id

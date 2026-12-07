@@ -418,6 +418,45 @@ export interface HoveredTokenHit {
   rect: { left: number; top: number; width: number; height: number }
 }
 
+export interface CloneBundleTokenItem {
+  sourceTokenId: string
+  kind: BoardTokenType
+  data: Record<string, any>
+  /** 번들 기준점(origin) 대비 그리드(1칸 = 24px) 단위 상대 좌표 */
+  dx: number
+  dy: number
+}
+
+export interface CloneBundleStructItem {
+  sourceStructId: string
+  schemaId: string
+  kind: ExtensionObjectKind
+  name: string
+  parts: Record<string, BoardStructPartValue>
+  tags?: string[]
+  syncMovement?: boolean
+  persistent?: boolean
+  autoDeleteWhenEmpty?: boolean
+  autoArrangeOnDrop?: boolean
+  allowedChildTypes?: BoardTokenType[]
+  childTagFilter?: TagFilterExpression
+  containerLayoutOverrides?: Record<string, ContainerLayoutConfig>
+  extConfig?: Record<string, any>
+}
+
+export interface CcfTokenBundle {
+  kind: "ccfTokenBundle"
+  items: CloneBundleTokenItem[]
+  structs?: CloneBundleStructItem[]
+}
+
+export interface SpawnCloneBundleResult {
+  createdTokenIds: string[]
+  createdStructIds: string[]
+  createdTokenCount: number
+  createdStructCount: number
+}
+
 export type CcRes =
   | { id: string; type: "ccfolia:result"; ok: true; value: any }
   | { id: string; type: "ccfolia:result"; ok: false; error: string }

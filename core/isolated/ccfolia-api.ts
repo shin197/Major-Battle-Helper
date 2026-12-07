@@ -3,11 +3,13 @@ import type {
   BoardStructTemplate,
   BoardToken,
   CcfoliaCharacter,
+  CcfTokenBundle,
   ContainerArrangeResult,
   ContainerLayoutConfig,
   ContainerPlacementResult,
   HoveredTokenHit,
   ResolvedBoardStruct,
+  SpawnCloneBundleResult,
   SpawnStructFromTemplateOptions,
   SpawnStructFromTemplateResult,
   TagQueryOptions,
@@ -48,7 +50,8 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
       method === "structs.deleteStructWithMode" ||
       method === "structs.saveStore" ||
       method === "structs.attachOverlayToTarget" ||
-      method === "structs.setFloatingText"
+      method === "structs.setFloatingText" ||
+      method === "structs.spawnCloneBundle"
       ? 30000
       : 5000)
   })
@@ -410,6 +413,10 @@ export const ccf = {
         structId,
         text
       ),
+    prepareCloneBundle: (seedTokenIds: string[]) =>
+      ccfoliaRPC<CcfTokenBundle>("structs.prepareCloneBundle", seedTokenIds),
+    spawnCloneBundle: (bundle: CcfTokenBundle, origin: { x: number; y: number }) =>
+      ccfoliaRPC<SpawnCloneBundleResult>("structs.spawnCloneBundle", bundle, origin),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }

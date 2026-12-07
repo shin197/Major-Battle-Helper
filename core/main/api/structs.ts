@@ -46,14 +46,19 @@ import type {
   BoardStructTemplate,
   BoardToken,
   BoardTokenType,
+  CcfTokenBundle,
+  CloneBundleStructItem,
+  CloneBundleTokenItem,
   ContainerArrangeResult,
   ContainerLayoutConfig,
   ContainerPlacementResult,
+  ExtensionObjectKind,
   HoveredTokenHit,
   ResolvedBoardStruct,
   ResolvedContainerStructHit,
   ResolvedPartItem,
   ResolvedStructPart,
+  SpawnCloneBundleResult,
   SpawnStructFromTemplateOptions,
   SpawnStructFromTemplateResult,
   StructFieldDef,
@@ -66,10 +71,16 @@ import type {
 
 import { getServices } from "../hijack"
 import {
+  beginProgrammaticTokenCreateScope,
   expectProgrammaticTokenActive,
-  expectProgrammaticTokenMove
+  expectProgrammaticTokenMove,
+  markClonedTokenInteractionSuppressed,
+  markEmptyClonedTrayOrigin,
+  markProgrammaticTokenCreated
 } from "../sync-expectations"
 import { characters } from "./characters"
+import { decks } from "./decks"
+import { diceTokens } from "./dice-tokens"
 import { notes } from "./notes"
 import { tokens } from "./tokens"
 
@@ -696,6 +707,642 @@ function extractTemplateTokenPayload(raw: any, type: BoardTokenType): Record<str
     name: typeof raw.name === "string" ? raw.name : undefined,
     imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : undefined
   })
+}
+
+function rawTokenToGridCoords(raw: any): { gx: number; gy: number } {
+  const type = (raw?._type || "roomItem") as BoardTokenType
+  const rx = typeof raw?.x === "number" && Number.isFinite(raw.x) ? raw.x : 0
+  const ry = typeof raw?.y === "number" && Number.isFinite(raw.y) ? raw.y : 0
+  return type === "roomCharacter"
+    ? { gx: rx / GRID_PX, gy: ry / GRID_PX }
+    : { gx: rx, gy: ry }
+}
+
+function makeClonedStructName(baseName: string, existingNames: Set<string>): string {
+  const trimmed = (baseName || "").trim() || "오브젝트"
+  const stem = trimmed.replace(/\s*\(\d+\)\s*$/, "").trim() || trimmed
+  let n = 2
+  while (existingNames.has(`${stem} (${n})`)) {
+    n++
+  }
+  const next = `${stem} (${n})`
+  existingNames.add(next)
+  return next
+}
+
+function resolveBuiltinSchemaIdForKind(kind: ExtensionObjectKind, fallbackSchemaId: string): string {
+  if (kind === "group") return BUILTIN_GROUP_SCHEMA_ID
+  if (kind === "container") return BUILTIN_CONTAINER_SCHEMA_ID
+  if (kind === "overlay") return BUILTIN_OVERLAY_SCHEMA_ID
+  if (kind === "floating_text") return BUILTIN_FLOATING_TEXT_SCHEMA_ID
+  return fallbackSchemaId
+}
+
+export function expandCloneGraph(
+  seedTokenIds: string[],
+  storeData: BoardStructStoreData,
+  rawTokenMap: Map<string, any>
+): {
+  tokenIds: string[]
+  structs: BoardStructInstance[]
+} {
+  const tokenIdSet = new Set<string>()
+  for (const sid of seedTokenIds || []) {
+    const raw = sid ? rawTokenMap.get(sid) : null
+    if (raw && isRawTokenVisible(raw)) {
+      tokenIdSet.add(sid)
+    }
+  }
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    if (sc?.id) schemaById.set(sc.id, sc)
+  }
+
+  const structIdSet = new Set<string>()
+  let changed = true
+
+  while (changed) {
+    changed = false
+    for (const st of storeData.structs || []) {
+      if (!st?.id) continue
+      const schema = schemaById.get(st.schemaId) || null
+      const kind = resolveStructKind(st, schema)
+
+      // Rule: custom 및 미구현 종류는 복제 확장 대상에서 제외
+      if (kind === "group") {
+        const aliveMemberIds = normalizePartRefs(st.parts?.tokens)
+          .map((r) => r.tokenId)
+          .filter((tid): tid is string => {
+            if (!tid) return false
+            const raw = rawTokenMap.get(tid)
+            return !!raw && isRawTokenVisible(raw)
+          })
+
+        if (aliveMemberIds.length >= 2 && aliveMemberIds.some((tid) => tokenIdSet.has(tid))) {
+          if (!structIdSet.has(st.id)) {
+            structIdSet.add(st.id)
+            changed = true
+          }
+          for (const tid of aliveMemberIds) {
+            if (!tokenIdSet.has(tid)) {
+              tokenIdSet.add(tid)
+              changed = true
+            }
+          }
+        }
+      } else if (kind === "overlay") {
+        const stickerId = normalizePartRefs(st.parts?.sticker)[0]?.tokenId || ""
+        const stickerRaw = stickerId ? rawTokenMap.get(stickerId) : null
+        if (!stickerId || !stickerRaw || !isRawTokenVisible(stickerRaw)) continue
+
+        const rawTargetId = normalizePartRefs(st.parts?.target)[0]?.tokenId || ""
+        const targetRaw = rawTargetId ? rawTokenMap.get(rawTargetId) : null
+        const targetId =
+          rawTargetId && targetRaw && isRawTokenVisible(targetRaw) ? rawTargetId : null
+
+        if (targetId) {
+          // 스티커 복제 또는 부착된 타겟 토큰 복제 모두 양쪽을 함께 복제
+          if (tokenIdSet.has(stickerId) || tokenIdSet.has(targetId)) {
+            if (!structIdSet.has(st.id)) {
+              structIdSet.add(st.id)
+              changed = true
+            }
+            if (!tokenIdSet.has(stickerId)) {
+              tokenIdSet.add(stickerId)
+              changed = true
+            }
+            if (!tokenIdSet.has(targetId)) {
+              tokenIdSet.add(targetId)
+              changed = true
+            }
+          }
+        } else if (tokenIdSet.has(stickerId)) {
+          if (!structIdSet.has(st.id)) {
+            structIdSet.add(st.id)
+            changed = true
+          }
+        }
+      } else if (kind === "container" || kind === "floating_text") {
+        const panelId = normalizePartRefs(st.parts?.panel)[0]?.tokenId || ""
+        if (panelId && tokenIdSet.has(panelId)) {
+          if (!structIdSet.has(st.id)) {
+            structIdSet.add(st.id)
+            changed = true
+          }
+        }
+      }
+    }
+  }
+
+  const matchedStructs = (storeData.structs || []).filter((st) => structIdSet.has(st.id))
+  return {
+    tokenIds: Array.from(tokenIdSet),
+    structs: matchedStructs
+  }
+}
+
+function buildCloneBundleInternal(
+  seedTokenIds: string[],
+  customOrigin?: { gx: number; gy: number }
+): CcfTokenBundle {
+  const allRaw = tokens.getAll()
+  const rawTokenMap = new Map<string, any>()
+  for (const t of allRaw) {
+    const id = String(t?.id || t?._id || "")
+    if (id) rawTokenMap.set(id, t)
+  }
+
+  const storeData = structs.loadStore()
+  const expanded = expandCloneGraph(seedTokenIds, storeData, rawTokenMap)
+  if (expanded.tokenIds.length === 0) {
+    return { kind: "ccfTokenBundle", items: [], structs: [] }
+  }
+
+  let originX = 0
+  let originY = 0
+  if (customOrigin) {
+    originX = customOrigin.gx
+    originY = customOrigin.gy
+  } else {
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (const tid of expanded.tokenIds) {
+      const raw = rawTokenMap.get(tid)
+      if (!raw) continue
+      const { gx, gy } = rawTokenToGridCoords(raw)
+      if (gx < minX) minX = gx
+      if (gx > maxX) maxX = gx
+      if (gy < minY) minY = gy
+      if (gy > maxY) maxY = gy
+    }
+    originX = Math.round((minX + maxX) / 2)
+    originY = Math.round((minY + maxY) / 2)
+  }
+
+  const items: CloneBundleTokenItem[] = []
+  for (const tid of expanded.tokenIds) {
+    const raw = rawTokenMap.get(tid)
+    if (!raw) continue
+    const kind = (raw._type || "roomItem") as BoardTokenType
+    if (
+      kind !== "roomCharacter" &&
+      kind !== "roomItem" &&
+      kind !== "roomMarker" &&
+      kind !== "roomDeck" &&
+      kind !== "roomDice"
+    ) {
+      continue
+    }
+    const {
+      id: _ignoreId,
+      _id: _ignoreUnderscoreId,
+      _type: _ignoreType,
+      owner: _ignoreOwner,
+      createdAt: _ignoreCreated,
+      updatedAt: _ignoreUpdated,
+      speaking: _ignoreSpeaking,
+      ...cleanData
+    } = raw
+
+    const { gx, gy } = rawTokenToGridCoords(raw)
+    items.push({
+      sourceTokenId: tid,
+      kind,
+      data: deepClone(cleanData),
+      dx: Math.round((gx - originX) * 1000) / 1000,
+      dy: Math.round((gy - originY) * 1000) / 1000
+    })
+  }
+
+  const schemaById = new Map<string, BoardStructSchema>()
+  for (const sc of storeData.schemas || []) {
+    if (sc?.id) schemaById.set(sc.id, sc)
+  }
+
+  const bundleStructs: CloneBundleStructItem[] = expanded.structs.map((st) => {
+    const kind = resolveStructKind(st, schemaById.get(st.schemaId) || null)
+    return stripUndefined({
+      sourceStructId: st.id,
+      schemaId: resolveBuiltinSchemaIdForKind(kind, st.schemaId),
+      kind,
+      name: st.name,
+      parts: deepClone(st.parts || {}),
+      tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
+      syncMovement: st.syncMovement,
+      persistent: st.persistent,
+      autoDeleteWhenEmpty: st.autoDeleteWhenEmpty,
+      autoArrangeOnDrop: st.autoArrangeOnDrop,
+      allowedChildTypes: Array.isArray(st.allowedChildTypes)
+        ? [...st.allowedChildTypes]
+        : undefined,
+      childTagFilter: hasActiveTagFilter(st.childTagFilter)
+        ? normalizeTagFilterExpression(st.childTagFilter)
+        : undefined,
+      containerLayoutOverrides:
+        st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
+          ? deepClone(st.containerLayoutOverrides)
+          : undefined,
+      extConfig:
+        st.extConfig && Object.keys(st.extConfig).length > 0
+          ? deepClone(st.extConfig)
+          : undefined
+    }) as CloneBundleStructItem
+  })
+
+  return {
+    kind: "ccfTokenBundle",
+    items,
+    structs: bundleStructs
+  }
+}
+
+async function executeCloneSpawn(options: {
+  bundle: CcfTokenBundle
+  originX: number
+  originY: number
+  preExistingMap?: Map<string, string>
+  markClonedTraysAtOrigin?: boolean
+}): Promise<SpawnCloneBundleResult> {
+  const { bundle, originX, originY, preExistingMap, markClonedTraysAtOrigin } = options
+  const rawItems = Array.isArray(bundle?.items) ? bundle.items : []
+  const rawStructs = Array.isArray(bundle?.structs) ? bundle.structs : []
+
+  if (rawItems.length === 0) {
+    return {
+      createdTokenIds: [],
+      createdStructIds: [],
+      createdTokenCount: 0,
+      createdStructCount: 0
+    }
+  }
+
+  const stickerSourceIds = new Set<string>()
+  for (const st of rawStructs) {
+    if (st?.kind === "overlay") {
+      const sid = normalizePartRefs(st.parts?.sticker)[0]?.tokenId
+      if (sid) stickerSourceIds.add(sid)
+    }
+  }
+
+  // Z-순서 보존: 낮은 z 우선, 동일 z에서는 타겟 토큰을 스티커보다 먼저 배치하여 스티커가 항상 위에 오도록 보장
+  const sortedItems = [...rawItems].sort((a, b) => {
+    const za = typeof a.data?.z === "number" ? a.data.z : 0
+    const zb = typeof b.data?.z === "number" ? b.data.z : 0
+    if (za !== zb) return za - zb
+    const sa = a.sourceTokenId && stickerSourceIds.has(a.sourceTokenId) ? 1 : 0
+    const sb = b.sourceTokenId && stickerSourceIds.has(b.sourceTokenId) ? 1 : 0
+    return sa - sb
+  })
+
+  const endCreateScope = beginProgrammaticTokenCreateScope()
+  const idMap = new Map<string, string>()
+  const spawnedCoordsByNewId = new Map<string, { gx: number; gy: number }>()
+  const createdTokenIds: string[] = []
+  const postPatchUpdates: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+  try {
+    const now = Date.now()
+
+    for (let idx = 0; idx < sortedItems.length; idx++) {
+      const item = sortedItems[idx]
+      const sourceKey = item.sourceTokenId || `__anon_${idx}`
+      const data = item.data || {}
+      const gx = roundGridCoord(originX + (typeof item.dx === "number" ? item.dx : 0))
+      const gy = roundGridCoord(originY + (typeof item.dy === "number" ? item.dy : 0))
+
+      if (preExistingMap && item.sourceTokenId && preExistingMap.has(item.sourceTokenId)) {
+        const existingNewId = preExistingMap.get(item.sourceTokenId)!
+        idMap.set(sourceKey, existingNewId)
+        spawnedCoordsByNewId.set(existingNewId, { gx, gy })
+        markProgrammaticTokenCreated(existingNewId, now)
+        markClonedTokenInteractionSuppressed(existingNewId, 3000, now)
+
+        if (item.kind === "roomItem" || item.kind === "roomMarker") {
+          const preservedZ =
+            typeof data.z === "number" && Number.isFinite(data.z) ? data.z : 0
+          const patchData: Record<string, any> = { z: preservedZ }
+          // 바닐라 복제 시 ownerName(라벨 표시 텍스트)이 누락/초기화되는 경우를 방지해 원본 값 보정
+          if (
+            item.kind === "roomItem" &&
+            data.closed !== true &&
+            data.ownerName !== undefined
+          ) {
+            patchData.owner = null
+            patchData.ownerName = data.ownerName
+          }
+          postPatchUpdates.push({
+            id: existingNewId,
+            _type: item.kind,
+            data: patchData
+          })
+        }
+        continue
+      }
+
+      if (item.kind === "roomItem") {
+        const preservedZ =
+          typeof data.z === "number" && Number.isFinite(data.z) ? data.z : 0
+        const itemPayload = stripUndefined({
+          ...data,
+          x: gx,
+          y: gy,
+          width: typeof data.width === "number" && data.width > 0 ? data.width : 2,
+          height: typeof data.height === "number" && data.height > 0 ? data.height : 2,
+          z: preservedZ,
+          angle: typeof data.angle === "number" ? data.angle : 0,
+          locked: typeof data.locked === "boolean" ? data.locked : false,
+          freezed: typeof data.freezed === "boolean" ? data.freezed : false,
+          visible: data.visible !== false,
+          closed: !!data.closed,
+          active: data.active !== false,
+          owner: data.closed ? undefined : null,
+          ownerName:
+            data.ownerName === null || typeof data.ownerName === "string"
+              ? data.ownerName
+              : null,
+          clickAction:
+            data.clickAction && typeof data.clickAction === "object"
+              ? deepClone(data.clickAction)
+              : null
+        })
+        const newId = await tokens.create("roomItem", itemPayload)
+        if (newId) {
+          createdTokenIds.push(newId)
+          idMap.set(sourceKey, newId)
+          spawnedCoordsByNewId.set(newId, { gx, gy })
+          markProgrammaticTokenCreated(newId)
+          markClonedTokenInteractionSuppressed(newId)
+          expectProgrammaticTokenMove(newId, gx, gy)
+          postPatchUpdates.push({
+            id: newId,
+            _type: "roomItem",
+            data: itemPayload
+          })
+        }
+      } else if (item.kind === "roomMarker") {
+        const preservedZ =
+          typeof data.z === "number" && Number.isFinite(data.z) ? data.z : 0
+        const markerPayload = stripUndefined({
+          ...data,
+          x: gx,
+          y: gy,
+          width: typeof data.width === "number" && data.width > 0 ? data.width : 2,
+          height: typeof data.height === "number" && data.height > 0 ? data.height : 2,
+          z: preservedZ,
+          angle: typeof data.angle === "number" ? data.angle : 0,
+          text: typeof data.text === "string" ? data.text : "",
+          locked: typeof data.locked === "boolean" ? data.locked : false,
+          freezed: typeof data.freezed === "boolean" ? data.freezed : false,
+          clickAction:
+            data.clickAction && typeof data.clickAction === "object"
+              ? deepClone(data.clickAction)
+              : null
+        })
+        const newId = await tokens.create("roomMarker", markerPayload)
+        if (newId) {
+          createdTokenIds.push(newId)
+          idMap.set(sourceKey, newId)
+          spawnedCoordsByNewId.set(newId, { gx, gy })
+          markProgrammaticTokenCreated(newId)
+          markClonedTokenInteractionSuppressed(newId)
+          expectProgrammaticTokenMove(newId, gx, gy)
+          postPatchUpdates.push({
+            id: newId,
+            _type: "roomMarker",
+            data: markerPayload
+          })
+        }
+      } else if (item.kind === "roomCharacter") {
+        const px = Math.round(gx * GRID_PX)
+        const py = Math.round(gy * GRID_PX)
+        const charPayload = stripUndefined({
+          ...data,
+          x: px,
+          y: py,
+          active: true,
+          speaking: false,
+          status: Array.isArray(data.status) ? deepClone(data.status) : [],
+          params: Array.isArray(data.params) ? deepClone(data.params) : [],
+          faces: Array.isArray(data.faces) ? deepClone(data.faces) : []
+        })
+        const newId = await characters.create(charPayload)
+        if (newId) {
+          createdTokenIds.push(newId)
+          idMap.set(sourceKey, newId)
+          spawnedCoordsByNewId.set(newId, { gx, gy })
+          markProgrammaticTokenCreated(newId)
+          markClonedTokenInteractionSuppressed(newId)
+          expectProgrammaticTokenMove(newId, px, py)
+          postPatchUpdates.push({
+            id: newId,
+            _type: "roomCharacter",
+            data: stripUndefined({
+              x: px,
+              y: py,
+              size: charPayload.size,
+              angle: typeof data.angle === "number" ? data.angle : 0,
+              status: charPayload.status,
+              params: charPayload.params
+            })
+          })
+        }
+      } else if (item.kind === "roomDeck") {
+        const deckItemsArray =
+          data.items && typeof data.items === "object" ? Object.values(data.items) : []
+        const deckPayload = {
+          ...data,
+          x: gx,
+          y: gy
+        }
+        const newId = await decks.create(deckPayload, deckItemsArray)
+        if (newId) {
+          createdTokenIds.push(newId)
+          idMap.set(sourceKey, newId)
+          spawnedCoordsByNewId.set(newId, { gx, gy })
+          markProgrammaticTokenCreated(newId)
+          markClonedTokenInteractionSuppressed(newId)
+          expectProgrammaticTokenMove(newId, gx, gy)
+        }
+      } else if (item.kind === "roomDice") {
+        const dicePayload = {
+          ...data,
+          x: gx,
+          y: gy
+        }
+        const newId = await diceTokens.create(dicePayload)
+        if (newId) {
+          createdTokenIds.push(newId)
+          idMap.set(sourceKey, newId)
+          spawnedCoordsByNewId.set(newId, { gx, gy })
+          markProgrammaticTokenCreated(newId)
+          markClonedTokenInteractionSuppressed(newId)
+          expectProgrammaticTokenMove(newId, gx, gy)
+        }
+      }
+    }
+
+    let preExistingMovedAway = false
+    if (preExistingMap && preExistingMap.size === 1) {
+      const existingNewId = Array.from(preExistingMap.values())[0]
+      const initialPos = spawnedCoordsByNewId.get(existingNewId)
+      const liveDup = existingNewId ? tokens.getById(existingNewId) : null
+      if (initialPos && liveDup) {
+        const liveGrid = rawTokenToGridCoords(liveDup)
+        const shiftGx = liveGrid.gx - initialPos.gx
+        const shiftGy = liveGrid.gy - initialPos.gy
+        if (Math.abs(shiftGx) >= 0.001 || Math.abs(shiftGy) >= 0.001) {
+          preExistingMovedAway = true
+          spawnedCoordsByNewId.set(existingNewId, liveGrid)
+          const createdSet = new Set(createdTokenIds)
+          for (const upd of postPatchUpdates) {
+            if (!createdSet.has(upd.id)) continue
+            const prevPos = spawnedCoordsByNewId.get(upd.id)
+            if (!prevPos) continue
+            const nextGx = roundGridCoord(prevPos.gx + shiftGx)
+            const nextGy = roundGridCoord(prevPos.gy + shiftGy)
+            spawnedCoordsByNewId.set(upd.id, { gx: nextGx, gy: nextGy })
+            if (upd._type === "roomCharacter") {
+              const px = Math.round(nextGx * GRID_PX)
+              const py = Math.round(nextGy * GRID_PX)
+              upd.data.x = px
+              upd.data.y = py
+              expectProgrammaticTokenMove(upd.id, px, py)
+            } else {
+              upd.data.x = nextGx
+              upd.data.y = nextGy
+              expectProgrammaticTokenMove(upd.id, nextGx, nextGy)
+            }
+          }
+        }
+      }
+    }
+
+    if (postPatchUpdates.length > 0) {
+      await sleep(25)
+      await tokens.patchBulk(postPatchUpdates)
+    }
+
+    const createdStructIds: string[] = []
+    if (rawStructs.length > 0) {
+      const latestStore = structs.loadStore()
+      const existingNames = new Set<string>(
+        (latestStore.structs || []).map((s) => (s?.name || "").trim()).filter(Boolean)
+      )
+      const newStructInstances: BoardStructInstance[] = []
+
+      for (const st of rawStructs) {
+        if (!st || st.kind === "custom") continue
+
+        const remappedParts: Record<string, BoardStructPartValue> = {}
+        for (const [fieldKey, partVal] of Object.entries(st.parts || {})) {
+          const isArr = Array.isArray(partVal)
+          const refs = normalizePartRefs(partVal)
+          const mappedRefs: BoardStructPartRef[] = []
+          for (const ref of refs) {
+            if (!ref.tokenId) continue
+            const mappedTokenId = idMap.get(ref.tokenId)
+            if (!mappedTokenId) continue
+            const liveToken = tokens.getById(mappedTokenId)
+            const liveLabel =
+              liveToken?._type === "roomCharacter" && typeof liveToken.name === "string"
+                ? liveToken.name.trim()
+                : ref.lastLabel
+            mappedRefs.push(
+              stripUndefined({
+                ...ref,
+                tokenId: mappedTokenId,
+                lastLabel: liveLabel
+              }) as BoardStructPartRef
+            )
+          }
+          remappedParts[fieldKey] = isArr ? mappedRefs : mappedRefs[0] || null
+        }
+
+        // 유효성 검증: 필수 토큰 슬롯이 매핑되지 않았으면 구조체를 생성하지 않음
+        if (st.kind === "group") {
+          if (normalizePartRefs(remappedParts.tokens).length < 2) continue
+        } else if (st.kind === "container" || st.kind === "floating_text") {
+          const panelId = normalizePartRefs(remappedParts.panel)[0]?.tokenId
+          if (!panelId) continue
+          if (st.kind === "container" && markClonedTraysAtOrigin && !preExistingMovedAway) {
+            const pos = spawnedCoordsByNewId.get(panelId)
+            if (pos) {
+              markEmptyClonedTrayOrigin(panelId, pos.gx, pos.gy)
+            }
+          }
+        } else if (st.kind === "overlay") {
+          const stickerId = normalizePartRefs(remappedParts.sticker)[0]?.tokenId
+          if (!stickerId) continue
+        } else {
+          continue
+        }
+
+        const newStructId = genEntityId("struct")
+        const nextStruct: BoardStructInstance = stripUndefined({
+          id: newStructId,
+          schemaId: resolveBuiltinSchemaIdForKind(st.kind, st.schemaId),
+          kind: st.kind,
+          name: makeClonedStructName(st.name, existingNames),
+          parts: remappedParts,
+          tags: Array.isArray(st.tags) && st.tags.length > 0 ? [...st.tags] : undefined,
+          syncMovement: st.syncMovement,
+          persistent: st.persistent,
+          autoDeleteWhenEmpty: st.autoDeleteWhenEmpty,
+          autoArrangeOnDrop: st.autoArrangeOnDrop,
+          allowedChildTypes: Array.isArray(st.allowedChildTypes)
+            ? [...st.allowedChildTypes]
+            : undefined,
+          childTagFilter: hasActiveTagFilter(st.childTagFilter)
+            ? normalizeTagFilterExpression(st.childTagFilter)
+            : undefined,
+          containerLayoutOverrides:
+            st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
+              ? deepClone(st.containerLayoutOverrides)
+              : undefined,
+          extConfig:
+            st.extConfig && Object.keys(st.extConfig).length > 0
+              ? deepClone(st.extConfig)
+              : undefined,
+          updatedAt: Date.now()
+        }) as BoardStructInstance
+
+        newStructInstances.push(nextStruct)
+        createdStructIds.push(newStructId)
+      }
+
+      if (newStructInstances.length > 0) {
+        await structs.saveStore({
+          ...latestStore,
+          structs: [...(latestStore.structs || []), ...newStructInstances]
+        })
+        window.dispatchEvent(
+          new CustomEvent("mbh:structs-auto-changed", {
+            detail: { clonedStructIds: createdStructIds }
+          })
+        )
+        window.postMessage(
+          {
+            source: "MBH_MAIN_EVENT",
+            type: "mbh:structs-auto-changed",
+            clonedStructIds: createdStructIds
+          },
+          "*"
+        )
+      }
+    }
+
+    return {
+      createdTokenIds,
+      createdStructIds,
+      createdTokenCount: createdTokenIds.length,
+      createdStructCount: createdStructIds.length
+    }
+  } finally {
+    endCreateScope()
+  }
 }
 
 export const structs = {
@@ -2318,6 +2965,75 @@ export const structs = {
   /**
    * 화면 좌표(clientX, clientY) 아래에 있는 코코포리아 보드 토큰과 화면 bounding rect를 반환합니다.
    */
+  /**
+   * 선택된 시드 토큰들로부터 오브젝트별 복제 확장 규칙을 적용한 클립보드 번들(ccfTokenBundle)을 생성합니다.
+   */
+  prepareCloneBundle: (seedTokenIds: string[]): CcfTokenBundle => {
+    return buildCloneBundleInternal(seedTokenIds)
+  },
+
+  /**
+   * 클립보드 번들(ccfTokenBundle)의 토큰들과 소속 확장 오브젝트들을 지정한 그리드 기준점(origin)에 원자적으로 복제 생성합니다. (방 간 복사 지원)
+   */
+  spawnCloneBundle: async (
+    bundle: CcfTokenBundle,
+    origin: { x: number; y: number }
+  ): Promise<SpawnCloneBundleResult> => {
+    const ox = typeof origin?.x === "number" && Number.isFinite(origin.x) ? origin.x : 0
+    const oy = typeof origin?.y === "number" && Number.isFinite(origin.y) ? origin.y : 0
+    return executeCloneSpawn({
+      bundle,
+      originX: ox,
+      originY: oy
+    })
+  },
+
+  /**
+   * 바닐라 코코포리아 '복제' 액션으로 단일 토큰(duplicatedTokenId)이 이미 생성된 직후,
+   * 원본 토큰(sourceTokenId)의 확장 오브젝트 규칙에 따라 나머지 피어 토큰과 새 확장 오브젝트를 완성합니다.
+   */
+  replicateVanillaDuplicate: async (
+    sourceTokenId: string,
+    duplicatedTokenId: string
+  ): Promise<SpawnCloneBundleResult> => {
+    const srcRaw = tokens.getById(sourceTokenId)
+    const dupRaw = tokens.getById(duplicatedTokenId)
+    if (!srcRaw || !dupRaw) {
+      return {
+        createdTokenIds: [],
+        createdStructIds: [],
+        createdTokenCount: 0,
+        createdStructCount: 0
+      }
+    }
+
+    const srcGrid = rawTokenToGridCoords(srcRaw)
+    const dupGrid = rawTokenToGridCoords(dupRaw)
+    const bundle = buildCloneBundleInternal([sourceTokenId], srcGrid)
+
+    // 복제할 확장 오브젝트가 전혀 없는 경우(일반 토큰 또는 커스텀 스키마 단독 멤버) 아무것도 하지 않음
+    if (!bundle.structs || bundle.structs.length === 0) {
+      return {
+        createdTokenIds: [],
+        createdStructIds: [],
+        createdTokenCount: 0,
+        createdStructCount: 0
+      }
+    }
+
+    const isSameOrigin =
+      Math.abs(dupGrid.gx - srcGrid.gx) < 0.001 &&
+      Math.abs(dupGrid.gy - srcGrid.gy) < 0.001
+
+    return executeCloneSpawn({
+      bundle,
+      originX: dupGrid.gx,
+      originY: dupGrid.gy,
+      preExistingMap: new Map<string, string>([[sourceTokenId, duplicatedTokenId]]),
+      markClonedTraysAtOrigin: isSameOrigin
+    })
+  },
+
   getTokenAtPoint: (clientX: number, clientY: number): HoveredTokenHit | null => {
     const elements = document.elementsFromPoint(clientX, clientY) as HTMLElement[]
     for (const el of elements) {
