@@ -5597,6 +5597,9 @@ function StructManagerApp() {
                                     <option value={BUILTIN_CONTAINER_SCHEMA_ID}>트레이</option>
                                     <option value={BUILTIN_OVERLAY_SCHEMA_ID}>스티커</option>
                                     <option value={BUILTIN_FLOATING_TEXT_SCHEMA_ID}>라벨</option>
+                                    <option value={BUILTIN_SUBSCRIBER_SCHEMA_ID}>구독자</option>
+                                    <option value={BUILTIN_RECORDER_SCHEMA_ID}>기록자 토큰</option>
+                                    <option value={BUILTIN_DIAL_SCHEMA_ID}>다이얼</option>
                                     {customSchemasOnly.map((sc) => (
                                       <option key={sc.id} value={sc.id}>
                                         [커스텀] {sc.name}

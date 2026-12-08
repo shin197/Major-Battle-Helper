@@ -18,6 +18,7 @@ import {
   BUILTIN_OVERLAY_SCHEMA_ID,
   BUILTIN_RECORDER_SCHEMA_ID,
   BUILTIN_SUBSCRIBER_SCHEMA_ID,
+  doesStructMatchTargetSchemaFilter,
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
@@ -1720,7 +1721,12 @@ export const structs = {
       for (const ch of children) {
         const owner = tokenOwnerMap.get(ch.id)
         if (!owner) continue
-        if (filterSchemaId && owner.struct.schemaId !== filterSchemaId) continue
+        if (
+          filterSchemaId &&
+          !doesStructMatchTargetSchemaFilter(owner.struct, owner.schema, filterSchemaId)
+        ) {
+          continue
+        }
 
         let hit = byStructId.get(owner.struct.id)
         if (!hit) {
