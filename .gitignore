@@ -33,7 +33,7 @@ dist/
 /contents/major-main.ts
 
 # typescript
-.tsbuildinfo
+*.tsbuildinfo
 pnpm-lock.yaml      # lock 파일을 공유하려면 주석 처리
 
 # Windows
