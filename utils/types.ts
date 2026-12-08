@@ -207,20 +207,90 @@ export type ExtensionObjectKind =
   | "group"
   | "container"
   | "infinite_bag"
-  | "ordered_deck"
+  | "deque"
   | "subscriber"
+  | "recorder"
+  | "dial"
   | "overlay"
   | "floating_text"
   | "custom"
 
 export type SubscriberValueType = "auto" | "string" | "number"
-export type SubscriberMatchOp = "eq" | "neq" | "lte" | "gte"
+export type SubscriberMatchOp =
+  | "eq"
+  | "neq"
+  | "lt"
+  | "lte"
+  | "gt"
+  | "gte"
+  | "between"
+  | "contains"
+
+export interface MutableVarTarget {
+  source: "room_variable" | "character_status" | "character_param"
+  characterId?: string
+  /** character_status 일 때 조작할 필드 ("value" 기본, "max" 선택 가능) */
+  statusField?: "value" | "max"
+  label: string
+}
 
 export interface SubscriberVarTarget {
-  source: "character_status" | "character_param" | "room_variable"
+  source: "character_status" | "character_param" | "room_variable" | "token_field"
   characterId?: string
+  statusField?: "value" | "max"
+  tokenId?: string
+  tokenField?: "memo" | "text" | "ownerName"
   label: string
   valueType?: SubscriberValueType
+}
+
+export interface SubscriberPatch {
+  imageUrl?: string
+  text?: string
+  /** roomItem일 때 텍스트 반영 위치: "memo"(기본, 기존 태그 보존) | "ownerName"(라벨 문구) */
+  textTarget?: "memo" | "ownerName"
+  color?: string
+  angle?: number
+  active?: boolean
+}
+
+export interface SubscriberRule {
+  id: string
+  op: SubscriberMatchOp
+  expected: string
+  /** op === "between" 일 때 상한값 (expected <= actual <= expectedMax) */
+  expectedMax?: string
+  patch: SubscriberPatch
+}
+
+export interface SubscriberExtConfig {
+  target?: SubscriberVarTarget
+  rules?: SubscriberRule[]
+  defaultPatch?: SubscriberPatch
+}
+
+export interface RecorderExtConfig {
+  target?: MutableVarTarget
+  /** "auto"(+/- 접두사는 증감, 나머지는 대입) | "set"(대입 전용) | "delta"(증감 전용) */
+  writeMode?: "auto" | "set" | "delta"
+  min?: number
+  max?: number
+  /** true이면 토큰의 ownerName에 현재 변수값을 표시 */
+  displayValueOnToken?: boolean
+}
+
+export interface DialExtConfig {
+  target?: MutableVarTarget
+  /** 시계방향 회전 1회당 증감량 (기본 1) */
+  step?: number
+  /** 스냅백 기준 각도 (기본 0) */
+  baseAngle?: number
+  min?: number
+  max?: number
+  /** min/max 도달 시 순환 여부 (기본 false = 클램프) */
+  wrap?: boolean
+  /** true이면 roomItem일 때 ownerName에 현재 변수값을 표시 */
+  displayValueOnToken?: boolean
 }
 
 export interface OverlayExtConfig {

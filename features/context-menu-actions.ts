@@ -622,6 +622,21 @@ async function injectContextMenuItems(paper: HTMLElement) {
               kind: "item",
               label: "\u{1F516} 스티커",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
+            },
+            {
+              kind: "item",
+              label: "\u{1F4E1} 구독자",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "subscriber")
+            },
+            {
+              kind: "item",
+              label: "\u{270D}\u{FE0F} 기록자",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "recorder")
+            },
+            {
+              kind: "item",
+              label: "\u{1F39B}\u{FE0F} 다이얼",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "dial")
             }
           ]
         if (hasCustomSchemas) {
@@ -650,8 +665,40 @@ async function injectContextMenuItems(paper: HTMLElement) {
               kind: "item",
               label: "\u{1F516} 스티커",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "overlay")
+            },
+            {
+              kind: "item",
+              label: "\u{1F4E1} 구독자",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "subscriber")
+            },
+            {
+              kind: "item",
+              label: "\u{1F39B}\u{FE0F} 다이얼",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "dial")
             }
           ]
+        if (hasCustomSchemas) {
+          subEntries.push(
+            { kind: "divider" },
+            {
+              kind: "item",
+              label: "\u{2699}\u{FE0F} 커스텀 구조체 등록...",
+              onClick: async () => openStructRegisterFromSelection([{ selectType, id: tokenId }])
+            }
+          )
+        }
+        items.push(createSubmenuBtn("확장 오브젝트로...", subEntries))
+      } else if (selectType === "character") {
+        const subEntries: Array<
+          | { kind: "item"; label: string; onClick: () => Promise<void> }
+          | { kind: "divider" }
+        > = [
+          {
+            kind: "item",
+            label: "\u{1F4E1} 구독자",
+            onClick: () => quickCreateObjectFromSingleToken(tokenId, "subscriber")
+          }
+        ]
         if (hasCustomSchemas) {
           subEntries.push(
             { kind: "divider" },

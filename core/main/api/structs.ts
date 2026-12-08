@@ -10,9 +10,14 @@ import {
 } from "~utils/container-layout"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_DEQUE_SCHEMA_ID,
+  BUILTIN_DIAL_SCHEMA_ID,
   BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_INFINITE_BAG_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
+  BUILTIN_RECORDER_SCHEMA_ID,
+  BUILTIN_SUBSCRIBER_SCHEMA_ID,
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
   resolveEffectiveAutoDelete,
@@ -187,11 +192,121 @@ export function createDefaultFloatingTextSchema(): BoardStructSchema {
   }
 }
 
+export function createDefaultSubscriberSchema(): BoardStructSchema {
+  return {
+    id: BUILTIN_SUBSCRIBER_SCHEMA_ID,
+    name: "구독자",
+    description: "변수나 스테이터스를 관측해 조건별로 토큰 상태를 자동 전환하는 내장 스키마",
+    builtinKind: "subscriber",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "구독자 토큰",
+        targetType: "token",
+        allowedTypes: ["roomCharacter", "roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
+export function createDefaultRecorderSchema(): BoardStructSchema {
+  return {
+    id: BUILTIN_RECORDER_SCHEMA_ID,
+    name: "기록자 토큰",
+    description: "클릭 액션 입력값을 읽어 대상 변수를 변경하는 내장 스키마",
+    builtinKind: "recorder",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "기록자 스크린 토큰",
+        targetType: "token",
+        allowedTypes: ["roomItem"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
+export function createDefaultDialSchema(): BoardStructSchema {
+  return {
+    id: BUILTIN_DIAL_SCHEMA_ID,
+    name: "다이얼",
+    description: "R / Shift+R 회전을 스냅백 방식으로 감지해 변수를 증감시키는 내장 스키마",
+    builtinKind: "dial",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "다이얼 패널",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
+export function createDefaultInfiniteBagSchema(): BoardStructSchema {
+  return {
+    id: BUILTIN_INFINITE_BAG_SCHEMA_ID,
+    name: "무한 가방",
+    description: "덱 기반으로 원본 토큰 10장을 자동 유지하는 내장 스키마",
+    builtinKind: "infinite_bag",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "기준 덱",
+        targetType: "token",
+        allowedTypes: ["roomDeck", "roomItem"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
+export function createDefaultDequeSchema(): BoardStructSchema {
+  return {
+    id: BUILTIN_DEQUE_SCHEMA_ID,
+    name: "데크",
+    description: "같은 크기의 토큰을 수납하고 상단 더미 드래그로 꺼내는 내장 스키마",
+    builtinKind: "deque",
+    defaultSyncMovement: false,
+    autoDeleteWhenEmpty: true,
+    fields: [
+      {
+        key: "panel",
+        label: "데크 기준 패널",
+        targetType: "token",
+        allowedTypes: ["roomItem", "roomMarker"],
+        isContainer: false,
+        multiple: false
+      }
+    ]
+  }
+}
+
 const DEFAULT_SCHEMAS: BoardStructSchema[] = [
   createDefaultGroupSchema(),
   createDefaultContainerSchema(),
   createDefaultOverlaySchema(),
-  createDefaultFloatingTextSchema()
+  createDefaultFloatingTextSchema(),
+  createDefaultSubscriberSchema(),
+  createDefaultRecorderSchema(),
+  createDefaultDialSchema(),
+  createDefaultInfiniteBagSchema(),
+  createDefaultDequeSchema()
 ]
 
 export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructSchema[] {
@@ -203,7 +318,12 @@ export function ensureBuiltinSchemas(schemas: BoardStructSchema[]): BoardStructS
     createDefaultGroupSchema(),
     createDefaultContainerSchema(),
     createDefaultOverlaySchema(),
-    createDefaultFloatingTextSchema()
+    createDefaultFloatingTextSchema(),
+    createDefaultSubscriberSchema(),
+    createDefaultRecorderSchema(),
+    createDefaultDialSchema(),
+    createDefaultInfiniteBagSchema(),
+    createDefaultDequeSchema()
   ]
   const head: BoardStructSchema[] = []
   for (const b of builtins) {
@@ -735,6 +855,11 @@ function resolveBuiltinSchemaIdForKind(kind: ExtensionObjectKind, fallbackSchema
   if (kind === "container") return BUILTIN_CONTAINER_SCHEMA_ID
   if (kind === "overlay") return BUILTIN_OVERLAY_SCHEMA_ID
   if (kind === "floating_text") return BUILTIN_FLOATING_TEXT_SCHEMA_ID
+  if (kind === "subscriber") return BUILTIN_SUBSCRIBER_SCHEMA_ID
+  if (kind === "recorder") return BUILTIN_RECORDER_SCHEMA_ID
+  if (kind === "dial") return BUILTIN_DIAL_SCHEMA_ID
+  if (kind === "infinite_bag") return BUILTIN_INFINITE_BAG_SCHEMA_ID
+  if (kind === "deque") return BUILTIN_DEQUE_SCHEMA_ID
   return fallbackSchemaId
 }
 
@@ -823,7 +948,13 @@ export function expandCloneGraph(
             changed = true
           }
         }
-      } else if (kind === "container" || kind === "floating_text") {
+      } else if (
+        kind === "container" ||
+        kind === "floating_text" ||
+        kind === "subscriber" ||
+        kind === "recorder" ||
+        kind === "dial"
+      ) {
         const panelId = normalizePartRefs(st.parts?.panel)[0]?.tokenId || ""
         if (panelId && tokenIdSet.has(panelId)) {
           if (!structIdSet.has(st.id)) {
@@ -1262,15 +1393,37 @@ async function executeCloneSpawn(options: {
         }
 
         // 유효성 검증: 필수 토큰 슬롯이 매핑되지 않았으면 구조체를 생성하지 않음
+        let nextExtConfig =
+          st.extConfig && Object.keys(st.extConfig).length > 0
+            ? deepClone(st.extConfig)
+            : undefined
+
         if (st.kind === "group") {
           if (normalizePartRefs(remappedParts.tokens).length < 2) continue
-        } else if (st.kind === "container" || st.kind === "floating_text") {
+        } else if (
+          st.kind === "container" ||
+          st.kind === "floating_text" ||
+          st.kind === "subscriber" ||
+          st.kind === "recorder" ||
+          st.kind === "dial"
+        ) {
           const panelId = normalizePartRefs(remappedParts.panel)[0]?.tokenId
           if (!panelId) continue
           if (st.kind === "container" && markClonedTraysAtOrigin && !preExistingMovedAway) {
             const pos = spawnedCoordsByNewId.get(panelId)
             if (pos) {
               markEmptyClonedTrayOrigin(panelId, pos.gx, pos.gy)
+            }
+          }
+          // 자기 자신이나 함께 복제된 토큰/캐릭터를 관측·조작하던 경우 새 복제 ID로 자동 재매핑
+          if (nextExtConfig?.target && typeof nextExtConfig.target === "object") {
+            const oldCharId = nextExtConfig.target.characterId
+            if (typeof oldCharId === "string" && idMap.has(oldCharId)) {
+              nextExtConfig.target.characterId = idMap.get(oldCharId)
+            }
+            const oldTokId = nextExtConfig.target.tokenId
+            if (typeof oldTokId === "string" && idMap.has(oldTokId)) {
+              nextExtConfig.target.tokenId = idMap.get(oldTokId)
             }
           }
         } else if (st.kind === "overlay") {
@@ -1302,10 +1455,7 @@ async function executeCloneSpawn(options: {
             st.containerLayoutOverrides && Object.keys(st.containerLayoutOverrides).length > 0
               ? deepClone(st.containerLayoutOverrides)
               : undefined,
-          extConfig:
-            st.extConfig && Object.keys(st.extConfig).length > 0
-              ? deepClone(st.extConfig)
-              : undefined,
+          extConfig: nextExtConfig,
           updatedAt: Date.now()
         }) as BoardStructInstance
 
@@ -2893,8 +3043,8 @@ export const structs = {
           }
 
           stChanged = true
-          // 라벨(floating_text)은 스크린 토큰 전용이므로 마커 전환 시 연결 해제
-          if (kind === "floating_text" && conv.newType !== "roomItem") {
+          // 라벨(floating_text) 및 기록자(recorder)는 스크린 토큰 전용이므로 마커 전환 시 연결 해제
+          if ((kind === "floating_text" || kind === "recorder") && conv.newType !== "roomItem") {
             continue
           }
           if (field?.allowedTypes && !field.allowedTypes.includes(conv.newType)) {

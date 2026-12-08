@@ -4,9 +4,12 @@ import { createRoot, type Root } from "react-dom/client"
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_DIAL_SCHEMA_ID,
   BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
+  BUILTIN_RECORDER_SCHEMA_ID,
+  BUILTIN_SUBSCRIBER_SCHEMA_ID,
   doesStructMatchTargetSchemaFilter,
   EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId,
@@ -626,7 +629,7 @@ export async function quickGroupFromSelection(
 
 export async function quickCreateObjectFromSingleToken(
   tokenId: string,
-  kind: "container" | "floating_text" | "overlay"
+  kind: "container" | "floating_text" | "overlay" | "subscriber" | "recorder" | "dial"
 ) {
   if (!isFeatureEnabledSync("struct-manager", true)) return
   try {
@@ -640,16 +643,25 @@ export async function quickCreateObjectFromSingleToken(
       return
     }
 
-    if (kind === "floating_text" && tk.type !== "roomItem") {
-      showToast("\u{2757} 라벨은 스크린 패널에만 적용할 수 있습니다.")
+    if ((kind === "floating_text" || kind === "recorder") && tk.type !== "roomItem") {
+      showToast("\u{2757} 스크린 패널에만 적용할 수 있습니다.")
       return
     }
     if (
-      (kind === "container" || kind === "overlay") &&
+      (kind === "container" || kind === "overlay" || kind === "dial") &&
       tk.type !== "roomItem" &&
       tk.type !== "roomMarker"
     ) {
       showToast("\u{2757} 스크린 패널 또는 마커 패널만 사용할 수 있습니다.")
+      return
+    }
+    if (
+      kind === "subscriber" &&
+      tk.type !== "roomCharacter" &&
+      tk.type !== "roomItem" &&
+      tk.type !== "roomMarker"
+    ) {
+      showToast("\u{2757} 캐릭터, 스크린 패널, 마커 패널만 구독자로 사용할 수 있습니다.")
       return
     }
 
@@ -661,12 +673,16 @@ export async function quickCreateObjectFromSingleToken(
       if (!ok) return
     }
 
-    if (kind === "floating_text") {
+    if (kind === "floating_text" || kind === "recorder") {
       const patchData: Record<string, any> = { owner: null }
       if (tk.closed === true) patchData.closed = false
       if (!tk.clickAction || tk.clickAction.type !== "message") {
         patchData.clickAction = { type: "message", text: "" }
       }
+      await ccf.tokens.patch(tk.id, patchData)
+    } else if (kind === "dial") {
+      const patchData: Record<string, any> = { locked: false }
+      if (tk.type === "roomItem") patchData.owner = null
       await ccf.tokens.patch(tk.id, patchData)
     }
 
@@ -702,6 +718,58 @@ export async function quickCreateObjectFromSingleToken(
         parts: { panel: toPartRef(tk) },
         syncMovement: false,
         autoDeleteWhenEmpty: true,
+        updatedAt: Date.now()
+      }
+    } else if (kind === "subscriber") {
+      newStruct = {
+        id: genId("struct"),
+        schemaId: BUILTIN_SUBSCRIBER_SCHEMA_ID,
+        kind: "subscriber",
+        name: tk.label ? `${tk.label} 구독자` : `구독자 ${countOfKind + 1}`,
+        parts: { panel: toPartRef(tk) },
+        syncMovement: false,
+        autoDeleteWhenEmpty: true,
+        extConfig: {
+          target:
+            tk.type === "roomCharacter"
+              ? { source: "character_status", characterId: tk.id, label: "HP", valueType: "auto" }
+              : { source: "room_variable", label: "", valueType: "auto" },
+          rules: []
+        },
+        updatedAt: Date.now()
+      }
+    } else if (kind === "recorder") {
+      newStruct = {
+        id: genId("struct"),
+        schemaId: BUILTIN_RECORDER_SCHEMA_ID,
+        kind: "recorder",
+        name: tk.label ? `${tk.label} 기록자` : `기록자 ${countOfKind + 1}`,
+        parts: { panel: toPartRef(tk) },
+        syncMovement: false,
+        autoDeleteWhenEmpty: true,
+        extConfig: {
+          target: { source: "room_variable", label: "" },
+          writeMode: "auto",
+          displayValueOnToken: true
+        },
+        updatedAt: Date.now()
+      }
+    } else if (kind === "dial") {
+      newStruct = {
+        id: genId("struct"),
+        schemaId: BUILTIN_DIAL_SCHEMA_ID,
+        kind: "dial",
+        name: tk.label ? `${tk.label} 다이얼` : `다이얼 ${countOfKind + 1}`,
+        parts: { panel: toPartRef(tk) },
+        syncMovement: false,
+        autoDeleteWhenEmpty: true,
+        extConfig: {
+          target: { source: "room_variable", label: "" },
+          step: 1,
+          baseAngle: typeof tk.angle === "number" ? tk.angle : 0,
+          wrap: false,
+          displayValueOnToken: false
+        },
         updatedAt: Date.now()
       }
     } else {
@@ -2346,6 +2414,210 @@ function StructManagerApp() {
     await persistStore(
       nextData,
       `\u{1F4AC} '${newStruct.name}' 라벨이 생성되었습니다.`
+    )
+  }
+
+  const handleQuickCreateVariableObject = async (params: {
+    kind: "subscriber" | "recorder" | "dial"
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    variableLabel: string
+  }) => {
+    let panelRef: BoardStructPartRef | null = null
+    let claimedId: string | null = null
+    let initialBaseAngle = 0
+    const meta = EXTENSION_OBJECT_META_MAP[params.kind]
+
+    if (params.panelToken) {
+      const tk = params.panelToken
+      if (params.kind === "recorder" && tk.type !== "roomItem") {
+        showToast("\u{2757} 기록자 토큰은 스크린 패널만 기반으로 할 수 있습니다.")
+        return
+      }
+      if (params.kind === "dial" && tk.type !== "roomItem" && tk.type !== "roomMarker") {
+        showToast("\u{2757} 다이얼은 스크린 패널 또는 마커 패널만 기반으로 할 수 있습니다.")
+        return
+      }
+      if (
+        params.kind === "subscriber" &&
+        tk.type !== "roomCharacter" &&
+        tk.type !== "roomItem" &&
+        tk.type !== "roomMarker"
+      ) {
+        showToast("\u{2757} 구독자는 캐릭터, 스크린 패널, 마커 패널만 기반으로 할 수 있습니다.")
+        return
+      }
+
+      const conflict = tokenOwnerMap.get(tk.id)
+      if (conflict) {
+        const ok = confirm(
+          `'${tokenDisplayName(tk)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 ${meta.shortLabel}로 사용하시겠습니까?`
+        )
+        if (!ok) return
+      }
+
+      setIsSaving(true)
+      try {
+        if (params.kind === "recorder") {
+          const patchData: Record<string, any> = { owner: null, closed: false }
+          if (!tk.clickAction || tk.clickAction.type !== "message") {
+            patchData.clickAction = { type: "message", text: "" }
+          }
+          await ccf.tokens.patch(tk.id, patchData)
+        } else if (params.kind === "dial") {
+          const patchData: Record<string, any> = { locked: false }
+          if (tk.type === "roomItem") patchData.owner = null
+          await ccf.tokens.patch(tk.id, patchData)
+        }
+        initialBaseAngle = typeof tk.angle === "number" ? tk.angle : 0
+        panelRef = toPartRef(tk)
+        claimedId = tk.id
+      } catch (err: any) {
+        setIsSaving(false)
+        showToast(`\u{2757} 토큰 초기화 실패: ${err?.message || "오류"}`)
+        return
+      }
+    } else if (params.spawnNewPanel) {
+      const sp = params.spawnNewPanel
+      const pickedImageUrl = await pickImageWhileHidingModal()
+      if (!pickedImageUrl) return
+      setIsSaving(true)
+      try {
+        if (sp.type === "roomItem") {
+          const itemPayload: Record<string, any> = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 0,
+            angle: 0,
+            memo: params.name,
+            imageUrl: pickedImageUrl,
+            locked: false,
+            freezed: false,
+            visible: true,
+            closed: false,
+            active: true,
+            owner: null,
+            ...(params.kind === "recorder"
+              ? { clickAction: { type: "message", text: "" } }
+              : {})
+          }
+          const createdId = await ccf.tokens.createRoomItem(itemPayload)
+          if (!createdId) throw new Error("스크린 토큰 생성에 실패했습니다.")
+          panelRef = {
+            tokenId: createdId,
+            tokenType: "roomItem",
+            lastLabel: params.name,
+            lastImageUrl: pickedImageUrl
+          }
+        } else {
+          const markerPayload: Record<string, any> = {
+            x: sp.x,
+            y: sp.y,
+            width: sp.width,
+            height: sp.height,
+            z: 0,
+            angle: 0,
+            text: params.name,
+            imageUrl: pickedImageUrl,
+            locked: false,
+            freezed: false
+          }
+          const createdId = await ccf.tokens.create("roomMarker", markerPayload)
+          if (!createdId) throw new Error("마커 패널 생성에 실패했습니다.")
+          panelRef = {
+            tokenId: createdId,
+            tokenType: "roomMarker",
+            lastLabel: params.name,
+            lastImageUrl: pickedImageUrl
+          }
+        }
+      } catch (err: any) {
+        setIsSaving(false)
+        showToast(`\u{2757} 토큰 소환 실패: ${err?.message || "오류"}`)
+        return
+      }
+    }
+
+    if (!panelRef) {
+      setIsSaving(false)
+      showToast("\u{2757} 기준 토큰을 지정해주세요.")
+      return
+    }
+
+    const strippedStructs = claimedId
+      ? filterSurvivingStructsAfterStrip(
+          stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+          storeData.schemas
+        )
+      : storeData.structs
+
+    const cleanVar = params.variableLabel.trim()
+    const schemaId =
+      params.kind === "subscriber"
+        ? BUILTIN_SUBSCRIBER_SCHEMA_ID
+        : params.kind === "recorder"
+          ? BUILTIN_RECORDER_SCHEMA_ID
+          : BUILTIN_DIAL_SCHEMA_ID
+
+    const extConfig: Record<string, any> =
+      params.kind === "subscriber"
+        ? {
+            target:
+              !cleanVar && params.panelToken?.type === "roomCharacter"
+                ? {
+                    source: "character_status",
+                    characterId: params.panelToken.id,
+                    label: "HP",
+                    valueType: "auto"
+                  }
+                : { source: "room_variable", label: cleanVar, valueType: "auto" },
+            rules: []
+          }
+        : params.kind === "recorder"
+          ? {
+              target: { source: "room_variable", label: cleanVar },
+              writeMode: "auto",
+              displayValueOnToken: true
+            }
+          : {
+              target: { source: "room_variable", label: cleanVar },
+              step: 1,
+              baseAngle: initialBaseAngle,
+              wrap: false,
+              displayValueOnToken: false
+            }
+
+    const newStruct: BoardStructInstance = {
+      id: genId("struct"),
+      schemaId,
+      kind: params.kind,
+      name: params.name,
+      parts: { panel: panelRef },
+      syncMovement: false,
+      autoDeleteWhenEmpty: true,
+      extConfig,
+      updatedAt: Date.now()
+    }
+
+    const nextData: BoardStructStoreData = {
+      ...storeData,
+      structs: [...strippedStructs, newStruct]
+    }
+    setIsCreatingExtObject(false)
+    setCreatorPreselectedTokens([])
+    setSelectedStructId(newStruct.id)
+    await persistStore(
+      nextData,
+      `${meta.icon} '${newStruct.name}' ${meta.shortLabel} 오브젝트가 생성되었습니다.`
     )
   }
 
@@ -4104,6 +4376,7 @@ function StructManagerApp() {
                     onCreateContainer={handleQuickCreateContainer}
                     onCreateOverlay={handleQuickCreateOverlay}
                     onCreateFloatingText={handleQuickCreateFloatingText}
+                    onCreateVariableObject={handleQuickCreateVariableObject}
                     onCreateCustomStruct={handleQuickCreateCustomStruct}
                     onOpenCustomSchemaTab={() => {
                       setIsCreatingExtObject(false)
@@ -4160,6 +4433,7 @@ function StructManagerApp() {
                           handleTransferAndBindTokens(selectedStruct.id, fieldKey, tks, mode)
                         }
                         onRequestBoardPick={(label, onPick) => setPickerTarget({ label, onPick })}
+                        onPickImage={pickImageWhileHidingModal}
                         onArrangeContainer={(field, itemIndex) =>
                           handleArrangeContainer(selectedStruct, field, itemIndex)
                         }

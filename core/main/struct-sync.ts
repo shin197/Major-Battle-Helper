@@ -3,8 +3,10 @@ import {
   doesTargetMatchOverlayFilter,
   isStickerCompletelyOverlappingTarget,
   parseClickActionFirstLine,
+  resolveDialExtConfig,
   resolveEffectiveAutoDelete,
   resolveOverlayExtConfig,
+  resolveRecorderExtConfig,
   resolveStructKind
 } from "~utils/extension-objects"
 import {
@@ -31,9 +33,11 @@ import {
   clearAllSyncExpectations,
   clearEmptyClonedTrayOriginIfMoved,
   consumeExpectedTokenActive,
+  consumeExpectedTokenAngle,
   consumeExpectedTokenMove,
   deleteExpectedTokenMove,
   expectProgrammaticTokenActive,
+  expectProgrammaticTokenAngle,
   expectProgrammaticTokenMove,
   getLatestExpectedTokenBase,
   isClonedTokenInteractionSuppressed,
@@ -52,6 +56,13 @@ import {
   structs
 } from "./api/structs"
 import { tokens } from "./api/tokens"
+import {
+  computeDialNextValue,
+  computeRecorderNextValue,
+  computeSubscriberTokenDiff,
+  readVariableValueFromState,
+  writeMutableVariableTarget
+} from "./variable-sync"
 
 const GRID_PX = 24
 const BATCH_WINDOW_MS = 40
@@ -119,6 +130,24 @@ interface OverlaySyncEntry {
   stickerId: string
   stickerType: BoardTokenType
   targetId: string | null
+  extConfig?: Record<string, any>
+}
+
+interface SubscriberSyncEntry {
+  structId: string
+  tokenId: string
+  extConfig?: Record<string, any>
+}
+
+interface RecorderSyncEntry {
+  structId: string
+  tokenId: string
+  extConfig?: Record<string, any>
+}
+
+interface DialSyncEntry {
+  structId: string
+  tokenId: string
   extConfig?: Record<string, any>
 }
 
@@ -252,6 +281,9 @@ function buildSyncIndex(): {
   overlaysByTargetId: Map<string, OverlaySyncEntry[]>
   allStickerTokenIds: Set<string>
   floatingTextEditableTokenIds: Set<string>
+  subscribers: SubscriberSyncEntry[]
+  recordersByTokenId: Map<string, RecorderSyncEntry>
+  dialsByTokenId: Map<string, DialSyncEntry>
   cloneableTokenIds: Set<string>
   hasAutoDelete: boolean
 } {
@@ -306,6 +338,9 @@ function buildSyncIndex(): {
   const overlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   const allStickerTokenIds = new Set<string>()
   const floatingTextEditableTokenIds = new Set<string>()
+  const subscribers: SubscriberSyncEntry[] = []
+  const recordersByTokenId = new Map<string, RecorderSyncEntry>()
+  const dialsByTokenId = new Map<string, DialSyncEntry>()
   const cloneableTokenIds = new Set<string>()
   let hasAutoDelete = false
 
@@ -324,7 +359,13 @@ function buildSyncIndex(): {
           if (r.tokenId) cloneableTokenIds.add(r.tokenId)
         }
       }
-    } else if (kind === "container" || kind === "floating_text") {
+    } else if (
+      kind === "container" ||
+      kind === "floating_text" ||
+      kind === "subscriber" ||
+      kind === "recorder" ||
+      kind === "dial"
+    ) {
       const panelRef = normalizePartRefs(st.parts?.panel)[0]
       if (panelRef?.tokenId) cloneableTokenIds.add(panelRef.tokenId)
     } else if (kind === "overlay") {
@@ -338,6 +379,39 @@ function buildSyncIndex(): {
       const panelRef = normalizePartRefs(st.parts?.panel)[0]
       if (panelRef?.tokenId) {
         floatingTextEditableTokenIds.add(panelRef.tokenId)
+      }
+      continue
+    }
+    if (kind === "subscriber") {
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) {
+        subscribers.push({
+          structId: st.id,
+          tokenId: panelRef.tokenId,
+          extConfig: st.extConfig
+        })
+      }
+      continue
+    }
+    if (kind === "recorder") {
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) {
+        recordersByTokenId.set(panelRef.tokenId, {
+          structId: st.id,
+          tokenId: panelRef.tokenId,
+          extConfig: st.extConfig
+        })
+      }
+      continue
+    }
+    if (kind === "dial") {
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) {
+        dialsByTokenId.set(panelRef.tokenId, {
+          structId: st.id,
+          tokenId: panelRef.tokenId,
+          extConfig: st.extConfig
+        })
       }
       continue
     }
@@ -427,6 +501,9 @@ function buildSyncIndex(): {
     overlaysByTargetId,
     allStickerTokenIds,
     floatingTextEditableTokenIds,
+    subscribers,
+    recordersByTokenId,
+    dialsByTokenId,
     cloneableTokenIds,
     hasAutoDelete
   }
@@ -618,6 +695,9 @@ function startStructMovementWatcher(store: any) {
   let cachedOverlaysByTargetId = new Map<string, OverlaySyncEntry[]>()
   let cachedStickerTokenIds = new Set<string>()
   let cachedFloatingTextEditableIds = new Set<string>()
+  let cachedSubscribers: SubscriberSyncEntry[] = []
+  let cachedRecordersByTokenId = new Map<string, RecorderSyncEntry>()
+  let cachedDialsByTokenId = new Map<string, DialSyncEntry>()
   let cachedCloneableTokenIds = new Set<string>()
   let cachedHasAutoDelete = false
 
@@ -627,6 +707,7 @@ function startStructMovementWatcher(store: any) {
   let lastRoomDicesRef: any = null
   let lastRoomMarkersRef: any = null
   let lastRoomScenesRef: any = null
+  let lastRoomVariablesRef: any = null
 
   const dropSuppressedUntil = new Map<string, number>()
   const processedVanillaCloneIds = new Set<string>()
@@ -647,6 +728,17 @@ function startStructMovementWatcher(store: any) {
       })
   }
   const inFlightFloatingTextActions = new Map<string, { json: string; expiresAt: number }>()
+  const inFlightRecorderActions = new Map<string, { json: string; expiresAt: number }>()
+  const inFlightTargetNumericCache = new Map<string, { val: number; expiresAt: number }>()
+  const subscriberRateGuard = new Map<string, { count: number; windowStart: number }>()
+  let variableMutationChain: Promise<void> = Promise.resolve()
+
+  const makeTargetKey = (t: {
+    source: string
+    characterId?: string
+    statusField?: string
+    label: string
+  }) => `${t.source}:${t.characterId || ""}:${t.statusField || "value"}:${t.label}`
   const queuedMoves = new Map<string, DetectedMove>()
   const queuedDrops = new Map<string, QueuedContainerDrop>()
   const queuedOverlayAttaches = new Map<string, string>() // overlayStructId -> targetTokenId
@@ -743,6 +835,9 @@ function startStructMovementWatcher(store: any) {
     cachedOverlaysByTargetId = idx.overlaysByTargetId
     cachedStickerTokenIds = idx.allStickerTokenIds
     cachedFloatingTextEditableIds = idx.floatingTextEditableTokenIds
+    cachedSubscribers = idx.subscribers
+    cachedRecordersByTokenId = idx.recordersByTokenId
+    cachedDialsByTokenId = idx.dialsByTokenId
     cachedCloneableTokenIds = idx.cloneableTokenIds
     cachedHasAutoDelete = idx.hasAutoDelete
     return true
@@ -1179,6 +1274,7 @@ function startStructMovementWatcher(store: any) {
     const roomDicesRef = state?.entities?.roomDices?.entities || null
     const roomMarkersRef = state?.entities?.rooms?.entities?.[roomId]?.markers || null
     const roomScenesRef = state?.entities?.roomScenes?.entities || null
+    const roomVariablesRef = state?.entities?.rooms?.entities?.[roomId]?.variables || null
 
     if (roomId !== lastRoomId) {
       lastRoomId = roomId
@@ -1187,6 +1283,9 @@ function startStructMovementWatcher(store: any) {
       clearAllSyncExpectations()
       dropSuppressedUntil.clear()
       processedVanillaCloneIds.clear()
+      inFlightRecorderActions.clear()
+      inFlightTargetNumericCache.clear()
+      subscriberRateGuard.clear()
       queuedMoves.clear()
       queuedDrops.clear()
       queuedOverlayAttaches.clear()
@@ -1218,6 +1317,9 @@ function startStructMovementWatcher(store: any) {
       cachedOverlayByStickerId.size === 0 &&
       cachedOverlaysByTargetId.size === 0 &&
       cachedFloatingTextEditableIds.size === 0 &&
+      cachedSubscribers.length === 0 &&
+      cachedRecordersByTokenId.size === 0 &&
+      cachedDialsByTokenId.size === 0 &&
       cachedCloneableTokenIds.size === 0 &&
       !cachedHasAutoDelete
     ) {
@@ -1229,10 +1331,12 @@ function startStructMovementWatcher(store: any) {
       lastRoomDicesRef = roomDicesRef
       lastRoomMarkersRef = roomMarkersRef
       lastRoomScenesRef = roomScenesRef
+      lastRoomVariablesRef = roomVariablesRef
       return
     }
 
     const scenesChanged = seeded && roomScenesRef !== lastRoomScenesRef
+    const variablesChanged = seeded && roomVariablesRef !== lastRoomVariablesRef
     const tokensUnchanged =
       seeded &&
       roomItemsRef === lastRoomItemsRef &&
@@ -1241,7 +1345,7 @@ function startStructMovementWatcher(store: any) {
       roomDicesRef === lastRoomDicesRef &&
       roomMarkersRef === lastRoomMarkersRef
 
-    if (tokensUnchanged && !notesChanged && !scenesChanged) {
+    if (tokensUnchanged && !notesChanged && !scenesChanged && !variablesChanged) {
       return
     }
 
@@ -1251,6 +1355,7 @@ function startStructMovementWatcher(store: any) {
     lastRoomDicesRef = roomDicesRef
     lastRoomMarkersRef = roomMarkersRef
     lastRoomScenesRef = roomScenesRef
+    lastRoomVariablesRef = roomVariablesRef
 
     const flushEditableFloatingTexts = (snaps: Map<string, RawTokenSnapshot>, nowTs: number) => {
       if (cachedFloatingTextEditableIds.size === 0) return
@@ -1332,12 +1437,179 @@ function startStructMovementWatcher(store: any) {
       }
     }
 
+    const flushRecordersAndDisplayLabels = (snaps: Map<string, RawTokenSnapshot>, nowTs: number) => {
+      if (cachedRecordersByTokenId.size === 0 && cachedDialsByTokenId.size === 0) return
+      const patches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+      for (const [tokenId, entry] of cachedRecordersByTokenId.entries()) {
+        const snap = snaps.get(tokenId)
+        if (!snap || snap.type !== "roomItem") {
+          inFlightRecorderActions.delete(tokenId)
+          continue
+        }
+        const cfg = resolveRecorderExtConfig(entry.extConfig)
+        const ca = snap.clickAction
+        const hasPendingMessage =
+          !!ca &&
+          typeof ca === "object" &&
+          ca.type === "message" &&
+          typeof ca.text === "string" &&
+          ca.text.length > 0
+
+        if (hasPendingMessage) {
+          const inflight = inFlightRecorderActions.get(tokenId)
+          if (inflight && inflight.json === snap.clickActionJson && inflight.expiresAt > nowTs) {
+            continue
+          }
+          inFlightRecorderActions.set(tokenId, {
+            json: snap.clickActionJson,
+            expiresAt: nowTs + 10000
+          })
+
+          const firstLine = parseClickActionFirstLine(ca.text)
+          const tKey = makeTargetKey(cfg.target)
+          const cachedPending = inFlightTargetNumericCache.get(tKey)
+          const baseVal =
+            cachedPending && cachedPending.expiresAt > nowTs
+              ? cachedPending.val
+              : readVariableValueFromState(state, roomId, cfg.target, snaps)
+
+          const parsedNext = computeRecorderNextValue(baseVal, firstLine, entry.extConfig)
+          if (parsedNext && parsedNext.numValue !== null) {
+            inFlightTargetNumericCache.set(tKey, {
+              val: parsedNext.numValue,
+              expiresAt: nowTs + 1200
+            })
+          }
+
+          const patchData: Record<string, any> = {
+            owner: null,
+            clickAction: {
+              ...ca,
+              type: "message",
+              text: ""
+            }
+          }
+          if (snap.closed) patchData.closed = false
+          if (cfg.displayValueOnToken && cfg.target.label && parsedNext) {
+            patchData.ownerName = `${cfg.target.label}: ${parsedNext.strValue}`
+          }
+          patches.push({ id: tokenId, _type: "roomItem", data: patchData })
+
+          if (parsedNext && cfg.target.label) {
+            variableMutationChain = variableMutationChain
+              .catch(() => {})
+              .then(async () => {
+                try {
+                  await writeMutableVariableTarget(store.getState(), cfg.target, parsedNext)
+                } catch (err) {
+                  console.warn("[MBH Recorder] 변수 반영 실패:", err)
+                }
+              })
+          }
+          continue
+        }
+
+        inFlightRecorderActions.delete(tokenId)
+        if (cfg.displayValueOnToken && cfg.target.label) {
+          const curVal = readVariableValueFromState(state, roomId, cfg.target, snaps)
+          const desiredLabel = `${cfg.target.label}: ${curVal ?? "-"}`
+          if (snap.owner !== null || snap.ownerName !== desiredLabel) {
+            patches.push({
+              id: tokenId,
+              _type: "roomItem",
+              data: { owner: null, ownerName: desiredLabel }
+            })
+          }
+        }
+      }
+
+      for (const [tokenId, entry] of cachedDialsByTokenId.entries()) {
+        const snap = snaps.get(tokenId)
+        if (!snap || snap.type !== "roomItem") continue
+        const cfg = resolveDialExtConfig(entry.extConfig)
+        if (cfg.displayValueOnToken && cfg.target.label) {
+          const curVal = readVariableValueFromState(state, roomId, cfg.target, snaps)
+          const desiredLabel = `${cfg.target.label}: ${curVal ?? 0}`
+          if (snap.owner !== null || snap.ownerName !== desiredLabel) {
+            patches.push({
+              id: tokenId,
+              _type: "roomItem",
+              data: { owner: null, ownerName: desiredLabel }
+            })
+          }
+        }
+      }
+
+      if (patches.length > 0) {
+        void tokens.patchBulk(patches).catch((err) => {
+          console.warn("[MBH Recorder/Dial] 토큰 상태 갱신 실패:", err)
+        })
+      }
+    }
+
+    const flushSubscribers = (snaps: Map<string, RawTokenSnapshot>, nowTs: number) => {
+      if (cachedSubscribers.length === 0) return
+      const patches: Array<{ id: string; _type: string; data: Record<string, any> }> = []
+
+      for (const entry of cachedSubscribers) {
+        const snap = snaps.get(entry.tokenId)
+        if (!snap) continue
+        const actualVal = readVariableValueFromState(
+          state,
+          roomId,
+          entry.extConfig?.target,
+          snaps
+        )
+        const diff = computeSubscriberTokenDiff(snap, actualVal, entry.extConfig)
+        if (!diff) continue
+
+        // 순환 참조 방지(Rate Limit): 동일 토큰에 1.2초 내 5회 초과 패치 시 차단
+        const rate = subscriberRateGuard.get(snap.id)
+        if (rate && nowTs - rate.windowStart < 1200) {
+          if (rate.count >= 5) {
+            if (rate.count === 5) {
+              rate.count++
+              console.warn(
+                `[MBH Subscriber] 토큰(${snap.id})에 연속 상태 전환 루프가 감지되어 일시 차단합니다.`
+              )
+            }
+            continue
+          }
+          rate.count++
+        } else {
+          subscriberRateGuard.set(snap.id, { count: 1, windowStart: nowTs })
+        }
+
+        if (typeof diff.angle === "number") {
+          expectProgrammaticTokenAngle(snap.id, diff.angle, nowTs)
+        }
+        if (typeof diff.active === "boolean") {
+          expectProgrammaticTokenActive(snap.id, diff.active, nowTs)
+        }
+        patches.push({
+          id: snap.id,
+          _type: snap.type,
+          data: diff
+        })
+      }
+
+      if (patches.length > 0) {
+        void tokens.patchBulk(patches).catch((err) => {
+          console.warn("[MBH Subscriber] 상태 반영 실패:", err)
+        })
+      }
+    }
+
     const currentSnaps = extractAllTokenSnapshots(state, roomId)
     if (!seeded) {
       snapshotMap = currentSnaps
       seeded = true
       if (canWriteInRoom(state, roomId)) {
-        flushEditableFloatingTexts(currentSnaps, Date.now())
+        const initNow = Date.now()
+        flushEditableFloatingTexts(currentSnaps, initNow)
+        flushRecordersAndDisplayLabels(currentSnaps, initNow)
+        flushSubscribers(currentSnaps, initNow)
       }
       return
     }
@@ -1351,6 +1623,8 @@ function startStructMovementWatcher(store: any) {
 
     const now = Date.now()
     flushEditableFloatingTexts(currentSnaps, now)
+    flushRecordersAndDisplayLabels(currentSnaps, now)
+    flushSubscribers(currentSnaps, now)
 
     // 1) 토큰 소멸 또는 장면(roomScenes) 변경 감지 -> 빈 오브젝트 자동 정리 예약
     if (cachedHasAutoDelete) {
@@ -1480,6 +1754,85 @@ function startStructMovementWatcher(store: any) {
               })
             }
           }
+        }
+      }
+
+      // 1-B2) 다이얼(dial) 회전 감지 -> 변수 증감 및 기준 각도(baseAngle) 스냅백
+      const dialEntry = cachedDialsByTokenId.get(id)
+      const angleExpected =
+        dialEntry && prev && Math.abs(cur.angle - prev.angle) >= POS_EPSILON
+          ? consumeExpectedTokenAngle(id, cur.angle, now)
+          : false
+      if (angleExpected && dialEntry) {
+        window.dispatchEvent(
+          new CustomEvent("mbh:dial-snapped-back", {
+            detail: { id, angle: cur.angle }
+          })
+        )
+      }
+      if (
+        dialEntry &&
+        prev &&
+        Math.abs(cur.angle - prev.angle) >= POS_EPSILON &&
+        !angleExpected
+      ) {
+        const cfg = resolveDialExtConfig(dialEntry.extConfig)
+        if (cfg.target.label) {
+          const tKey = makeTargetKey(cfg.target)
+          const cachedPending = inFlightTargetNumericCache.get(tKey)
+          const baseVal =
+            cachedPending && cachedPending.expiresAt > now
+              ? cachedPending.val
+              : readVariableValueFromState(state, roomId, cfg.target, currentSnaps)
+
+          const dialRes = computeDialNextValue(
+            baseVal,
+            prev.angle,
+            cur.angle,
+            dialEntry.extConfig
+          )
+          if (dialRes) {
+            inFlightTargetNumericCache.set(tKey, {
+              val: dialRes.nextValue,
+              expiresAt: now + 1200
+            })
+            const nextMutation = {
+              kind: "number" as const,
+              numValue: dialRes.nextValue,
+              strValue: String(dialRes.nextValue)
+            }
+            variableMutationChain = variableMutationChain
+              .catch(() => {})
+              .then(async () => {
+                try {
+                  await writeMutableVariableTarget(
+                    store.getState(),
+                    cfg.target,
+                    nextMutation
+                  )
+                } catch (err) {
+                  console.warn("[MBH Dial] 회전 변수 갱신 실패:", err)
+                }
+              })
+          }
+        }
+
+        if (Math.abs(cur.angle - cfg.baseAngle) >= POS_EPSILON) {
+          expectProgrammaticTokenAngle(id, cfg.baseAngle, now)
+          const snapPatch: Record<string, any> = { angle: cfg.baseAngle }
+          if (cur.type === "roomItem" && cur.owner !== null) {
+            snapPatch.owner = null
+          }
+          overlayPropPatches.push({
+            id,
+            _type: cur.type,
+            data: snapPatch
+          })
+          window.dispatchEvent(
+            new CustomEvent("mbh:dial-snapped-back", {
+              detail: { id, angle: cfg.baseAngle }
+            })
+          )
         }
       }
 

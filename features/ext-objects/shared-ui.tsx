@@ -1071,6 +1071,7 @@ export interface SpecializedObjectEditorProps {
     mode: "append" | "replace"
   ) => void
   onRequestBoardPick: (label: string, onPick: (picked: BoardToken) => void) => void
+  onPickImage?: () => Promise<string | null>
   onArrangeContainer: (field: StructFieldDef, itemIndex: number) => Promise<void>
   onBulkManipulate: (
     targets: BoardToken[],

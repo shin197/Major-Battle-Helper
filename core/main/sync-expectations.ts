@@ -14,6 +14,11 @@ interface PendingActiveExpectation {
   expiresAt: number
 }
 
+interface PendingAngleExpectation {
+  angle: number
+  expiresAt: number
+}
+
 interface EmptyClonedTrayOrigin {
   x: number
   y: number
@@ -22,6 +27,7 @@ interface EmptyClonedTrayOrigin {
 
 const pendingMoves = new Map<string, PendingMoveExpectation[]>()
 const pendingActives = new Map<string, PendingActiveExpectation[]>()
+const pendingAngles = new Map<string, PendingAngleExpectation[]>()
 const programmaticCreatedTokens = new Map<string, number>()
 const clonedInteractionSuppressed = new Map<string, number>()
 const emptyClonedTrayOrigins = new Map<string, EmptyClonedTrayOrigin>()
@@ -227,9 +233,49 @@ export function consumeExpectedTokenActive(
   return true
 }
 
+export function expectProgrammaticTokenAngle(
+  tokenId: string,
+  angle: number,
+  now = Date.now()
+): void {
+  if (!tokenId || !Number.isFinite(angle)) return
+  const existing = (pendingAngles.get(tokenId) || [])
+    .filter((item) => item.expiresAt > now)
+    .slice(-8)
+  existing.push({ angle, expiresAt: now + EXPECT_TTL_MS })
+  pendingAngles.set(tokenId, existing)
+}
+
+export function consumeExpectedTokenAngle(
+  tokenId: string,
+  angle: number,
+  now = Date.now()
+): boolean {
+  const list = pendingAngles.get(tokenId)
+  if (!list || list.length === 0) return false
+
+  const activeList = list.filter((item) => item.expiresAt > now)
+  const norm = (a: number) => ((a % 360) + 360) % 360
+  const targetNorm = norm(angle)
+  const matchIdx = activeList.findIndex(
+    (item) => Math.abs(norm(item.angle) - targetNorm) < POS_EPSILON
+  )
+  if (matchIdx === -1) {
+    if (activeList.length === 0) pendingAngles.delete(tokenId)
+    else pendingAngles.set(tokenId, activeList)
+    return false
+  }
+
+  const remaining = activeList.slice(matchIdx + 1)
+  if (remaining.length === 0) pendingAngles.delete(tokenId)
+  else pendingAngles.set(tokenId, remaining)
+  return true
+}
+
 export function clearAllSyncExpectations(): void {
   pendingMoves.clear()
   pendingActives.clear()
+  pendingAngles.clear()
   programmaticCreatedTokens.clear()
   clonedInteractionSuppressed.clear()
   emptyClonedTrayOrigins.clear()

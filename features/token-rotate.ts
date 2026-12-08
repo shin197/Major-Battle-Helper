@@ -1,5 +1,7 @@
 import { getServices } from "~core/main/hijack"
+import { structs } from "~core/main/api/structs"
 import { tokens } from "~core/main/api/tokens"
+import { resolveDialExtConfig, resolveStructKind } from "~utils/extension-objects"
 import { getPanelRoot } from "~utils/elements"
 import { showToast } from "~utils/isolated/toast"
 import { findItemIdFromDom } from "~utils/main/token"
@@ -22,7 +24,10 @@ let anchorResizeObserver: ResizeObserver | null = null
 let pulseTimer: ReturnType<typeof setTimeout> | null = null
 
 // 연속 R/Shift+R 연타 시 Redux 반영 전 덮어쓰기를 방지하기 위한 단기 각도 캐시
-const pendingAngleCache = new Map<string, { angle: number; expiresAt: number }>()
+const pendingAngleCache = new Map<
+  string,
+  { angle: number; sawInRedux: boolean; expiresAt: number }
+>()
 
 function loadSavedStep(): number {
   try {
@@ -138,15 +143,49 @@ function ensureRotateStyle() {
   document.head.appendChild(style)
 }
 
+function getDialConfigForToken(tokenId: string): { baseAngle: number } | null {
+  try {
+    const storeData = structs.loadStore()
+    for (const st of storeData.structs || []) {
+      const schema = (storeData.schemas || []).find((sc) => sc.id === st.schemaId) || null
+      if (resolveStructKind(st, schema) !== "dial") continue
+      const ref = Array.isArray(st.parts?.panel) ? st.parts.panel[0] : st.parts?.panel
+      if (ref?.tokenId === tokenId) {
+        const cfg = resolveDialExtConfig(st.extConfig)
+        return { baseAngle: normalizeAngle(cfg.baseAngle) }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null
+}
+
 function getEffectiveTokenAngle(token: any): number {
   const tid = token?.id || token?._id
+  const reduxAngle =
+    typeof token?.angle === "number" && Number.isFinite(token.angle)
+      ? normalizeAngle(token.angle)
+      : 0
   if (tid) {
     const cached = pendingAngleCache.get(tid)
-    if (cached && Date.now() < cached.expiresAt) {
-      return cached.angle
+    if (cached) {
+      const now = Date.now()
+      if (now >= cached.expiresAt) {
+        pendingAngleCache.delete(tid)
+      } else if (Math.abs(reduxAngle - cached.angle) < 0.01) {
+        cached.sawInRedux = true
+        return cached.angle
+      } else if (cached.sawInRedux) {
+        // 외부(예: 다이얼 스냅백)에 의해 Redux 각도가 갱신된 경우 캐시 즉시 폐기
+        pendingAngleCache.delete(tid)
+        return reduxAngle
+      } else {
+        return cached.angle
+      }
     }
   }
-  return typeof token?.angle === "number" && Number.isFinite(token.angle) ? token.angle : 0
+  return reduxAngle
 }
 
 function collectTargetTokenIds(includeHoveredFallback = true): string[] {
@@ -221,13 +260,31 @@ function resolveRotatableTargets(includeHoveredFallback = true): {
 }
 
 async function applyAngleUpdates(
-  items: Array<{ id: string; _type: string; nextAngle: number }>
+  items: Array<{ id: string; _type: string; nextAngle: number; deltaDeg?: number }>
 ): Promise<void> {
   if (items.length === 0) return
   const now = Date.now()
   const updates = items.map((item) => {
-    const normalized = normalizeAngle(item.nextAngle)
-    pendingAngleCache.set(item.id, { angle: normalized, expiresAt: now + 1500 })
+    let normalized = normalizeAngle(item.nextAngle)
+    const dialCfg = getDialConfigForToken(item.id)
+    if (dialCfg) {
+      // 다이얼 토큰은 정반대(±180°) 위치에 멈추면 회전 방향이 모호해지므로 180° 경계를 살짝 회피
+      const rel = normalizeAngle(normalized - dialCfg.baseAngle)
+      if (Math.abs(rel - 180) < 0.5) {
+        const dir = item.deltaDeg && item.deltaDeg < 0 ? -1 : 1
+        normalized = normalizeAngle(normalized - dir * 45)
+      }
+    }
+    const raw = tokens.getById(item.id)
+    const curReduxAngle =
+      typeof raw?.angle === "number" && Number.isFinite(raw.angle)
+        ? normalizeAngle(raw.angle)
+        : 0
+    pendingAngleCache.set(item.id, {
+      angle: normalized,
+      sawInRedux: Math.abs(curReduxAngle - normalized) < 0.01,
+      expiresAt: now + 1500
+    })
     return {
       id: item.id,
       _type: item._type,
@@ -251,7 +308,8 @@ async function rotateByDelta(deltaDeg: number) {
       targets.map((t) => ({
         id: t.id,
         _type: t._type,
-        nextAngle: t.angle + deltaDeg
+        nextAngle: t.angle + deltaDeg,
+        deltaDeg
       }))
     )
   } catch (err) {
@@ -857,4 +915,43 @@ export function initTokenRotate() {
   document.addEventListener("transitionend", schedulePositionSync, { passive: true, capture: true })
   document.addEventListener("pointermove", onPointerMoveTrackHover, { passive: true, capture: true })
   window.addEventListener("keydown", onRotateKeyDown, true)
+
+  // 다이얼 스냅백 등 외부 각도 변경 시 pendingAngleCache를 즉시 동기화/초기화
+  window.addEventListener("mbh:dial-snapped-back", (ev: Event) => {
+    const tid = (ev as CustomEvent<{ id?: string }>).detail?.id
+    if (tid) pendingAngleCache.delete(tid)
+  })
+
+  const attachReduxAngleSync = () => {
+    const store = window.__MY_REDUX
+    if (!store?.subscribe) {
+      setTimeout(attachReduxAngleSync, 200)
+      return
+    }
+    store.subscribe(() => {
+      if (pendingAngleCache.size === 0) return
+      const now = Date.now()
+      for (const [tid, cached] of Array.from(pendingAngleCache.entries())) {
+        if (now >= cached.expiresAt) {
+          pendingAngleCache.delete(tid)
+          continue
+        }
+        const raw = tokens.getById(tid)
+        if (!raw) {
+          pendingAngleCache.delete(tid)
+          continue
+        }
+        const reduxAngle =
+          typeof raw.angle === "number" && Number.isFinite(raw.angle)
+            ? normalizeAngle(raw.angle)
+            : 0
+        if (Math.abs(reduxAngle - cached.angle) < 0.01) {
+          cached.sawInRedux = true
+        } else if (cached.sawInRedux) {
+          pendingAngleCache.delete(tid)
+        }
+      }
+    })
+  }
+  attachReduxAngleSync()
 }

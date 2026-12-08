@@ -3,10 +3,14 @@ import React, { useEffect, useMemo, useState } from "react"
 import { ccf } from "~core/isolated/ccfolia-api"
 import {
   BUILTIN_CONTAINER_SCHEMA_ID,
+  BUILTIN_DIAL_SCHEMA_ID,
   BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
+  BUILTIN_RECORDER_SCHEMA_ID,
+  BUILTIN_SUBSCRIBER_SCHEMA_ID,
   EXTENSION_OBJECT_META_LIST,
+  EXTENSION_OBJECT_META_MAP,
   isBuiltinLockedSchemaId
 } from "~utils/extension-objects"
 import { showToast } from "~utils/isolated/toast"
@@ -92,6 +96,19 @@ export interface CreateObjectCatalogProps {
     }
     initialText: string
   }) => Promise<void>
+  onCreateVariableObject: (params: {
+    kind: "subscriber" | "recorder" | "dial"
+    name: string
+    panelToken?: BoardToken
+    spawnNewPanel?: {
+      type: "roomItem" | "roomMarker"
+      width: number
+      height: number
+      x: number
+      y: number
+    }
+    variableLabel: string
+  }) => Promise<void>
   onOpenCustomSchemaTab: () => void
 }
 
@@ -109,6 +126,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
     onCreateContainer,
     onCreateOverlay,
     onCreateFloatingText,
+    onCreateVariableObject,
     onCreateCustomStruct,
     onOpenCustomSchemaTab
   } = props
@@ -209,6 +227,45 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [ftInitialText, setFtInitialText] = useState<string>(
     preselectedTokens.find((t) => t.type === "roomItem")?.ownerName || ""
   )
+
+  // Variable objects (subscriber / recorder / dial) draft
+  const [varObjName, setVarObjName] = useState<string>("")
+  const [varObjSourceMode, setVarObjSourceMode] = useState<"existing" | "spawn_new">("existing")
+  const [varObjToken, setVarObjToken] = useState<BoardToken | null>(null)
+  const [varObjSpawnType, setVarObjSpawnType] = useState<"roomItem" | "roomMarker">("roomItem")
+  const [varObjSpawnW, setVarObjSpawnW] = useState<number>(3)
+  const [varObjSpawnH, setVarObjSpawnH] = useState<number>(3)
+  const [varObjSpawnX, setVarObjSpawnX] = useState<number>(0)
+  const [varObjSpawnY, setVarObjSpawnY] = useState<number>(0)
+  const [varObjVarLabel, setVarObjVarLabel] = useState<string>("")
+
+  useEffect(() => {
+    if (
+      selectedKind !== "subscriber" &&
+      selectedKind !== "recorder" &&
+      selectedKind !== "dial"
+    ) {
+      return
+    }
+    const meta = EXTENSION_OBJECT_META_MAP[selectedKind]
+    const schemaId =
+      selectedKind === "subscriber"
+        ? BUILTIN_SUBSCRIBER_SCHEMA_ID
+        : selectedKind === "recorder"
+          ? BUILTIN_RECORDER_SCHEMA_ID
+          : BUILTIN_DIAL_SCHEMA_ID
+    const count = existingStructs.filter(
+      (s) => s.schemaId === schemaId || s.kind === selectedKind
+    ).length
+    const allowed = new Set(meta.supportedTokenTypes)
+    const preMatch = preselectedTokens.find((t) => allowed.has(t.type)) || null
+    setVarObjToken(preMatch)
+    setVarObjSourceMode(preMatch ? "existing" : "spawn_new")
+    setVarObjSpawnType("roomItem")
+    setVarObjName(
+      preMatch?.label ? `${preMatch.label} ${meta.shortLabel}` : `${meta.shortLabel} ${count + 1}`
+    )
+  }, [selectedKind, existingStructs, preselectedTokens])
 
   const availableTags = useMemo(
     () => collectAvailableTagsPool(registeredTags, existingStructs, allTokensWithHidden),
@@ -1157,6 +1214,214 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
           </div>
         </div>
       )}
+
+      {/* 구독자 / 기록자 / 다이얼 생성 폼 */}
+      {(selectedKind === "subscriber" ||
+        selectedKind === "recorder" ||
+        selectedKind === "dial") && (() => {
+        const vKind = selectedKind as "subscriber" | "recorder" | "dial"
+        const vMeta = EXTENSION_OBJECT_META_MAP[vKind]
+        const allowedSet = new Set(vMeta.supportedTokenTypes)
+        const candidateTokens = allTokensWithHidden.filter((t) => allowedSet.has(t.type))
+        return (
+          <div className="mb-st-card" style={{ borderColor: `${vMeta.color}55`, gap: "10px" }}>
+            <div style={{ fontSize: "13px", fontWeight: 700, color: vMeta.color }}>
+              {vMeta.icon} {vMeta.label} 생성
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  오브젝트 이름
+                </label>
+                <input
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={varObjName}
+                  onChange={(e) => setVarObjName(e.target.value)}
+                  placeholder={`${vMeta.shortLabel} 이름`}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  연결할 방 변수 이름 (선택, 생성 후 캐릭터 스탯 등으로 변경 가능)
+                </label>
+                <input
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={varObjVarLabel}
+                  onChange={(e) => setVarObjVarLabel(e.target.value)}
+                  placeholder="예: clock_1, 라운드"
+                />
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "8px" }}>
+              <button
+                type="button"
+                className={`mb-st-btn ${varObjSourceMode === "existing" ? "mb-st-btn-primary" : ""}`}
+                onClick={() => setVarObjSourceMode("existing")}
+              >
+                기존 보드 토큰 선택
+              </button>
+              <button
+                type="button"
+                className={`mb-st-btn ${varObjSourceMode === "spawn_new" ? "mb-st-btn-primary" : ""}`}
+                onClick={() => setVarObjSourceMode("spawn_new")}
+              >
+                새 패널 토큰 소환
+              </button>
+            </div>
+
+            {varObjSourceMode === "existing" ? (
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <select
+                  className="mb-st-select"
+                  style={{ flex: 1 }}
+                  value={varObjToken?.id || ""}
+                  onChange={(e) => {
+                    const hit = candidateTokens.find((t) => t.id === e.target.value) || null
+                    setVarObjToken(hit)
+                  }}
+                >
+                  <option value="">-- 대상 토큰 선택 --</option>
+                  {candidateTokens.map((tk) => (
+                    <option key={tk.id} value={tk.id}>
+                      {shortOptionLabel(tk)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="mb-st-btn"
+                  onClick={() =>
+                    onRequestBoardPick(`${vMeta.shortLabel} 기준 토큰을 클릭하세요`, (picked) => {
+                      if (!allowedSet.has(picked.type)) {
+                        showToast(`\u{2757} 이 종류의 토큰은 ${vMeta.shortLabel}에 사용할 수 없습니다.`)
+                        return
+                      }
+                      setVarObjToken(picked)
+                    })
+                  }
+                >
+                  보드에서 클릭 선택
+                </button>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: vKind === "recorder" ? "repeat(4, 1fr)" : "130px repeat(4, 1fr)",
+                  gap: "8px"
+                }}
+              >
+                {vKind !== "recorder" && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                      패널 종류
+                    </label>
+                    <select
+                      className="mb-st-select"
+                      style={{ width: "100%" }}
+                      value={varObjSpawnType}
+                      onChange={(e) =>
+                        setVarObjSpawnType(e.target.value === "roomMarker" ? "roomMarker" : "roomItem")
+                      }
+                    >
+                      <option value="roomItem">스크린 패널</option>
+                      <option value="roomMarker">마커 패널</option>
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    가로(칸)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={varObjSpawnW}
+                    onChange={(e) => setVarObjSpawnW(Math.max(1, Number(e.target.value) || 2))}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    세로(칸)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={varObjSpawnH}
+                    onChange={(e) => setVarObjSpawnH(Math.max(1, Number(e.target.value) || 2))}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    X 좌표
+                  </label>
+                  <input
+                    type="number"
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={varObjSpawnX}
+                    onChange={(e) => setVarObjSpawnX(Number(e.target.value) || 0)}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    Y 좌표
+                  </label>
+                  <input
+                    type="number"
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={varObjSpawnY}
+                    onChange={(e) => setVarObjSpawnY(Number(e.target.value) || 0)}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button type="button" className="mb-st-btn" onClick={onCancel}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-primary"
+                disabled={isSaving || (varObjSourceMode === "existing" && !varObjToken)}
+                onClick={() =>
+                  void onCreateVariableObject({
+                    kind: vKind,
+                    name: varObjName.trim() || vMeta.shortLabel,
+                    panelToken: varObjSourceMode === "existing" ? varObjToken || undefined : undefined,
+                    spawnNewPanel:
+                      varObjSourceMode === "spawn_new"
+                        ? {
+                            type: vKind === "recorder" ? "roomItem" : varObjSpawnType,
+                            width: varObjSpawnW,
+                            height: varObjSpawnH,
+                            x: varObjSpawnX,
+                            y: varObjSpawnY
+                          }
+                        : undefined,
+                    variableLabel: varObjVarLabel
+                  })
+                }
+              >
+                {varObjSourceMode === "spawn_new"
+                  ? `이미지 선택 후 ${vMeta.shortLabel} 생성...`
+                  : `${vMeta.shortLabel} 생성`}
+              </button>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* 커스텀 구조체 생성 폼 */}
       {selectedKind === "custom" && (

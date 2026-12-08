@@ -9,10 +9,16 @@ import type {
   BoardStructInstance,
   BoardStructSchema,
   BoardTokenType,
+  DialExtConfig,
   ExtensionObjectKind,
+  MutableVarTarget,
   OverlayExtConfig,
+  RecorderExtConfig,
+  SubscriberExtConfig,
   SubscriberMatchOp,
+  SubscriberRule,
   SubscriberValueType,
+  SubscriberVarTarget,
   TagFilterExpression
 } from "./types"
 
@@ -20,6 +26,11 @@ export const BUILTIN_GROUP_SCHEMA_ID = "schema_group"
 export const BUILTIN_CONTAINER_SCHEMA_ID = "schema_container"
 export const BUILTIN_OVERLAY_SCHEMA_ID = "schema_overlay"
 export const BUILTIN_FLOATING_TEXT_SCHEMA_ID = "schema_floating_text"
+export const BUILTIN_SUBSCRIBER_SCHEMA_ID = "schema_subscriber"
+export const BUILTIN_RECORDER_SCHEMA_ID = "schema_recorder"
+export const BUILTIN_DIAL_SCHEMA_ID = "schema_dial"
+export const BUILTIN_INFINITE_BAG_SCHEMA_ID = "schema_infinite_bag"
+export const BUILTIN_DEQUE_SCHEMA_ID = "schema_deque"
 
 export interface ExtensionObjectMeta {
   kind: ExtensionObjectKind
@@ -72,42 +83,6 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     supportedTokenTypes: ["roomItem", "roomMarker"]
   },
   {
-    kind: "infinite_bag",
-    label: "무한복제 가방",
-    shortLabel: "무한가방",
-    icon: "\u{1F392}",
-    color: "#f59e0b",
-    description: "원본 토큰 스냅샷을 담아두고 동일한 토큰을 복제해 꺼냅니다.",
-    implemented: false,
-    anchorMode: "single",
-    supportedTokenTypes: ["roomItem", "roomMarker"],
-    upcomingHint: "추후 구현 예정"
-  },
-  {
-    kind: "ordered_deck",
-    label: "순서 있는 덱",
-    shortLabel: "순서덱",
-    icon: "\u{1F0CF}",
-    color: "#a78bfa",
-    description: "바닐라 덱 기반으로 카드 순서와 토큰 속성을 유지합니다.",
-    implemented: false,
-    anchorMode: "deck",
-    supportedTokenTypes: ["roomDeck", "roomItem", "roomMarker"],
-    upcomingHint: "추후 구현 예정"
-  },
-  {
-    kind: "subscriber",
-    label: "구독자 토큰",
-    shortLabel: "구독자",
-    icon: "\u{1F4E1}",
-    color: "#fb7185",
-    description: "캐릭터 스탯이나 방 변수 값에 따라 토큰 상태를 자동 전환합니다.",
-    implemented: false,
-    anchorMode: "single",
-    supportedTokenTypes: ["roomItem", "roomMarker"],
-    upcomingHint: "추후 구현 예정"
-  },
-  {
     kind: "floating_text",
     label: "라벨",
     shortLabel: "라벨",
@@ -129,6 +104,63 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     anchorMode: "single",
     supportedTokenTypes: ["roomItem", "roomMarker"],
     isAttachment: true
+  },
+  {
+    kind: "subscriber",
+    label: "구독자",
+    shortLabel: "구독자",
+    icon: "\u{1F4E1}",
+    color: "#fb7185",
+    description: "방 변수·캐릭터 스탯·토큰 문자열을 관측해 조건에 따라 이미지·텍스트·상태를 자동 전환합니다.",
+    implemented: true,
+    anchorMode: "single",
+    supportedTokenTypes: ["roomCharacter", "roomItem", "roomMarker"]
+  },
+  {
+    kind: "recorder",
+    label: "기록자 토큰",
+    shortLabel: "기록자",
+    icon: "\u{270D}\u{FE0F}",
+    color: "#22d3ee",
+    description: "플레이어가 클릭 액션으로 값을 입력하면 지정된 방 변수나 캐릭터 스테이터스를 변경합니다.",
+    implemented: true,
+    anchorMode: "single",
+    supportedTokenTypes: ["roomItem"]
+  },
+  {
+    kind: "dial",
+    label: "다이얼",
+    shortLabel: "다이얼",
+    icon: "\u{1F39B}\u{FE0F}",
+    color: "#fbbf24",
+    description: "R / Shift+R 회전을 스냅백 방식으로 가로채 진행 시계 등의 변수를 증감시킵니다.",
+    implemented: true,
+    anchorMode: "single",
+    supportedTokenTypes: ["roomItem", "roomMarker"]
+  },
+  {
+    kind: "infinite_bag",
+    label: "무한 가방",
+    shortLabel: "무한 가방",
+    icon: "\u{1F392}",
+    color: "#f59e0b",
+    description: "덱 기반으로 원본 토큰 10장을 자동 유지하며, 외부 토큰 투입 시 덱 위치로 즉시 뱉어냅니다.",
+    implemented: false,
+    anchorMode: "deck",
+    supportedTokenTypes: ["roomDeck", "roomItem"],
+    upcomingHint: "2차 구현 예정"
+  },
+  {
+    kind: "deque",
+    label: "데크",
+    shortLabel: "데크",
+    icon: "\u{1F0CF}",
+    color: "#a78bfa",
+    description: "같은 크기의 토큰을 수납하고 상단 더미를 드래그해 FILO·FIFO·랜덤·소트 방식으로 꺼냅니다.",
+    implemented: false,
+    anchorMode: "single",
+    supportedTokenTypes: ["roomItem", "roomMarker"],
+    upcomingHint: "3차 구현 예정"
   },
   {
     kind: "custom",
@@ -157,36 +189,47 @@ export function isBuiltinLockedSchemaId(schemaId?: string | null): boolean {
     schemaId === BUILTIN_GROUP_SCHEMA_ID ||
     schemaId === BUILTIN_CONTAINER_SCHEMA_ID ||
     schemaId === BUILTIN_OVERLAY_SCHEMA_ID ||
-    schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID
+    schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID ||
+    schemaId === BUILTIN_SUBSCRIBER_SCHEMA_ID ||
+    schemaId === BUILTIN_RECORDER_SCHEMA_ID ||
+    schemaId === BUILTIN_DIAL_SCHEMA_ID ||
+    schemaId === BUILTIN_INFINITE_BAG_SCHEMA_ID ||
+    schemaId === BUILTIN_DEQUE_SCHEMA_ID
   )
 }
 
 /**
  * 저장된 구조체 인스턴스의 실제 확장 오브젝트 종류(kind)를 판별합니다.
- * 기존 구버전 데이터(kind 미지정)도 schemaId로 완벽히 호환됩니다.
+ * 기존 구버전 데이터(kind 미지정 또는 "ordered_deck")도 완벽히 호환됩니다.
  */
 export function resolveStructKind(
   struct: Pick<BoardStructInstance, "kind" | "schemaId">,
   schema?: Pick<BoardStructSchema, "id" | "builtinKind"> | null
 ): ExtensionObjectKind {
-  if (struct.kind && EXTENSION_OBJECT_META_MAP[struct.kind]) {
-    return struct.kind
+  const rawKind = (struct.kind as string | undefined) || ""
+  if (rawKind === "ordered_deck") return "deque"
+  if (rawKind && EXTENSION_OBJECT_META_MAP[rawKind as ExtensionObjectKind]) {
+    return rawKind as ExtensionObjectKind
   }
-  if (schema?.builtinKind && EXTENSION_OBJECT_META_MAP[schema.builtinKind]) {
-    return schema.builtinKind
+  const rawSchemaKind = (schema?.builtinKind as string | undefined) || ""
+  if (rawSchemaKind === "ordered_deck") return "deque"
+  if (rawSchemaKind && EXTENSION_OBJECT_META_MAP[rawSchemaKind as ExtensionObjectKind]) {
+    return rawSchemaKind as ExtensionObjectKind
   }
   if (struct.schemaId === BUILTIN_GROUP_SCHEMA_ID) return "group"
   if (struct.schemaId === BUILTIN_CONTAINER_SCHEMA_ID) return "container"
   if (struct.schemaId === BUILTIN_OVERLAY_SCHEMA_ID) return "overlay"
   if (struct.schemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID) return "floating_text"
+  if (struct.schemaId === BUILTIN_SUBSCRIBER_SCHEMA_ID) return "subscriber"
+  if (struct.schemaId === BUILTIN_RECORDER_SCHEMA_ID) return "recorder"
+  if (struct.schemaId === BUILTIN_DIAL_SCHEMA_ID) return "dial"
+  if (struct.schemaId === BUILTIN_INFINITE_BAG_SCHEMA_ID) return "infinite_bag"
+  if (struct.schemaId === BUILTIN_DEQUE_SCHEMA_ID || struct.schemaId === "schema_ordered_deck") {
+    return "deque"
+  }
   return "custom"
 }
 
-/**
- * 해당 구조체가 소속 토큰 전멸 시 자동 삭제 대상인지 계산합니다.
- * - 인스턴스에 autoDeleteWhenEmpty가 명시되어 있으면 최우선 적용
- * - 미지정 시: 스키마 autoDeleteWhenEmpty, 또는 내장 확장 오브젝트 기본값(true)
- */
 export function resolveEffectiveAutoDelete(
   struct: Pick<BoardStructInstance, "kind" | "schemaId" | "autoDeleteWhenEmpty">,
   schema?: Pick<BoardStructSchema, "id" | "builtinKind" | "autoDeleteWhenEmpty"> | null
@@ -196,8 +239,16 @@ export function resolveEffectiveAutoDelete(
     kind === "group" ||
     kind === "container" ||
     kind === "overlay" ||
-    kind === "floating_text"
+    kind === "floating_text" ||
+    kind === "subscriber" ||
+    kind === "recorder" ||
+    kind === "dial" ||
+    kind === "infinite_bag" ||
+    kind === "deque"
   ) {
+    if (typeof struct.autoDeleteWhenEmpty === "boolean") {
+      return struct.autoDeleteWhenEmpty
+    }
     return true
   }
   if (typeof struct.autoDeleteWhenEmpty === "boolean") {
@@ -252,9 +303,102 @@ export function resolveOverlayExtConfig(extConfig?: Record<string, any>): Resolv
   }
 }
 
-/**
- * 커스텀 구조체의 확장 오브젝트 참조 필드(targetSchemaId)가 후보 구조체와 일치하는지 검사합니다.
- */
+export function resolveSubscriberExtConfig(extConfig?: Record<string, any>): {
+  target: SubscriberVarTarget
+  rules: SubscriberRule[]
+  defaultPatch?: SubscriberExtConfig["defaultPatch"]
+} {
+  const cfg = (extConfig || {}) as SubscriberExtConfig
+  const rawTarget = cfg.target
+  const target: SubscriberVarTarget = {
+    source:
+      rawTarget?.source === "character_status" ||
+      rawTarget?.source === "character_param" ||
+      rawTarget?.source === "token_field"
+        ? rawTarget.source
+        : "room_variable",
+    characterId: typeof rawTarget?.characterId === "string" ? rawTarget.characterId : undefined,
+    statusField: rawTarget?.statusField === "max" ? "max" : "value",
+    tokenId: typeof rawTarget?.tokenId === "string" ? rawTarget.tokenId : undefined,
+    tokenField:
+      rawTarget?.tokenField === "text" || rawTarget?.tokenField === "ownerName"
+        ? rawTarget.tokenField
+        : "memo",
+    label: typeof rawTarget?.label === "string" ? rawTarget.label.trim() : "",
+    valueType:
+      rawTarget?.valueType === "number" || rawTarget?.valueType === "string"
+        ? rawTarget.valueType
+        : "auto"
+  }
+  const rules = Array.isArray(cfg.rules) ? cfg.rules : []
+  return {
+    target,
+    rules,
+    defaultPatch: cfg.defaultPatch
+  }
+}
+
+export function resolveRecorderExtConfig(extConfig?: Record<string, any>): {
+  target: MutableVarTarget
+  writeMode: "auto" | "set" | "delta"
+  min?: number
+  max?: number
+  displayValueOnToken: boolean
+} {
+  const cfg = (extConfig || {}) as RecorderExtConfig
+  const rawTarget = cfg.target
+  return {
+    target: {
+      source:
+        rawTarget?.source === "character_status" || rawTarget?.source === "character_param"
+          ? rawTarget.source
+          : "room_variable",
+      characterId: typeof rawTarget?.characterId === "string" ? rawTarget.characterId : undefined,
+      statusField: rawTarget?.statusField === "max" ? "max" : "value",
+      label: typeof rawTarget?.label === "string" ? rawTarget.label.trim() : ""
+    },
+    writeMode:
+      cfg.writeMode === "set" || cfg.writeMode === "delta" ? cfg.writeMode : "auto",
+    min: typeof cfg.min === "number" && Number.isFinite(cfg.min) ? cfg.min : undefined,
+    max: typeof cfg.max === "number" && Number.isFinite(cfg.max) ? cfg.max : undefined,
+    displayValueOnToken: cfg.displayValueOnToken === true
+  }
+}
+
+export function resolveDialExtConfig(extConfig?: Record<string, any>): {
+  target: MutableVarTarget
+  step: number
+  baseAngle: number
+  min?: number
+  max?: number
+  wrap: boolean
+  displayValueOnToken: boolean
+} {
+  const cfg = (extConfig || {}) as DialExtConfig
+  const rawTarget = cfg.target
+  const step =
+    typeof cfg.step === "number" && Number.isFinite(cfg.step) && cfg.step !== 0 ? cfg.step : 1
+  const baseAngle =
+    typeof cfg.baseAngle === "number" && Number.isFinite(cfg.baseAngle) ? cfg.baseAngle : 0
+  return {
+    target: {
+      source:
+        rawTarget?.source === "character_status" || rawTarget?.source === "character_param"
+          ? rawTarget.source
+          : "room_variable",
+      characterId: typeof rawTarget?.characterId === "string" ? rawTarget.characterId : undefined,
+      statusField: rawTarget?.statusField === "max" ? "max" : "value",
+      label: typeof rawTarget?.label === "string" ? rawTarget.label.trim() : ""
+    },
+    step,
+    baseAngle,
+    min: typeof cfg.min === "number" && Number.isFinite(cfg.min) ? cfg.min : undefined,
+    max: typeof cfg.max === "number" && Number.isFinite(cfg.max) ? cfg.max : undefined,
+    wrap: cfg.wrap === true,
+    displayValueOnToken: cfg.displayValueOnToken === true
+  }
+}
+
 export function doesStructMatchTargetSchemaFilter(
   candidateStruct: Pick<BoardStructInstance, "kind" | "schemaId">,
   candidateSchema: Pick<BoardStructSchema, "id" | "builtinKind"> | null | undefined,
@@ -267,12 +411,14 @@ export function doesStructMatchTargetSchemaFilter(
   if (targetSchemaId === BUILTIN_CONTAINER_SCHEMA_ID) return candKind === "container"
   if (targetSchemaId === BUILTIN_OVERLAY_SCHEMA_ID) return candKind === "overlay"
   if (targetSchemaId === BUILTIN_FLOATING_TEXT_SCHEMA_ID) return candKind === "floating_text"
+  if (targetSchemaId === BUILTIN_SUBSCRIBER_SCHEMA_ID) return candKind === "subscriber"
+  if (targetSchemaId === BUILTIN_RECORDER_SCHEMA_ID) return candKind === "recorder"
+  if (targetSchemaId === BUILTIN_DIAL_SCHEMA_ID) return candKind === "dial"
+  if (targetSchemaId === BUILTIN_INFINITE_BAG_SCHEMA_ID) return candKind === "infinite_bag"
+  if (targetSchemaId === BUILTIN_DEQUE_SCHEMA_ID) return candKind === "deque"
   return false
 }
 
-/**
- * 스티커의 유효 영역이 타겟 토큰의 유효 영역 안에 완전히 겹쳐(포함) 있는지 판별합니다.
- */
 export function isStickerCompletelyOverlappingTarget(
   stickerBounds: { left: number; top: number; right: number; bottom: number },
   targetBounds: { left: number; top: number; right: number; bottom: number },
@@ -286,9 +432,6 @@ export function isStickerCompletelyOverlappingTarget(
   )
 }
 
-/**
- * 후보 타겟 토큰이 스티커(overlay)의 부착 필터 조건을 만족하는지 검사합니다.
- */
 export function doesTargetMatchOverlayFilter(
   target: {
     type: BoardTokenType
@@ -332,16 +475,12 @@ export function doesTargetMatchOverlayFilter(
   return true
 }
 
-/**
- * 구독자 토큰용 문자열/숫자 안전 조건 비교 유틸리티.
- * - 구독 변수가 문자열일 수 있으므로 lte/gte 대소 비교는 양쪽 모두 유한 숫자(Number.isFinite)로
- *   변환 가능한 경우에만 참을 반환하며, 숫자가 아닌 문자열에 대해서는 오작동하지 않습니다.
- */
 export function evaluateSubscriberCondition(
   actualRaw: string | number | null | undefined,
   op: SubscriberMatchOp,
   expectedRaw: string,
-  valueType: SubscriberValueType = "auto"
+  valueType: SubscriberValueType = "auto",
+  expectedMaxRaw?: string
 ): boolean {
   if (actualRaw === null || actualRaw === undefined) return false
   const actualStr = String(actualRaw).trim()
@@ -353,15 +492,34 @@ export function evaluateSubscriberCondition(
     return Number.isFinite(n) ? n : null
   }
 
+  if (op === "contains") {
+    if (!expectedStr) return false
+    return actualStr.includes(expectedStr)
+  }
+
   if (valueType === "string") {
     if (op === "eq") return actualStr === expectedStr
     if (op === "neq") return actualStr !== expectedStr
     return false
   }
 
-  const aNum = typeof actualRaw === "number" ? (Number.isFinite(actualRaw) ? actualRaw : null) : parseStrictFiniteNumber(actualStr)
+  const aNum =
+    typeof actualRaw === "number"
+      ? Number.isFinite(actualRaw)
+        ? actualRaw
+        : null
+      : parseStrictFiniteNumber(actualStr)
   const eNum = parseStrictFiniteNumber(expectedStr)
   const bothNumeric = aNum !== null && eNum !== null
+
+  if (op === "between") {
+    if (aNum === null || eNum === null) return false
+    const maxNum = parseStrictFiniteNumber(String(expectedMaxRaw ?? "").trim())
+    if (maxNum === null) return false
+    const lo = Math.min(eNum, maxNum)
+    const hi = Math.max(eNum, maxNum)
+    return aNum >= lo && aNum <= hi
+  }
 
   if (valueType === "number" && !bothNumeric) {
     return false
@@ -372,8 +530,12 @@ export function evaluateSubscriberCondition(
       return bothNumeric ? aNum === eNum : actualStr === expectedStr
     case "neq":
       return bothNumeric ? aNum !== eNum : actualStr !== expectedStr
+    case "lt":
+      return bothNumeric ? aNum < eNum : false
     case "lte":
       return bothNumeric ? aNum <= eNum : false
+    case "gt":
+      return bothNumeric ? aNum > eNum : false
     case "gte":
       return bothNumeric ? aNum >= eNum : false
     default:
