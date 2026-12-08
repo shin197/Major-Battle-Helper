@@ -156,7 +156,7 @@ function PatchFieldsEditor({
         </div>
       )}
 
-      {/* 이미지 URL + 미리보기 */}
+      {/* 이미지 미리보기 + 선택 */}
       <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
         {patch.imageUrl ? (
           <img
@@ -180,47 +180,38 @@ function PatchFieldsEditor({
             유지
           </div>
         )}
-        <input
-          className="mb-st-input"
-          style={{ flex: 1 }}
-          disabled={disabled}
-          value={patch.imageUrl ?? ""}
-          onChange={(e) => {
-            const v = e.target.value
-            const next = { ...patch }
-            if (v.trim() === "") delete next.imageUrl
-            else next.imageUrl = v
-            onChange(next)
-          }}
-          placeholder={
-            tokenType === "roomCharacter"
-              ? "변경할 캐릭터 이미지/표정 URL (비워두면 유지)..."
-              : "변경할 이미지 URL (비워두면 유지)..."
-          }
-        />
-        <button
-          type="button"
-          className="mb-st-btn"
-          disabled={disabled}
-          onClick={() => void handlePickImage()}
-        >
-          이미지 선택
-        </button>
-        {patch.imageUrl && (
+        <span style={{ fontSize: "11.5px", color: patch.imageUrl ? "#cbd5e1" : "#64748b" }}>
+          {patch.imageUrl
+            ? matchedFace
+              ? `표정: ${matchedFace.label || "선택됨"}`
+              : "이미지 변경됨"
+            : "기존 이미지 유지"}
+        </span>
+        <div style={{ marginLeft: "auto", display: "flex", gap: "6px" }}>
           <button
             type="button"
             className="mb-st-btn"
-            style={{ padding: "4px 8px", fontSize: "11px" }}
             disabled={disabled}
-            onClick={() => {
-              const next = { ...patch }
-              delete next.imageUrl
-              onChange(next)
-            }}
+            onClick={() => void handlePickImage()}
           >
-            비우기
+            이미지 선택
           </button>
-        )}
+          {patch.imageUrl && (
+            <button
+              type="button"
+              className="mb-st-btn"
+              style={{ padding: "4px 8px", fontSize: "11px" }}
+              disabled={disabled}
+              onClick={() => {
+                const next = { ...patch }
+                delete next.imageUrl
+                onChange(next)
+              }}
+            >
+              비우기
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 텍스트 / 라벨 */}
@@ -243,7 +234,7 @@ function PatchFieldsEditor({
               })
             }
           >
-            <option value="memo">설명란 (태그 보존)</option>
+            <option value="memo">메모 (태그 보존)</option>
             <option value="ownerName">중앙 라벨 문구</option>
           </select>
         )}
@@ -266,30 +257,8 @@ function PatchFieldsEditor({
         />
       </div>
 
-      {/* 각도, 색상, 표시 여부 */}
+      {/* 색상, 표시 여부 */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-        <label style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "#cbd5e1" }}>
-          각도(°):
-          <input
-            type="number"
-            className="mb-st-input"
-            style={{ width: "68px" }}
-            disabled={disabled}
-            value={patch.angle !== undefined ? String(patch.angle) : ""}
-            placeholder="유지"
-            onChange={(e) => {
-              const raw = e.target.value.trim()
-              const next = { ...patch }
-              if (raw === "") {
-                delete next.angle
-              } else {
-                const n = Number(raw)
-                if (Number.isFinite(n)) next.angle = n
-              }
-              onChange(next)
-            }}
-          />
-        </label>
 
         {(tokenType === "roomMarker" || tokenType === "roomCharacter") && (
           <label style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "#cbd5e1" }}>

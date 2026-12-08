@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
 
 import { ccf } from "~core/isolated/ccfolia-api"
+import { showToast } from "~utils/isolated/toast"
 import type {
   BoardToken,
+  BoardTokenType,
   CcfoliaCharacter,
   MutableVarTarget,
   SubscriberValueType,
@@ -10,6 +12,35 @@ import type {
 } from "~utils/types"
 
 import { shortTokenOptionLabel } from "./shared-ui"
+
+type TokenFieldKey = "memo" | "text" | "ownerName"
+
+const TOKEN_FIELD_OPTIONS_BY_TYPE: Partial<
+  Record<BoardTokenType, Array<{ value: TokenFieldKey; label: string }>>
+> = {
+  roomItem: [
+    { value: "memo", label: "메모" },
+    { value: "ownerName", label: "라벨 문구" }
+  ],
+  roomMarker: [{ value: "text", label: "메모" }],
+  roomCharacter: [{ value: "memo", label: "메모" }]
+}
+
+function getFieldOptionsForToken(tokenType?: BoardTokenType) {
+  if (!tokenType) return []
+  return TOKEN_FIELD_OPTIONS_BY_TYPE[tokenType] || []
+}
+
+function resolveLogicalTokenField(
+  tokenType: BoardTokenType,
+  preferred?: TokenFieldKey
+): TokenFieldKey {
+  const options = getFieldOptionsForToken(tokenType)
+  if (preferred && options.some((opt) => opt.value === preferred)) {
+    return preferred
+  }
+  return options[0]?.value || "memo"
+}
 
 export interface VariableTargetControlProps {
   title: string
@@ -82,14 +113,30 @@ export function VariableTargetControl(props: VariableTargetControlProps) {
       const subT = target as SubscriberVarTarget
       const tk = allTokens.find((t) => t.id === subT.tokenId)
       if (!tk) return "미지정"
-      if (subT.tokenField === "text") return `'${tk.text || ""}'`
-      if (subT.tokenField === "ownerName") return `'${tk.ownerName || ""}'`
+      const resolvedField = resolveLogicalTokenField(tk.type, subT.tokenField)
+      if (resolvedField === "text") return `'${tk.text || ""}'`
+      if (resolvedField === "ownerName") return `'${tk.ownerName || ""}'`
       return `'${tk.memo || ""}'`
     }
     return "미지정"
   }, [target, roomVars, selectedCharacter, allTokens])
 
   const subTarget = target as SubscriberVarTarget
+  const fieldTargetTokens = useMemo(
+    () => allTokens.filter((tk) => getFieldOptionsForToken(tk.type).length > 0),
+    [allTokens]
+  )
+  const selectedFieldToken = useMemo(
+    () => fieldTargetTokens.find((tk) => tk.id === subTarget.tokenId) || null,
+    [fieldTargetTokens, subTarget.tokenId]
+  )
+  const selectedTokenFieldOptions = useMemo(
+    () => getFieldOptionsForToken(selectedFieldToken?.type),
+    [selectedFieldToken?.type]
+  )
+  const effectiveTokenField = selectedFieldToken
+    ? resolveLogicalTokenField(selectedFieldToken.type, subTarget.tokenField)
+    : subTarget.tokenField || "memo"
 
   return (
     <div
@@ -142,7 +189,7 @@ export function VariableTargetControl(props: VariableTargetControlProps) {
             <option value="character_status">캐릭터 스테이터스 (숫자)</option>
             <option value="character_param">캐릭터 파라미터 (문자열)</option>
             {allowTokenField && (
-              <option value="token_field">다른 토큰의 텍스트/라벨</option>
+              <option value="token_field">다른 토큰의 메모 / 라벨</option>
             )}
           </select>
         </div>
@@ -333,10 +380,20 @@ export function VariableTargetControl(props: VariableTargetControlProps) {
                 style={{ flex: 1 }}
                 disabled={disabled}
                 value={subTarget.tokenId || ""}
-                onChange={(e) => onChange({ ...target, tokenId: e.target.value })}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  const nextToken = fieldTargetTokens.find((t) => t.id === nextId)
+                  onChange({
+                    ...target,
+                    tokenId: nextId,
+                    tokenField: nextToken
+                      ? resolveLogicalTokenField(nextToken.type, subTarget.tokenField)
+                      : "memo"
+                  })
+                }}
               >
-                <option value="">-- 토큰 선택 --</option>
-                {allTokens.map((tk) => (
+                <option value="">-- 토큰 선택 (스크린·마커·캐릭터) --</option>
+                {fieldTargetTokens.map((tk) => (
                   <option key={tk.id} value={tk.id}>
                     {shortTokenOptionLabel(tk)}
                   </option>
@@ -348,11 +405,15 @@ export function VariableTargetControl(props: VariableTargetControlProps) {
                   className="mb-st-btn"
                   disabled={disabled}
                   onClick={() =>
-                    onRequestBoardPick("관측할 토큰을 클릭하세요", (picked) => {
+                    onRequestBoardPick("관측할 토큰(스크린/마커/캐릭터)을 클릭하세요", (picked) => {
+                      if (getFieldOptionsForToken(picked.type).length === 0) {
+                        showToast("메모 또는 라벨을 가진 스크린·마커·캐릭터 토큰만 관측할 수 있습니다.")
+                        return
+                      }
                       onChange({
                         ...target,
                         tokenId: picked.id,
-                        tokenField: picked.type === "roomMarker" ? "text" : "memo"
+                        tokenField: resolveLogicalTokenField(picked.type, subTarget.tokenField)
                       })
                     })
                   }
@@ -370,18 +431,24 @@ export function VariableTargetControl(props: VariableTargetControlProps) {
             <select
               className="mb-st-select"
               style={{ width: "100%" }}
-              disabled={disabled}
-              value={subTarget.tokenField || "memo"}
+              disabled={disabled || !selectedFieldToken || selectedTokenFieldOptions.length <= 1}
+              value={effectiveTokenField}
               onChange={(e) =>
                 onChange({
                   ...target,
-                  tokenField: e.target.value as "memo" | "text" | "ownerName"
+                  tokenField: e.target.value as TokenFieldKey
                 })
               }
             >
-              <option value="memo">설명 (memo)</option>
-              <option value="text">마커 텍스트 (text)</option>
-              <option value="ownerName">라벨 문구 (ownerName)</option>
+              {!selectedFieldToken ? (
+                <option value="memo">토큰을 먼저 선택</option>
+              ) : (
+                selectedTokenFieldOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))
+              )}
             </select>
           </div>
         </div>

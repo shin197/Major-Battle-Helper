@@ -250,7 +250,6 @@ export interface SubscriberPatch {
   /** roomItem일 때 텍스트 반영 위치: "memo"(기본, 기존 태그 보존) | "ownerName"(라벨 문구) */
   textTarget?: "memo" | "ownerName"
   color?: string
-  angle?: number
   active?: boolean
 }
 

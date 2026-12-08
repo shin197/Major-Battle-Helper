@@ -43,6 +43,52 @@ function clampNumber(val: number, min?: number, max?: number): number {
   return Math.round(out * 10000) / 10000
 }
 
+type VariableSourceReader = (
+  state: any,
+  roomId: string,
+  target: SubscriberVarTarget | MutableVarTarget,
+  snaps?: Map<string, SyncTokenSnapView>
+) => string | number | null
+
+// 추후 확장 오브젝트 속성(예: 데크 매수, 트레이 적재 수 등) 관측 소스를 쉽게 추가할 수 있는 리더 레지스트리
+const VARIABLE_SOURCE_READERS: Record<string, VariableSourceReader> = {
+  room_variable: (state, roomId, target) => {
+    if (!target.label) return null
+    const vars: Array<{ label: string; value: string }> =
+      state?.entities?.rooms?.entities?.[roomId]?.variables || []
+    const hit = vars.find((v) => v && v.label === target.label)
+    return hit ? hit.value : null
+  },
+
+  character_status: (state, _roomId, target) => {
+    if (!target.characterId || !target.label) return null
+    const ch = state?.entities?.roomCharacters?.entities?.[target.characterId]
+    if (!ch || !Array.isArray(ch.status)) return null
+    const hit = ch.status.find((s: any) => s && s.label === target.label)
+    if (!hit) return null
+    return target.statusField === "max" ? hit.max : hit.value
+  },
+
+  character_param: (state, _roomId, target) => {
+    if (!target.characterId || !target.label) return null
+    const ch = state?.entities?.roomCharacters?.entities?.[target.characterId]
+    if (!ch || !Array.isArray(ch.params)) return null
+    const hit = ch.params.find((p: any) => p && p.label === target.label)
+    return hit ? hit.value : null
+  },
+
+  token_field: (_state, _roomId, target, snaps) => {
+    const subTarget = target as SubscriberVarTarget
+    if (!subTarget.tokenId || !snaps) return null
+    const snap = snaps.get(subTarget.tokenId)
+    if (!snap) return null
+    // 코코포리아 UI상 마커의 '메모'는 내부 필드 text, 스크린/캐릭터의 '메모'는 memo
+    if (snap.type === "roomMarker") return snap.text ?? ""
+    if (snap.type === "roomCharacter") return snap.memo ?? ""
+    return subTarget.tokenField === "ownerName" ? snap.ownerName ?? "" : snap.memo ?? ""
+  }
+}
+
 export function readVariableValueFromState(
   state: any,
   roomId: string,
@@ -50,43 +96,8 @@ export function readVariableValueFromState(
   snaps?: Map<string, SyncTokenSnapView>
 ): string | number | null {
   if (!target) return null
-
-  if (target.source === "room_variable") {
-    if (!target.label) return null
-    const vars: Array<{ label: string; value: string }> =
-      state?.entities?.rooms?.entities?.[roomId]?.variables || []
-    const hit = vars.find((v) => v && v.label === target.label)
-    return hit ? hit.value : null
-  }
-
-  if (target.source === "character_status") {
-    if (!target.characterId || !target.label) return null
-    const ch = state?.entities?.roomCharacters?.entities?.[target.characterId]
-    if (!ch || !Array.isArray(ch.status)) return null
-    const hit = ch.status.find((s: any) => s && s.label === target.label)
-    if (!hit) return null
-    return target.statusField === "max" ? hit.max : hit.value
-  }
-
-  if (target.source === "character_param") {
-    if (!target.characterId || !target.label) return null
-    const ch = state?.entities?.roomCharacters?.entities?.[target.characterId]
-    if (!ch || !Array.isArray(ch.params)) return null
-    const hit = ch.params.find((p: any) => p && p.label === target.label)
-    return hit ? hit.value : null
-  }
-
-  if (target.source === "token_field") {
-    const subTarget = target as SubscriberVarTarget
-    if (!subTarget.tokenId || !snaps) return null
-    const snap = snaps.get(subTarget.tokenId)
-    if (!snap) return null
-    if (subTarget.tokenField === "text") return snap.text ?? ""
-    if (subTarget.tokenField === "ownerName") return snap.ownerName ?? ""
-    return snap.memo ?? ""
-  }
-
-  return null
+  const reader = VARIABLE_SOURCE_READERS[target.source]
+  return reader ? reader(state, roomId, target, snaps) : null
 }
 
 export function computeRecorderNextValue(
@@ -329,12 +340,6 @@ export function computeSubscriberTokenDiff(
     const desiredColor = matchedPatch.color.trim()
     if (snap.color !== desiredColor) {
       diff.color = desiredColor
-    }
-  }
-
-  if (typeof matchedPatch.angle === "number" && Number.isFinite(matchedPatch.angle)) {
-    if (Math.abs(snap.angle - matchedPatch.angle) >= POS_EPSILON) {
-      diff.angle = matchedPatch.angle
     }
   }
 
