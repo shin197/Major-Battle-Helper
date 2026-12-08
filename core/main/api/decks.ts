@@ -7,20 +7,35 @@ import { generateRandomId } from "~utils/utils"
 import { tokens } from "./tokens"
 
 export const decks = {
-  create: async (deckPayload: Record<string, any>, items: Array<any>) => {
-    const { fsTools, db, roomId, store } = getServices()
+  create: async (
+    deckPayload: Record<string, any>,
+    items: Array<any>,
+    customItemsMap?: Record<string, { imageUrl: string; memo: string }>
+  ) => {
+    const { fsTools, db, roomId } = getServices()
     const { addDoc, collection } = fsTools
 
-    // 💡 1. 덱 안에 넣을 아이템 변환
+    // 💡 1. 덱 안에 넣을 아이템 변환 (customItemsMap이 주어지면 지정된 카드 키를 그대로 유지)
     const deckItems: Record<string, any> = {}
-    for (const item of items) {
-      const cardId = generateRandomId()
-      deckItems[cardId] = {
-        imageUrl: item.imageUrl || item.image || "",
-        memo: item.memo || item.name || ""
+    if (customItemsMap && typeof customItemsMap === "object") {
+      for (const [cardId, item] of Object.entries(customItemsMap)) {
+        if (!cardId || !item) continue
+        deckItems[cardId] = {
+          imageUrl: item.imageUrl || "",
+          memo: item.memo || ""
+        }
+      }
+    } else {
+      for (const item of items || []) {
+        const cardId = generateRandomId()
+        deckItems[cardId] = {
+          imageUrl: item.imageUrl || item.image || "",
+          memo: item.memo || item.name || ""
+        }
       }
     }
 
+    const totalCards = Object.keys(deckItems).length
     let maxZIndex = 5
 
     const payload = {
@@ -47,7 +62,7 @@ export const decks = {
     } finally {
       endCreateScope()
     }
-    console.log(`[API] 덱(${docRef.id}) 커스텀 생성 완료 (카드 수: ${items.length})`)
+    console.log(`[API] 덱(${docRef.id}) 커스텀 생성 완료 (카드 수: ${totalCards})`)
 
     return docRef.id
   },

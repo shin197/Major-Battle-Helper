@@ -3,8 +3,10 @@ import {
   doesTargetMatchOverlayFilter,
   isStickerCompletelyOverlappingTarget,
   parseClickActionFirstLine,
+  reconcileInfiniteBagDeckItems,
   resolveDialExtConfig,
   resolveEffectiveAutoDelete,
+  resolveInfiniteBagExtConfig,
   resolveOverlayExtConfig,
   resolveRecorderExtConfig,
   resolveStructKind
@@ -55,6 +57,7 @@ import {
   purgeDeletedStructsAndRefs,
   structs
 } from "./api/structs"
+import { decks } from "./api/decks"
 import { tokens } from "./api/tokens"
 import {
   computeDialNextValue,
@@ -148,6 +151,12 @@ interface RecorderSyncEntry {
 interface DialSyncEntry {
   structId: string
   tokenId: string
+  extConfig?: Record<string, any>
+}
+
+interface InfiniteBagSyncEntry {
+  structId: string
+  deckId: string
   extConfig?: Record<string, any>
 }
 
@@ -284,6 +293,7 @@ function buildSyncIndex(): {
   subscribers: SubscriberSyncEntry[]
   recordersByTokenId: Map<string, RecorderSyncEntry>
   dialsByTokenId: Map<string, DialSyncEntry>
+  infiniteBagsByDeckId: Map<string, InfiniteBagSyncEntry>
   cloneableTokenIds: Set<string>
   hasAutoDelete: boolean
 } {
@@ -341,6 +351,7 @@ function buildSyncIndex(): {
   const subscribers: SubscriberSyncEntry[] = []
   const recordersByTokenId = new Map<string, RecorderSyncEntry>()
   const dialsByTokenId = new Map<string, DialSyncEntry>()
+  const infiniteBagsByDeckId = new Map<string, InfiniteBagSyncEntry>()
   const cloneableTokenIds = new Set<string>()
   let hasAutoDelete = false
 
@@ -364,7 +375,8 @@ function buildSyncIndex(): {
       kind === "floating_text" ||
       kind === "subscriber" ||
       kind === "recorder" ||
-      kind === "dial"
+      kind === "dial" ||
+      kind === "infinite_bag"
     ) {
       const panelRef = normalizePartRefs(st.parts?.panel)[0]
       if (panelRef?.tokenId) cloneableTokenIds.add(panelRef.tokenId)
@@ -410,6 +422,17 @@ function buildSyncIndex(): {
         dialsByTokenId.set(panelRef.tokenId, {
           structId: st.id,
           tokenId: panelRef.tokenId,
+          extConfig: st.extConfig
+        })
+      }
+      continue
+    }
+    if (kind === "infinite_bag") {
+      const panelRef = normalizePartRefs(st.parts?.panel)[0]
+      if (panelRef?.tokenId) {
+        infiniteBagsByDeckId.set(panelRef.tokenId, {
+          structId: st.id,
+          deckId: panelRef.tokenId,
           extConfig: st.extConfig
         })
       }
@@ -504,6 +527,7 @@ function buildSyncIndex(): {
     subscribers,
     recordersByTokenId,
     dialsByTokenId,
+    infiniteBagsByDeckId,
     cloneableTokenIds,
     hasAutoDelete
   }
@@ -698,6 +722,7 @@ function startStructMovementWatcher(store: any) {
   let cachedSubscribers: SubscriberSyncEntry[] = []
   let cachedRecordersByTokenId = new Map<string, RecorderSyncEntry>()
   let cachedDialsByTokenId = new Map<string, DialSyncEntry>()
+  let cachedInfiniteBagsByDeckId = new Map<string, InfiniteBagSyncEntry>()
   let cachedCloneableTokenIds = new Set<string>()
   let cachedHasAutoDelete = false
 
@@ -731,6 +756,10 @@ function startStructMovementWatcher(store: any) {
   const inFlightRecorderActions = new Map<string, { json: string; expiresAt: number }>()
   const inFlightTargetNumericCache = new Map<string, { val: number; expiresAt: number }>()
   const subscriberRateGuard = new Map<string, { count: number; windowStart: number }>()
+  const inFlightBagSyncDeckIds = new Set<string>()
+  const pendingBagRecheckDeckIds = new Set<string>()
+  const ejectedForeignCardExpiry = new Map<string, number>()
+  const recentlyDeletedRoomItems = new Map<string, { snap: RawTokenSnapshot; deletedAt: number }>()
   let variableMutationChain: Promise<void> = Promise.resolve()
 
   const makeTargetKey = (t: {
@@ -838,6 +867,7 @@ function startStructMovementWatcher(store: any) {
     cachedSubscribers = idx.subscribers
     cachedRecordersByTokenId = idx.recordersByTokenId
     cachedDialsByTokenId = idx.dialsByTokenId
+    cachedInfiniteBagsByDeckId = idx.infiniteBagsByDeckId
     cachedCloneableTokenIds = idx.cloneableTokenIds
     cachedHasAutoDelete = idx.hasAutoDelete
     return true
@@ -1286,6 +1316,10 @@ function startStructMovementWatcher(store: any) {
       inFlightRecorderActions.clear()
       inFlightTargetNumericCache.clear()
       subscriberRateGuard.clear()
+      inFlightBagSyncDeckIds.clear()
+      pendingBagRecheckDeckIds.clear()
+      ejectedForeignCardExpiry.clear()
+      recentlyDeletedRoomItems.clear()
       queuedMoves.clear()
       queuedDrops.clear()
       queuedOverlayAttaches.clear()
@@ -1320,6 +1354,7 @@ function startStructMovementWatcher(store: any) {
       cachedSubscribers.length === 0 &&
       cachedRecordersByTokenId.size === 0 &&
       cachedDialsByTokenId.size === 0 &&
+      cachedInfiniteBagsByDeckId.size === 0 &&
       cachedCloneableTokenIds.size === 0 &&
       !cachedHasAutoDelete
     ) {
@@ -1601,6 +1636,124 @@ function startStructMovementWatcher(store: any) {
       }
     }
 
+    const syncSingleInfiniteBag = (deckId: string) => {
+      if (inFlightBagSyncDeckIds.has(deckId)) {
+        pendingBagRecheckDeckIds.add(deckId)
+        return
+      }
+      const latestState = store.getState()
+      const latestRoomId = latestState?.app?.state?.roomId
+      if (!latestRoomId || !canWriteInRoom(latestState, latestRoomId)) return
+
+      const entry = cachedInfiniteBagsByDeckId.get(deckId)
+      const rawDeck = latestState?.entities?.roomDecks?.entities?.[deckId]
+      if (!entry || !rawDeck) return
+
+      const cfg = resolveInfiniteBagExtConfig(entry.extConfig)
+      const res = reconcileInfiniteBagDeckItems(rawDeck.items || {}, cfg)
+      if (!res.changed) return
+
+      inFlightBagSyncDeckIds.add(deckId)
+      const ts = Date.now()
+      for (const [eKey, exp] of Array.from(ejectedForeignCardExpiry.entries())) {
+        if (exp <= ts) ejectedForeignCardExpiry.delete(eKey)
+      }
+      for (const [dId, rec] of Array.from(recentlyDeletedRoomItems.entries())) {
+        if (ts - rec.deletedAt > 3000) recentlyDeletedRoomItems.delete(dId)
+      }
+
+      const toEject: Array<{ cardId: string; imageUrl: string; memo: string }> = []
+      for (const rej of res.rejectedCards) {
+        const dedupKey = `${deckId}::${rej.cardId}`
+        if (ejectedForeignCardExpiry.has(dedupKey)) continue
+        ejectedForeignCardExpiry.set(dedupKey, ts + 15000)
+        toEject.push(rej)
+      }
+
+      const deckX = typeof rawDeck.x === "number" && Number.isFinite(rawDeck.x) ? rawDeck.x : 0
+      const deckY = typeof rawDeck.y === "number" && Number.isFinite(rawDeck.y) ? rawDeck.y : 0
+      const deckW =
+        typeof rawDeck.width === "number" && rawDeck.width > 0 ? rawDeck.width : cfg.width
+      const deckH =
+        typeof rawDeck.height === "number" && rawDeck.height > 0 ? rawDeck.height : cfg.height
+      const deckZ =
+        typeof rawDeck.zIndex === "number" && Number.isFinite(rawDeck.zIndex) ? rawDeck.zIndex : 5
+      const deckCover =
+        typeof rawDeck.coverImageUrl === "string" && rawDeck.coverImageUrl.trim()
+          ? rawDeck.coverImageUrl
+          : null
+
+      void (async () => {
+        try {
+          await decks.update(deckId, {
+            items: res.nextItems,
+            updatedAt: Date.now()
+          })
+          for (const rej of toEject) {
+            let matchedSnap: RawTokenSnapshot | null = null
+            for (const [delId, rec] of recentlyDeletedRoomItems.entries()) {
+              if (
+                rec.snap.imageUrl === rej.imageUrl &&
+                (rec.snap.memo ?? "") === rej.memo
+              ) {
+                matchedSnap = rec.snap
+                recentlyDeletedRoomItems.delete(delId)
+                break
+              }
+            }
+
+            const ejectedPayload: Record<string, any> = {
+              x: deckX,
+              y: deckY,
+              width: matchedSnap && matchedSnap.width > 0 ? matchedSnap.width : deckW,
+              height: matchedSnap && matchedSnap.height > 0 ? matchedSnap.height : deckH,
+              z: deckZ,
+              angle: matchedSnap ? matchedSnap.angle : 0,
+              imageUrl: rej.imageUrl || "",
+              memo: rej.memo || "",
+              coverImageUrl: matchedSnap
+                ? matchedSnap.coverImageUrl || null
+                : deckCover,
+              locked: false,
+              freezed: false,
+              visible: true,
+              closed: false,
+              active: true,
+              owner: null,
+              ownerName: matchedSnap ? matchedSnap.ownerName : null,
+              clickAction: matchedSnap?.clickAction ?? null
+            }
+
+            const createdId = await tokens.create("roomItem", ejectedPayload)
+            if (createdId) {
+              expectProgrammaticTokenMove(createdId, deckX, deckY)
+              if (
+                ejectedPayload.angle !== 0 ||
+                ejectedPayload.ownerName !== null ||
+                ejectedPayload.clickAction !== null
+              ) {
+                await tokens.patch(createdId, ejectedPayload)
+              }
+            }
+          }
+        } catch (err) {
+          console.warn(`[MBH InfiniteBag] 덱(${deckId}) 리필/배출 동기화 실패:`, err)
+        } finally {
+          inFlightBagSyncDeckIds.delete(deckId)
+          if (pendingBagRecheckDeckIds.delete(deckId)) {
+            syncSingleInfiniteBag(deckId)
+          }
+        }
+      })()
+    }
+
+    const flushInfiniteBags = () => {
+      if (cachedInfiniteBagsByDeckId.size === 0) return
+      for (const deckId of cachedInfiniteBagsByDeckId.keys()) {
+        syncSingleInfiniteBag(deckId)
+      }
+    }
+
     const currentSnaps = extractAllTokenSnapshots(state, roomId)
     if (!seeded) {
       snapshotMap = currentSnaps
@@ -1610,6 +1763,7 @@ function startStructMovementWatcher(store: any) {
         flushEditableFloatingTexts(currentSnaps, initNow)
         flushRecordersAndDisplayLabels(currentSnaps, initNow)
         flushSubscribers(currentSnaps, initNow)
+        flushInfiniteBags()
       }
       return
     }
@@ -1622,9 +1776,17 @@ function startStructMovementWatcher(store: any) {
     }
 
     const now = Date.now()
+    if (cachedInfiniteBagsByDeckId.size > 0) {
+      for (const [prevId, prevSnap] of snapshotMap.entries()) {
+        if (prevSnap.type === "roomItem" && !currentSnaps.has(prevId)) {
+          recentlyDeletedRoomItems.set(prevId, { snap: prevSnap, deletedAt: now })
+        }
+      }
+    }
     flushEditableFloatingTexts(currentSnaps, now)
     flushRecordersAndDisplayLabels(currentSnaps, now)
     flushSubscribers(currentSnaps, now)
+    flushInfiniteBags()
 
     // 1) 토큰 소멸 또는 장면(roomScenes) 변경 감지 -> 빈 오브젝트 자동 정리 예약
     if (cachedHasAutoDelete) {

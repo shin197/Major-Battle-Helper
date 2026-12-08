@@ -8,6 +8,8 @@ import type {
   ContainerLayoutConfig,
   ContainerPlacementResult,
   HoveredTokenHit,
+  InfiniteBagExtConfig,
+  InfiniteBagMode,
   ResolvedBoardStruct,
   SpawnCloneBundleResult,
   SpawnStructFromTemplateOptions,
@@ -29,11 +31,34 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
   // console.log(`%c[RPC 📤] ${method} 호출 시도`, "color: #3b82f6", args)
 
   return new Promise<T>((resolve, reject) => {
+    const timeoutMs =
+      method === "app.openImagePicker"
+        ? null
+        : method === "messages.getExportData" ||
+            method === "structs.spawnStructFromTemplate" ||
+            method === "structs.deleteStructWithMode" ||
+            method === "structs.saveStore" ||
+            method === "structs.attachOverlayToTarget" ||
+            method === "structs.setFloatingText" ||
+            method === "structs.spawnCloneBundle" ||
+            method === "structs.createInfiniteBagDeck"
+          ? 30000
+          : 5000
+
+    const timer =
+      timeoutMs !== null
+        ? setTimeout(() => {
+            window.removeEventListener("message", onMsg)
+            reject(new Error(`ccfolia RPC timeout on method: ${method}`))
+          }, timeoutMs)
+        : null
+
     const onMsg = (ev: MessageEvent) => {
       if (ev.source !== window) return
       const data = ev.data
       if (!data || data.type !== "ccfolia:result" || data.id !== id) return
 
+      if (timer !== null) clearTimeout(timer)
       window.removeEventListener("message", onMsg)
       if (data.ok) resolve(data.value as T)
       else reject(new Error(data.error))
@@ -41,19 +66,6 @@ function ccfoliaRPC<T = any>(method: string, ...args: any[]): Promise<T> {
 
     window.addEventListener("message", onMsg)
     window.postMessage({ id, type: "ccfolia:call", method, args }, "*")
-
-    setTimeout(() => {
-      window.removeEventListener("message", onMsg)
-      reject(new Error(`ccfolia RPC timeout on method: ${method}`))
-    }, method === "messages.getExportData" ||
-      method === "structs.spawnStructFromTemplate" ||
-      method === "structs.deleteStructWithMode" ||
-      method === "structs.saveStore" ||
-      method === "structs.attachOverlayToTarget" ||
-      method === "structs.setFloatingText" ||
-      method === "structs.spawnCloneBundle"
-      ? 30000
-      : 5000)
   })
 }
 
@@ -197,8 +209,11 @@ export const ccf = {
   getOpenMenuInfo: () => ccfoliaRPC<any>("menus.getOpenMenuInfo"),
 
   decks: {
-    create: (deckPayload: Record<string, any>, items: Array<any>) =>
-      ccfoliaRPC<string>("decks.create", deckPayload, items),
+    create: (
+      deckPayload: Record<string, any>,
+      items: Array<any>,
+      customItemsMap?: Record<string, { imageUrl: string; memo: string }>
+    ) => ccfoliaRPC<string>("decks.create", deckPayload, items, customItemsMap),
     getById: (deckId: string) => ccfoliaRPC<any>("decks.getById", deckId),
     update: (deckId: string, updates: Record<string, any>) =>
       ccfoliaRPC<void>("decks.update", deckId, updates),
@@ -417,6 +432,35 @@ export const ccf = {
       ccfoliaRPC<CcfTokenBundle>("structs.prepareCloneBundle", seedTokenIds),
     spawnCloneBundle: (bundle: CcfTokenBundle, origin: { x: number; y: number }) =>
       ccfoliaRPC<SpawnCloneBundleResult>("structs.spawnCloneBundle", bundle, origin),
+    createInfiniteBagDeck: (params: {
+      sourceTokenId?: string
+      spawnNew?: {
+        x: number
+        y: number
+        width: number
+        height: number
+        imageUrl: string
+        memo?: string
+        coverImageUrl?: string | null
+      }
+      mode?: InfiniteBagMode
+      extraTemplates?: Array<{ imageUrl: string; memo?: string }>
+    }) =>
+      ccfoliaRPC<{
+        deckId: string
+        width: number
+        height: number
+        imageUrl: string
+        coverImageUrl: string | null
+        label: string
+        extConfig: InfiniteBagExtConfig
+      }>("structs.createInfiniteBagDeck", params),
+    reconcileInfiniteBag: (structId: string, overrideExtConfig?: Record<string, any>) =>
+      ccfoliaRPC<{ updated: boolean; cardCount: number }>(
+        "structs.reconcileInfiniteBag",
+        structId,
+        overrideExtConfig
+      ),
     getTokenAtPoint: (clientX: number, clientY: number) =>
       ccfoliaRPC<HoveredTokenHit | null>("structs.getTokenAtPoint", clientX, clientY)
   }

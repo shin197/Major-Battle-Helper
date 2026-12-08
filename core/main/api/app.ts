@@ -72,18 +72,7 @@ export const app = {
         }
       })
 
-      // 4) 타임아웃 
-      const fallbackTimeout = setTimeout(() => {
-        if (_pickerActive) {
-          _pickerActive = false
-          try { unsub() } catch (e) { }
-          document.removeEventListener("click", onDocClick, true)
-          if (!_pickerGotResult) _sendResult(null)
-        }
-      }, 60000)
-
       function _sendResult(url: string | null) {
-        clearTimeout(fallbackTimeout)
         resolve(url)
       }
     })

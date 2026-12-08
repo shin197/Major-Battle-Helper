@@ -292,6 +292,21 @@ export interface DialExtConfig {
   displayValueOnToken?: boolean
 }
 
+export type InfiniteBagMode = "single" | "pool"
+
+export interface InfiniteBagItemTemplate {
+  id: string
+  imageUrl: string
+  memo: string
+}
+
+export interface InfiniteBagExtConfig {
+  mode?: InfiniteBagMode
+  width?: number
+  height?: number
+  templates?: InfiniteBagItemTemplate[]
+}
+
 export interface OverlayExtConfig {
   /** 부착을 허용할 타겟 정형화 태그 필터 식 ((#A AND !#B) OR ...) */
   tagFilter?: TagFilterExpression

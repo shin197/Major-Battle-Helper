@@ -637,6 +637,11 @@ async function injectContextMenuItems(paper: HTMLElement) {
               kind: "item",
               label: "\u{1F39B}\u{FE0F} 다이얼",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "dial")
+            },
+            {
+              kind: "item",
+              label: "\u{1F392} 무한 가방",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "infinite_bag")
             }
           ]
         if (hasCustomSchemas) {
@@ -747,6 +752,21 @@ async function injectContextMenuItems(paper: HTMLElement) {
       )
 
       if (targetDeck) {
+        if (isFeatureEnabledSync("struct-manager", true)) {
+          try {
+            const bundle = await ccf.structs.prepareCloneBundle([deckId])
+            if ((bundle.structs?.length || 0) > 0) {
+              await ccf.structs.spawnCloneBundle(bundle, {
+                x: targetDeck.x + 1,
+                y: targetDeck.y + 1
+              })
+              showToast("\u{2705} 덱 및 확장 오브젝트가 복제되었습니다.")
+              return
+            }
+          } catch (cloneErr) {
+            console.warn("[BattleHelper] 확장 오브젝트 덱 복제 폴백:", cloneErr)
+          }
+        }
         const items = Object.values(targetDeck.items || {})
         const newDeckPayload = {
           x: targetDeck.x + 1,

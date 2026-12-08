@@ -7,6 +7,7 @@ import {
   BUILTIN_DIAL_SCHEMA_ID,
   BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_INFINITE_BAG_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   BUILTIN_RECORDER_SCHEMA_ID,
   BUILTIN_SUBSCRIBER_SCHEMA_ID,
@@ -399,7 +400,7 @@ const MODAL_CSS = `
 .mb-st-close{background:none;border:none;color:#9ca3af;font-size:20px;cursor:pointer;padding:2px 6px;border-radius:6px}
 .mb-st-close:hover{background:rgba(255,255,255,.08);color:#fff}
 .mb-st-body{flex:1;display:flex;min-height:0;min-width:0;overflow:hidden}
-.mb-st-sidebar{width:265px;flex-shrink:0;background:#14171e;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;padding:12px;gap:8px;overflow-y:scroll;overflow-x:hidden}
+.mb-st-sidebar{width:315px;flex-shrink:0;background:#14171e;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;padding:12px;gap:8px;overflow-y:scroll;overflow-x:hidden}
 .mb-st-main{flex:1;min-width:0;padding:16px 20px;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:14px}
 .mb-st-list-item{display:flex;flex-direction:column;gap:3px;padding:9px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);cursor:pointer;text-align:left;color:#e5e7eb;width:100%;max-width:100%;min-width:0}
 .mb-st-list-item:hover{background:rgba(255,255,255,.06)}
@@ -629,7 +630,14 @@ export async function quickGroupFromSelection(
 
 export async function quickCreateObjectFromSingleToken(
   tokenId: string,
-  kind: "container" | "floating_text" | "overlay" | "subscriber" | "recorder" | "dial"
+  kind:
+    | "container"
+    | "floating_text"
+    | "overlay"
+    | "subscriber"
+    | "recorder"
+    | "dial"
+    | "infinite_bag"
 ) {
   if (!isFeatureEnabledSync("struct-manager", true)) return
   try {
@@ -643,7 +651,10 @@ export async function quickCreateObjectFromSingleToken(
       return
     }
 
-    if ((kind === "floating_text" || kind === "recorder") && tk.type !== "roomItem") {
+    if (
+      (kind === "floating_text" || kind === "recorder" || kind === "infinite_bag") &&
+      tk.type !== "roomItem"
+    ) {
       showToast("\u{2757} 스크린 패널에만 적용할 수 있습니다.")
       return
     }
@@ -697,7 +708,30 @@ export async function quickCreateObjectFromSingleToken(
     }).length
 
     let newStruct: BoardStructInstance
-    if (kind === "container") {
+    if (kind === "infinite_bag") {
+      const bagRes = await ccf.structs.createInfiniteBagDeck({
+        sourceTokenId: tk.id,
+        mode: "single"
+      })
+      newStruct = {
+        id: genId("struct"),
+        schemaId: BUILTIN_INFINITE_BAG_SCHEMA_ID,
+        kind: "infinite_bag",
+        name: bagRes.label ? `${bagRes.label} 무한 가방` : `무한 가방 ${countOfKind + 1}`,
+        parts: {
+          panel: {
+            tokenId: bagRes.deckId,
+            tokenType: "roomDeck",
+            lastLabel: bagRes.label || "무한 가방",
+            lastImageUrl: bagRes.coverImageUrl || bagRes.imageUrl || undefined
+          }
+        },
+        syncMovement: false,
+        autoDeleteWhenEmpty: true,
+        extConfig: bagRes.extConfig,
+        updatedAt: Date.now()
+      }
+    } else if (kind === "container") {
       newStruct = {
         id: genId("struct"),
         schemaId: BUILTIN_CONTAINER_SCHEMA_ID,
@@ -1584,6 +1618,17 @@ function StructManagerApp() {
         await ccf.tokens.patchBulk(ftInitPatches)
       }
 
+      // 무한 가방(infinite_bag)의 모드/템플릿 변경 사항을 실제 덱(roomDeck.items)에 즉시 반영
+      for (const st of nextData.structs || []) {
+        const sc = (nextData.schemas || []).find((x) => x.id === st.schemaId) || null
+        if (resolveStructKind(st, sc) !== "infinite_bag") continue
+        try {
+          await ccf.structs.reconcileInfiniteBag(st.id, st.extConfig)
+        } catch (bagErr) {
+          console.warn("[MBH InfiniteBag] 덱 구성 동기화 실패:", bagErr)
+        }
+      }
+
       if (prevSnapshot) {
         const prevMap = collectOwnedStructTagsByToken(prevSnapshot)
         const nextMap = collectOwnedStructTagsByToken(nextData)
@@ -2417,6 +2462,99 @@ function StructManagerApp() {
     )
   }
 
+  const handleQuickCreateInfiniteBag = async (params: {
+    name: string
+    mode: "single" | "pool"
+    sourceToken?: BoardToken
+    spawnNew?: {
+      width: number
+      height: number
+      x: number
+      y: number
+      memo: string
+    }
+  }) => {
+    let claimedId: string | null = null
+    if (params.sourceToken) {
+      if (params.sourceToken.type !== "roomItem") {
+        showToast("\u{2757} 스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+        return
+      }
+      const conflict = tokenOwnerMap.get(params.sourceToken.id)
+      if (conflict) {
+        const ok = confirm(
+          `'${tokenDisplayName(params.sourceToken)}' 토큰은 이미 '${conflict.struct.name}'에 소속되어 있습니다.\n\n기존 오브젝트에서 연결을 해제하고 무한 가방 덱으로 변환하시겠습니까?`
+        )
+        if (!ok) return
+      }
+      claimedId = params.sourceToken.id
+    }
+
+    let pickedImageUrl = ""
+    if (!params.sourceToken && params.spawnNew) {
+      const picked = await pickImageWhileHidingModal()
+      if (!picked) return
+      pickedImageUrl = picked
+    }
+
+    setIsSaving(true)
+    try {
+      const bagRes = await ccf.structs.createInfiniteBagDeck({
+        sourceTokenId: params.sourceToken?.id,
+        spawnNew: params.spawnNew
+          ? {
+              x: params.spawnNew.x,
+              y: params.spawnNew.y,
+              width: params.spawnNew.width,
+              height: params.spawnNew.height,
+              imageUrl: pickedImageUrl,
+              memo: params.spawnNew.memo
+            }
+          : undefined,
+        mode: params.mode
+      })
+
+      const strippedStructs = claimedId
+        ? filterSurvivingStructsAfterStrip(
+            stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+            storeData.schemas
+          )
+        : storeData.structs
+
+      const newStruct: BoardStructInstance = {
+        id: genId("struct"),
+        schemaId: BUILTIN_INFINITE_BAG_SCHEMA_ID,
+        kind: "infinite_bag",
+        name: params.name,
+        parts: {
+          panel: {
+            tokenId: bagRes.deckId,
+            tokenType: "roomDeck",
+            lastLabel: bagRes.label || params.name,
+            lastImageUrl: bagRes.coverImageUrl || bagRes.imageUrl || undefined
+          }
+        },
+        syncMovement: false,
+        autoDeleteWhenEmpty: true,
+        extConfig: bagRes.extConfig,
+        updatedAt: Date.now()
+      }
+
+      const nextData: BoardStructStoreData = {
+        ...storeData,
+        structs: [...strippedStructs, newStruct]
+      }
+      setIsCreatingExtObject(false)
+      setCreatorPreselectedTokens([])
+      setSelectedStructId(newStruct.id)
+      await persistStore(nextData, `\u{1F392} '${newStruct.name}' 무한 가방이 생성되었습니다.`)
+    } catch (err: any) {
+      setIsSaving(false)
+      console.error("[MBH ExtObj] 무한 가방 생성 실패:", err)
+      showToast(`\u{2757} 무한 가방 생성 실패: ${err?.message || "오류"}`)
+    }
+  }
+
   const handleQuickCreateVariableObject = async (params: {
     kind: "subscriber" | "recorder" | "dial"
     name: string
@@ -2555,9 +2693,9 @@ function StructManagerApp() {
 
     const strippedStructs = claimedId
       ? filterSurvivingStructsAfterStrip(
-          stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
-          storeData.schemas
-        )
+        stripTokenIdsFromStructs(storeData.structs, storeData.schemas, new Set([claimedId])),
+        storeData.schemas
+      )
       : storeData.structs
 
     const cleanVar = params.variableLabel.trim()
@@ -2571,30 +2709,30 @@ function StructManagerApp() {
     const extConfig: Record<string, any> =
       params.kind === "subscriber"
         ? {
-            target:
-              !cleanVar && params.panelToken?.type === "roomCharacter"
-                ? {
-                    source: "character_status",
-                    characterId: params.panelToken.id,
-                    label: "HP",
-                    valueType: "auto"
-                  }
-                : { source: "room_variable", label: cleanVar, valueType: "auto" },
-            rules: []
-          }
+          target:
+            !cleanVar && params.panelToken?.type === "roomCharacter"
+              ? {
+                source: "character_status",
+                characterId: params.panelToken.id,
+                label: "HP",
+                valueType: "auto"
+              }
+              : { source: "room_variable", label: cleanVar, valueType: "auto" },
+          rules: []
+        }
         : params.kind === "recorder"
           ? {
-              target: { source: "room_variable", label: cleanVar },
-              writeMode: "auto",
-              displayValueOnToken: true
-            }
+            target: { source: "room_variable", label: cleanVar },
+            writeMode: "auto",
+            displayValueOnToken: true
+          }
           : {
-              target: { source: "room_variable", label: cleanVar },
-              step: 1,
-              baseAngle: initialBaseAngle,
-              wrap: false,
-              displayValueOnToken: false
-            }
+            target: { source: "room_variable", label: cleanVar },
+            step: 1,
+            baseAngle: initialBaseAngle,
+            wrap: false,
+            displayValueOnToken: false
+          }
 
     const newStruct: BoardStructInstance = {
       id: genId("struct"),
@@ -4377,6 +4515,7 @@ function StructManagerApp() {
                     onCreateOverlay={handleQuickCreateOverlay}
                     onCreateFloatingText={handleQuickCreateFloatingText}
                     onCreateVariableObject={handleQuickCreateVariableObject}
+                    onCreateInfiniteBag={handleQuickCreateInfiniteBag}
                     onCreateCustomStruct={handleQuickCreateCustomStruct}
                     onOpenCustomSchemaTab={() => {
                       setIsCreatingExtObject(false)
@@ -5600,6 +5739,7 @@ function StructManagerApp() {
                                     <option value={BUILTIN_SUBSCRIBER_SCHEMA_ID}>구독자</option>
                                     <option value={BUILTIN_RECORDER_SCHEMA_ID}>기록자 토큰</option>
                                     <option value={BUILTIN_DIAL_SCHEMA_ID}>다이얼</option>
+                                    <option value={BUILTIN_INFINITE_BAG_SCHEMA_ID}>무한 가방</option>
                                     {customSchemasOnly.map((sc) => (
                                       <option key={sc.id} value={sc.id}>
                                         [커스텀] {sc.name}

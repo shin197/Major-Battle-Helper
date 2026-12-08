@@ -11,6 +11,9 @@ import type {
   BoardTokenType,
   DialExtConfig,
   ExtensionObjectKind,
+  InfiniteBagExtConfig,
+  InfiniteBagItemTemplate,
+  InfiniteBagMode,
   MutableVarTarget,
   OverlayExtConfig,
   RecorderExtConfig,
@@ -144,11 +147,11 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     shortLabel: "무한 가방",
     icon: "\u{1F392}",
     color: "#f59e0b",
-    description: "덱 기반으로 원본 토큰 10장을 자동 유지하며, 외부 토큰 투입 시 덱 위치로 즉시 뱉어냅니다.",
-    implemented: false,
+    description:
+      "덱 기반으로 단일 토큰 10장 또는 동일 크기 풀(각 1장)을 자동 리필하며, 외부 토큰 투입 시 덱 위치로 즉시 뱉어냅니다.",
+    implemented: true,
     anchorMode: "deck",
-    supportedTokenTypes: ["roomDeck", "roomItem"],
-    upcomingHint: "2차 구현 예정"
+    supportedTokenTypes: ["roomDeck", "roomItem"]
   },
   {
     kind: "deque",
@@ -540,5 +543,205 @@ export function evaluateSubscriberCondition(
       return bothNumeric ? aNum >= eNum : false
     default:
       return false
+  }
+}
+
+export const INFINITE_BAG_SINGLE_QUOTA = 10
+export const INFINITE_BAG_MANAGED_PREFIX = "mbhbag_"
+const BAG_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+function randomAlnum(len: number): string {
+  let out = ""
+  for (let i = 0; i < len; i++) {
+    out += BAG_ID_CHARS.charAt(Math.floor(Math.random() * BAG_ID_CHARS.length))
+  }
+  return out
+}
+
+export function sanitizeInfiniteBagTemplateId(rawId: string | null | undefined): string {
+  const cleaned = String(rawId || "").replace(/[^A-Za-z0-9]/g, "")
+  return cleaned || "tpl0"
+}
+
+export function genInfiniteBagTemplateId(): string {
+  return `t${Date.now().toString(36)}${randomAlnum(5)}`
+}
+
+export function buildManagedInfiniteBagCardId(templateId: string, randSuffix?: string): string {
+  const cleanTpl = sanitizeInfiniteBagTemplateId(templateId)
+  const cleanSuffix = (randSuffix ? String(randSuffix).replace(/[^A-Za-z0-9]/g, "") : "") || randomAlnum(8)
+  return `${INFINITE_BAG_MANAGED_PREFIX}${cleanTpl}_${cleanSuffix}`
+}
+
+export function parseManagedInfiniteBagCardTemplateId(cardId: string): string | null {
+  if (typeof cardId !== "string" || !cardId.startsWith(INFINITE_BAG_MANAGED_PREFIX)) {
+    return null
+  }
+  const lastUnderscore = cardId.lastIndexOf("_")
+  if (lastUnderscore <= INFINITE_BAG_MANAGED_PREFIX.length) {
+    return null
+  }
+  const tplId = cardId.slice(INFINITE_BAG_MANAGED_PREFIX.length, lastUnderscore)
+  return tplId.length > 0 ? tplId : null
+}
+
+export interface ResolvedInfiniteBagExtConfig {
+  mode: InfiniteBagMode
+  width: number
+  height: number
+  templates: InfiniteBagItemTemplate[]
+}
+
+export function resolveInfiniteBagExtConfig(
+  extConfig?: Record<string, any>
+): ResolvedInfiniteBagExtConfig {
+  const cfg = (extConfig || {}) as InfiniteBagExtConfig
+  const mode: InfiniteBagMode = cfg.mode === "pool" ? "pool" : "single"
+  const width =
+    typeof cfg.width === "number" && Number.isFinite(cfg.width) && cfg.width > 0 ? cfg.width : 2
+  const height =
+    typeof cfg.height === "number" && Number.isFinite(cfg.height) && cfg.height > 0 ? cfg.height : 2
+
+  const rawList = Array.isArray(cfg.templates) ? cfg.templates : []
+  const usedIds = new Set<string>()
+  const normalized: InfiniteBagItemTemplate[] = []
+  for (let i = 0; i < rawList.length; i++) {
+    const raw = rawList[i]
+    if (!raw || typeof raw !== "object") continue
+    let sid = sanitizeInfiniteBagTemplateId(raw.id || `tpl${i}`)
+    if (usedIds.has(sid)) {
+      let suffix = i + 1
+      while (usedIds.has(`${sid}${suffix}`)) suffix++
+      sid = `${sid}${suffix}`
+    }
+    usedIds.add(sid)
+    normalized.push({
+      id: sid,
+      imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : "",
+      memo: typeof raw.memo === "string" ? raw.memo : ""
+    })
+  }
+
+  return {
+    mode,
+    width,
+    height,
+    templates: mode === "single" ? normalized.slice(0, 1) : normalized
+  }
+}
+
+/**
+ * 무한 가방 모드 전환 헬퍼:
+ * 풀(pool) 모드였다가 단일(single) 모드로 전환하면 첫 번째 요소 외 나머지 요소를 모두 제거합니다.
+ */
+export function switchInfiniteBagMode(
+  extConfig: Record<string, any> | undefined,
+  nextMode: InfiniteBagMode
+): ResolvedInfiniteBagExtConfig {
+  const cfg = (extConfig || {}) as InfiniteBagExtConfig
+  const rawList = Array.isArray(cfg.templates) ? cfg.templates : []
+  const resolvedAll = resolveInfiniteBagExtConfig({
+    ...cfg,
+    mode: "pool",
+    templates: rawList
+  })
+  if (nextMode === "single") {
+    return {
+      ...resolvedAll,
+      mode: "single",
+      templates: resolvedAll.templates.slice(0, 1)
+    }
+  }
+  return {
+    ...resolvedAll,
+    mode: "pool"
+  }
+}
+
+export interface RejectedBagCard {
+  cardId: string
+  imageUrl: string
+  memo: string
+}
+
+export interface ReconciledInfiniteBagResult {
+  changed: boolean
+  nextItems: Record<string, { imageUrl: string; memo: string }>
+  rejectedCards: RejectedBagCard[]
+}
+
+/**
+ * 현재 roomDeck.items와 무한 가방 설정(extConfig)을 비교해
+ * 1) 외부에서 투입된 비관리 카드(!mbhbag_)를 rejectedCards로 분리하고
+ * 2) 모드별 목표 수량(단일: 10장, 풀: 각 템플릿 1장)에 맞게 리필·정리된 nextItems를 산출합니다.
+ */
+export function reconcileInfiniteBagDeckItems(
+  currentItems: Record<string, any> | null | undefined,
+  extConfig?: Record<string, any>
+): ReconciledInfiniteBagResult {
+  const cfg = resolveInfiniteBagExtConfig(extConfig)
+  const quota = cfg.mode === "single" ? INFINITE_BAG_SINGLE_QUOTA : 1
+  const tplMap = new Map<string, InfiniteBagItemTemplate>()
+  for (const tpl of cfg.templates) {
+    tplMap.set(tpl.id, tpl)
+  }
+
+  const keptCount = new Map<string, number>()
+  const nextItems: Record<string, { imageUrl: string; memo: string }> = {}
+  const rejectedCards: RejectedBagCard[] = []
+  let changed = false
+
+  for (const [cardId, rawCard] of Object.entries(currentItems || {})) {
+    if (!rawCard || typeof rawCard !== "object") {
+      changed = true
+      continue
+    }
+    const cardImageUrl = typeof rawCard.imageUrl === "string" ? rawCard.imageUrl : ""
+    const cardMemo = typeof rawCard.memo === "string" ? rawCard.memo : ""
+    const parsedTplId = parseManagedInfiniteBagCardTemplateId(cardId)
+
+    if (parsedTplId === null) {
+      rejectedCards.push({
+        cardId,
+        imageUrl: cardImageUrl,
+        memo: cardMemo
+      })
+      changed = true
+      continue
+    }
+
+    const tpl = tplMap.get(parsedTplId)
+    const curCount = keptCount.get(parsedTplId) || 0
+    if (tpl && curCount < quota && cardImageUrl === tpl.imageUrl && cardMemo === tpl.memo) {
+      nextItems[cardId] = {
+        imageUrl: cardImageUrl,
+        memo: cardMemo
+      }
+      keptCount.set(parsedTplId, curCount + 1)
+    } else {
+      changed = true
+    }
+  }
+
+  for (const tpl of cfg.templates) {
+    let curCount = keptCount.get(tpl.id) || 0
+    while (curCount < quota) {
+      let newCardId = buildManagedInfiniteBagCardId(tpl.id)
+      while (nextItems[newCardId]) {
+        newCardId = buildManagedInfiniteBagCardId(tpl.id)
+      }
+      nextItems[newCardId] = {
+        imageUrl: tpl.imageUrl,
+        memo: tpl.memo
+      }
+      curCount++
+      changed = true
+    }
+  }
+
+  return {
+    changed,
+    nextItems,
+    rejectedCards
   }
 }

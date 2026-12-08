@@ -9,6 +9,7 @@ import {
   roundGridCoord
 } from "~utils/container-layout"
 import {
+  buildManagedInfiniteBagCardId,
   BUILTIN_CONTAINER_SCHEMA_ID,
   BUILTIN_DEQUE_SCHEMA_ID,
   BUILTIN_DIAL_SCHEMA_ID,
@@ -20,13 +21,18 @@ import {
   BUILTIN_SUBSCRIBER_SCHEMA_ID,
   doesStructMatchTargetSchemaFilter,
   EXTENSION_OBJECT_META_MAP,
+  genInfiniteBagTemplateId,
   isBuiltinLockedSchemaId,
+  parseManagedInfiniteBagCardTemplateId,
+  reconcileInfiniteBagDeckItems,
   resolveEffectiveAutoDelete,
+  resolveInfiniteBagExtConfig,
   resolveOverlayExtConfig,
   resolveStructKind,
   sanitizeFloatingTextSingleLine
 } from "~utils/extension-objects"
 import { findItemIdFromDom } from "~utils/main/token"
+import { generateRandomId } from "~utils/utils"
 import {
   addTagsToText,
   buildTokenTagPatchData,
@@ -60,6 +66,9 @@ import type {
   ContainerPlacementResult,
   ExtensionObjectKind,
   HoveredTokenHit,
+  InfiniteBagExtConfig,
+  InfiniteBagItemTemplate,
+  InfiniteBagMode,
   ResolvedBoardStruct,
   ResolvedContainerStructHit,
   ResolvedPartItem,
@@ -637,7 +646,18 @@ export function normalizeToken(raw: any): BoardToken {
   const strippedLabel = isTaggableTokenType(type) ? stripTagsFromText(rawLabel) : rawLabel
   const label = strippedLabel || rawLabel
 
-  const imageUrl = String(raw.imageUrl || raw.iconUrl || raw.coverImageUrl || "").trim() || undefined
+  let firstDeckItemImg = ""
+  if (type === "roomDeck" && raw.items && typeof raw.items === "object") {
+    for (const card of Object.values<any>(raw.items)) {
+      if (card && typeof card.imageUrl === "string" && card.imageUrl.trim()) {
+        firstDeckItemImg = card.imageUrl.trim()
+        break
+      }
+    }
+  }
+  const imageUrl =
+    String(raw.imageUrl || raw.iconUrl || raw.coverImageUrl || firstDeckItemImg || "").trim() ||
+    undefined
   const visible = isRawTokenVisible(raw)
 
   return {
@@ -824,6 +844,17 @@ function extractTemplateTokenPayload(raw: any, type: BoardTokenType): Record<str
       externalUrl: typeof raw.externalUrl === "string" ? raw.externalUrl : undefined
     })
   }
+  if (type === "roomDeck") {
+    return stripUndefined({
+      coverImageUrl:
+        typeof raw.coverImageUrl === "string" ? raw.coverImageUrl : null,
+      locked: typeof raw.locked === "boolean" ? raw.locked : false,
+      freezed: typeof raw.freezed === "boolean" ? raw.freezed : false,
+      zIndex: typeof raw.zIndex === "number" ? raw.zIndex : 5,
+      items:
+        raw.items && typeof raw.items === "object" ? deepClone(raw.items) : {}
+    })
+  }
   return stripUndefined({
     name: typeof raw.name === "string" ? raw.name : undefined,
     imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : undefined
@@ -954,7 +985,8 @@ export function expandCloneGraph(
         kind === "floating_text" ||
         kind === "subscriber" ||
         kind === "recorder" ||
-        kind === "dial"
+        kind === "dial" ||
+        kind === "infinite_bag"
       ) {
         const panelId = normalizePartRefs(st.parts?.panel)[0]?.tokenId || ""
         if (panelId && tokenIdSet.has(panelId)) {
@@ -1282,14 +1314,31 @@ async function executeCloneSpawn(options: {
           })
         }
       } else if (item.kind === "roomDeck") {
-        const deckItemsArray =
-          data.items && typeof data.items === "object" ? Object.values(data.items) : []
+        const clonedItemsMap: Record<string, { imageUrl: string; memo: string }> = {}
+        if (data.items && typeof data.items === "object") {
+          for (const [oldCardId, rawCard] of Object.entries<any>(data.items)) {
+            if (!rawCard || typeof rawCard !== "object") continue
+            const tplId = parseManagedInfiniteBagCardTemplateId(oldCardId)
+            let nextCardId = tplId
+              ? buildManagedInfiniteBagCardId(tplId)
+              : generateRandomId()
+            while (clonedItemsMap[nextCardId]) {
+              nextCardId = tplId
+                ? buildManagedInfiniteBagCardId(tplId)
+                : generateRandomId()
+            }
+            clonedItemsMap[nextCardId] = {
+              imageUrl: typeof rawCard.imageUrl === "string" ? rawCard.imageUrl : "",
+              memo: typeof rawCard.memo === "string" ? rawCard.memo : ""
+            }
+          }
+        }
         const deckPayload = {
           ...data,
           x: gx,
           y: gy
         }
-        const newId = await decks.create(deckPayload, deckItemsArray)
+        const newId = await decks.create(deckPayload, [], clonedItemsMap)
         if (newId) {
           createdTokenIds.push(newId)
           idMap.set(sourceKey, newId)
@@ -1406,7 +1455,8 @@ async function executeCloneSpawn(options: {
           st.kind === "floating_text" ||
           st.kind === "subscriber" ||
           st.kind === "recorder" ||
-          st.kind === "dial"
+          st.kind === "dial" ||
+          st.kind === "infinite_bag"
         ) {
           const panelId = normalizePartRefs(remappedParts.panel)[0]?.tokenId
           if (!panelId) continue
@@ -2361,7 +2411,9 @@ export const structs = {
     const parts: StructTemplatePartSpec[] = fieldKeys.map((fieldKey) => {
       const list = entriesByField.get(fieldKey) || []
       const hasChar = list.some((e) => e.type === "roomCharacter")
-      const hasCloneable = list.some((e) => e.type === "roomItem" || e.type === "roomMarker")
+      const hasCloneable = list.some(
+        (e) => e.type === "roomItem" || e.type === "roomMarker" || e.type === "roomDeck"
+      )
       const spawnMode: StructTemplatePartSpec["spawnMode"] = hasChar
         ? "character_prompt"
         : hasCloneable
@@ -2615,6 +2667,46 @@ export const structs = {
               tokenType: "roomMarker",
               lastLabel: stripTagsFromText(rawLabel) || rawLabel,
               lastImageUrl: payload.imageUrl
+            })
+          }
+        } else if (snap.type === "roomDeck") {
+          const isBagTpl =
+            tpl.kind === "infinite_bag" || tpl.schemaId === BUILTIN_INFINITE_BAG_SCHEMA_ID
+          let customItemsMap: Record<string, { imageUrl: string; memo: string }> = {}
+          if (isBagTpl) {
+            customItemsMap = reconcileInfiniteBagDeckItems({}, tpl.extConfig).nextItems
+          } else if (payload.items && typeof payload.items === "object") {
+            for (const rawCard of Object.values<any>(payload.items)) {
+              if (!rawCard || typeof rawCard !== "object") continue
+              customItemsMap[generateRandomId()] = {
+                imageUrl: typeof rawCard.imageUrl === "string" ? rawCard.imageUrl : "",
+                memo: typeof rawCard.memo === "string" ? rawCard.memo : ""
+              }
+            }
+          }
+          const deckPayload = {
+            x: gx,
+            y: gy,
+            width: snap.width || 2,
+            height: snap.height || 2,
+            zIndex: typeof payload.zIndex === "number" ? payload.zIndex : typeof snap.z === "number" ? snap.z : 5,
+            locked: typeof payload.locked === "boolean" ? payload.locked : false,
+            freezed: typeof payload.freezed === "boolean" ? payload.freezed : false,
+            coverImageUrl:
+              typeof payload.coverImageUrl === "string" ? payload.coverImageUrl : null
+          }
+          const newDeckId = await decks.create(deckPayload, [], customItemsMap)
+          if (newDeckId) {
+            createdTokenIds.push(newDeckId)
+            const firstImg =
+              deckPayload.coverImageUrl ||
+              Object.values(customItemsMap)[0]?.imageUrl ||
+              undefined
+            partRefs.push({
+              tokenId: newDeckId,
+              tokenType: "roomDeck",
+              lastLabel: tpl.name,
+              lastImageUrl: firstImg
             })
           }
         }
@@ -3188,6 +3280,170 @@ export const structs = {
       preExistingMap: new Map<string, string>([[sourceTokenId, duplicatedTokenId]]),
       markClonedTraysAtOrigin: isSameOrigin
     })
+  },
+
+  /**
+   * 기존 스크린 토큰(roomItem)을 덱(roomDeck)으로 변환하거나 새 무한 가방용 덱을 생성합니다.
+   * - sourceTokenId가 주어지면 해당 스크린 토큰과 동일한 위치·크기·잠금 상태의 덱을 생성하고 원본 스크린 토큰을 삭제합니다.
+   */
+  createInfiniteBagDeck: async (params: {
+    sourceTokenId?: string
+    spawnNew?: {
+      x: number
+      y: number
+      width: number
+      height: number
+      imageUrl: string
+      memo?: string
+      coverImageUrl?: string | null
+    }
+    mode?: InfiniteBagMode
+    extraTemplates?: Array<{ imageUrl: string; memo?: string }>
+  }): Promise<{
+    deckId: string
+    width: number
+    height: number
+    imageUrl: string
+    coverImageUrl: string | null
+    label: string
+    extConfig: InfiniteBagExtConfig
+  }> => {
+    let x = 0
+    let y = 0
+    let width = 2
+    let height = 2
+    let zIndex = 5
+    let locked = false
+    let freezed = false
+    let firstImageUrl = ""
+    let firstMemo = ""
+    let coverImageUrl: string | null = null
+    let sourceIdToDelete: string | null = null
+
+    if (params.sourceTokenId) {
+      const raw = tokens.getById(params.sourceTokenId)
+      if (!raw) {
+        throw new Error("대상 스크린 토큰을 찾을 수 없습니다.")
+      }
+      if (raw._type !== "roomItem") {
+        throw new Error("스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+      }
+      x = typeof raw.x === "number" && Number.isFinite(raw.x) ? raw.x : 0
+      y = typeof raw.y === "number" && Number.isFinite(raw.y) ? raw.y : 0
+      width = typeof raw.width === "number" && raw.width > 0 ? raw.width : 2
+      height = typeof raw.height === "number" && raw.height > 0 ? raw.height : 2
+      zIndex = typeof raw.z === "number" ? raw.z : 5
+      locked = !!raw.locked
+      freezed = !!raw.freezed
+      firstImageUrl = typeof raw.imageUrl === "string" ? raw.imageUrl : ""
+      firstMemo = typeof raw.memo === "string" ? raw.memo : ""
+      coverImageUrl =
+        typeof raw.coverImageUrl === "string" && raw.coverImageUrl.trim()
+          ? raw.coverImageUrl
+          : firstImageUrl || null
+      sourceIdToDelete = params.sourceTokenId
+    } else if (params.spawnNew) {
+      const sp = params.spawnNew
+      x = typeof sp.x === "number" && Number.isFinite(sp.x) ? sp.x : 0
+      y = typeof sp.y === "number" && Number.isFinite(sp.y) ? sp.y : 0
+      width = typeof sp.width === "number" && sp.width > 0 ? sp.width : 2
+      height = typeof sp.height === "number" && sp.height > 0 ? sp.height : 2
+      firstImageUrl = typeof sp.imageUrl === "string" ? sp.imageUrl : ""
+      firstMemo = typeof sp.memo === "string" ? sp.memo : ""
+      coverImageUrl =
+        sp.coverImageUrl !== undefined
+          ? sp.coverImageUrl
+          : firstImageUrl || null
+    } else {
+      throw new Error("무한 가방 생성을 위한 기준 토큰 또는 소환 정보가 필요합니다.")
+    }
+
+    const mode: InfiniteBagMode = params.mode === "pool" ? "pool" : "single"
+    const templates: InfiniteBagItemTemplate[] = [
+      {
+        id: genInfiniteBagTemplateId(),
+        imageUrl: firstImageUrl,
+        memo: firstMemo
+      }
+    ]
+    if (mode === "pool" && Array.isArray(params.extraTemplates)) {
+      for (const ex of params.extraTemplates) {
+        if (!ex) continue
+        templates.push({
+          id: genInfiniteBagTemplateId(),
+          imageUrl: typeof ex.imageUrl === "string" ? ex.imageUrl : "",
+          memo: typeof ex.memo === "string" ? ex.memo : ""
+        })
+      }
+    }
+
+    const extConfig: InfiniteBagExtConfig = {
+      mode,
+      width,
+      height,
+      templates
+    }
+    const initialItems = reconcileInfiniteBagDeckItems({}, extConfig).nextItems
+    const deckId = await decks.create(
+      {
+        x,
+        y,
+        width,
+        height,
+        zIndex,
+        locked,
+        freezed,
+        coverImageUrl
+      },
+      [],
+      initialItems
+    )
+    if (!deckId) {
+      throw new Error("무한 가방 덱을 생성하지 못했습니다.")
+    }
+
+    if (sourceIdToDelete) {
+      await tokens.delete(sourceIdToDelete)
+    }
+
+    const cleanLabel = stripTagsFromText(firstMemo) || firstMemo.trim()
+    return {
+      deckId,
+      width,
+      height,
+      imageUrl: firstImageUrl,
+      coverImageUrl,
+      label: cleanLabel,
+      extConfig
+    }
+  },
+
+  /**
+   * 지정된 무한 가방(structId)의 extConfig에 맞추어 덱 카드 목록을 즉시 재동기화합니다.
+   */
+  reconcileInfiniteBag: async (
+    structId: string,
+    overrideExtConfig?: Record<string, any>
+  ): Promise<{ updated: boolean; cardCount: number }> => {
+    const storeData = structs.loadStore()
+    const st = storeData.structs.find((s) => s.id === structId)
+    if (!st) return { updated: false, cardCount: 0 }
+    const panelRef = normalizePartRefs(st.parts?.panel)[0]
+    if (!panelRef?.tokenId) return { updated: false, cardCount: 0 }
+    const rawDeck = decks.getById(panelRef.tokenId)
+    if (!rawDeck) return { updated: false, cardCount: 0 }
+
+    const cfg = resolveInfiniteBagExtConfig(overrideExtConfig ?? st.extConfig)
+    const res = reconcileInfiniteBagDeckItems(rawDeck.items || {}, cfg)
+    const cardCount = Object.keys(res.nextItems).length
+    if (!res.changed) {
+      return { updated: false, cardCount }
+    }
+    await decks.update(panelRef.tokenId, {
+      items: res.nextItems,
+      updatedAt: Date.now()
+    })
+    return { updated: true, cardCount }
   },
 
   getTokenAtPoint: (clientX: number, clientY: number): HoveredTokenHit | null => {

@@ -6,6 +6,7 @@ import {
   BUILTIN_DIAL_SCHEMA_ID,
   BUILTIN_FLOATING_TEXT_SCHEMA_ID,
   BUILTIN_GROUP_SCHEMA_ID,
+  BUILTIN_INFINITE_BAG_SCHEMA_ID,
   BUILTIN_OVERLAY_SCHEMA_ID,
   BUILTIN_RECORDER_SCHEMA_ID,
   BUILTIN_SUBSCRIBER_SCHEMA_ID,
@@ -109,6 +110,18 @@ export interface CreateObjectCatalogProps {
     }
     variableLabel: string
   }) => Promise<void>
+  onCreateInfiniteBag: (params: {
+    name: string
+    mode: "single" | "pool"
+    sourceToken?: BoardToken
+    spawnNew?: {
+      width: number
+      height: number
+      x: number
+      y: number
+      memo: string
+    }
+  }) => Promise<void>
   onOpenCustomSchemaTab: () => void
 }
 
@@ -127,6 +140,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
     onCreateOverlay,
     onCreateFloatingText,
     onCreateVariableObject,
+    onCreateInfiniteBag,
     onCreateCustomStruct,
     onOpenCustomSchemaTab
   } = props
@@ -239,6 +253,24 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   const [varObjSpawnY, setVarObjSpawnY] = useState<number>(0)
   const [varObjVarLabel, setVarObjVarLabel] = useState<string>("")
 
+  // Infinite Bag draft
+  const infiniteBagCount = existingStructs.filter(
+    (s) => s.schemaId === BUILTIN_INFINITE_BAG_SCHEMA_ID || s.kind === "infinite_bag"
+  ).length
+  const [bagName, setBagName] = useState<string>(`무한 가방 ${infiniteBagCount + 1}`)
+  const [bagMode, setBagMode] = useState<"single" | "pool">("single")
+  const [bagSourceMode, setBagSourceMode] = useState<"existing" | "spawn_new">(
+    preselectedTokens.some((t) => t.type === "roomItem") ? "existing" : "spawn_new"
+  )
+  const [bagToken, setBagToken] = useState<BoardToken | null>(
+    preselectedTokens.find((t) => t.type === "roomItem") || null
+  )
+  const [bagSpawnW, setBagSpawnW] = useState<number>(2)
+  const [bagSpawnH, setBagSpawnH] = useState<number>(2)
+  const [bagSpawnX, setBagSpawnX] = useState<number>(0)
+  const [bagSpawnY, setBagSpawnY] = useState<number>(0)
+  const [bagSpawnMemo, setBagSpawnMemo] = useState<string>("")
+
   useEffect(() => {
     if (
       selectedKind !== "subscriber" &&
@@ -297,7 +329,10 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
       }
       if (firstRoomItem.label) {
         setFtName(`${firstRoomItem.label} 라벨`)
+        setBagName(`${firstRoomItem.label} 무한 가방`)
       }
+      setBagToken(firstRoomItem)
+      setBagSourceMode("existing")
     }
   }, [defaultKind, preselectedTokens])
 
@@ -1417,6 +1452,205 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 {varObjSourceMode === "spawn_new"
                   ? `이미지 선택 후 ${vMeta.shortLabel} 생성...`
                   : `${vMeta.shortLabel} 생성`}
+              </button>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* 무한 가방 생성 폼 */}
+      {selectedKind === "infinite_bag" && (() => {
+        const bagCandidates = allTokensWithHidden.filter((t) => t.type === "roomItem")
+        return (
+          <div
+            className="mb-st-card"
+            style={{ borderColor: "rgba(245, 158, 11, 0.4)", gap: "10px" }}
+          >
+            <div style={{ fontSize: "13px", fontWeight: 700, color: "#fbbf24" }}>
+              {"\u{1F392}"} 새 무한 가방 만들기
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "8px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  오브젝트 이름
+                </label>
+                <input
+                  className="mb-st-input"
+                  style={{ width: "100%" }}
+                  value={bagName}
+                  onChange={(e) => setBagName(e.target.value)}
+                  placeholder="예: 보급품 가방, 보석 주머니"
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  초기 동작 모드
+                </label>
+                <select
+                  className="mb-st-select"
+                  style={{ width: "100%" }}
+                  value={bagMode}
+                  onChange={(e) => setBagMode(e.target.value === "pool" ? "pool" : "single")}
+                >
+                  <option value="single">단일 모드 (10장 고정 유지)</option>
+                  <option value="pool">풀(Pool) 모드 (각 1장 · 생성 후 추가 등록)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "8px" }}>
+              <button
+                type="button"
+                className={`mb-st-btn ${bagSourceMode === "existing" ? "mb-st-btn-primary" : ""}`}
+                onClick={() => setBagSourceMode("existing")}
+              >
+                보드의 스크린 토큰을 덱으로 변환
+              </button>
+              <button
+                type="button"
+                className={`mb-st-btn ${bagSourceMode === "spawn_new" ? "mb-st-btn-primary" : ""}`}
+                onClick={() => setBagSourceMode("spawn_new")}
+              >
+                새 이미지로 가방(덱) 소환
+              </button>
+            </div>
+
+            {bagSourceMode === "existing" ? (
+              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                <select
+                  className="mb-st-select"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={bagToken?.id || ""}
+                  onChange={(e) => {
+                    const found = bagCandidates.find((t) => t.id === e.target.value) || null
+                    setBagToken(found)
+                    if (found?.label) {
+                      setBagName(`${found.label} 무한 가방`)
+                    }
+                  }}
+                >
+                  <option value="">-- 변환할 스크린 토큰 선택 --</option>
+                  {bagCandidates.map((tk) => (
+                    <option key={tk.id} value={tk.id}>
+                      {shortOptionLabel(tk)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="mb-st-btn mb-st-btn-pick"
+                  onClick={() =>
+                    onRequestBoardPick("무한 가방으로 변환할 스크린 토큰 클릭", (picked) => {
+                      if (picked.type !== "roomItem") {
+                        showToast("\u{2757} 스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+                        return
+                      }
+                      setBagToken(picked)
+                      if (picked.label) setBagName(`${picked.label} 무한 가방`)
+                    })
+                  }
+                >
+                  {"\u{1F3AF}"} 보드 클릭
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 80px) 1fr", gap: "8px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    가로(칸)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={bagSpawnW}
+                    onChange={(e) => setBagSpawnW(Math.max(1, Number(e.target.value) || 2))}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    세로(칸)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={bagSpawnH}
+                    onChange={(e) => setBagSpawnH(Math.max(1, Number(e.target.value) || 2))}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    X 좌표
+                  </label>
+                  <input
+                    type="number"
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={bagSpawnX}
+                    onChange={(e) => setBagSpawnX(Number(e.target.value) || 0)}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    Y 좌표
+                  </label>
+                  <input
+                    type="number"
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={bagSpawnY}
+                    onChange={(e) => setBagSpawnY(Number(e.target.value) || 0)}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "11px", color: "#94a3b8", marginBottom: "3px" }}>
+                    내용물 메모 (선택)
+                  </label>
+                  <input
+                    className="mb-st-input"
+                    style={{ width: "100%" }}
+                    value={bagSpawnMemo}
+                    onChange={(e) => setBagSpawnMemo(e.target.value)}
+                    placeholder="뽑힌 토큰에 들어갈 메모"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button type="button" className="mb-st-btn" onClick={onCancel}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="mb-st-btn mb-st-btn-primary"
+                disabled={isSaving || (bagSourceMode === "existing" && !bagToken)}
+                onClick={() =>
+                  void onCreateInfiniteBag({
+                    name: bagName.trim() || "무한 가방",
+                    mode: bagMode,
+                    sourceToken: bagSourceMode === "existing" ? bagToken || undefined : undefined,
+                    spawnNew:
+                      bagSourceMode === "spawn_new"
+                        ? {
+                            width: bagSpawnW,
+                            height: bagSpawnH,
+                            x: bagSpawnX,
+                            y: bagSpawnY,
+                            memo: bagSpawnMemo
+                          }
+                        : undefined
+                  })
+                }
+              >
+                {bagSourceMode === "spawn_new"
+                  ? "이미지 선택 후 무한 가방 생성..."
+                  : "덱 변환 및 무한 가방 생성"}
               </button>
             </div>
           </div>

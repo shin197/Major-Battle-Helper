@@ -7,6 +7,7 @@ import { ContainerEditorPanel } from "./ContainerEditorPanel"
 import { DialEditorPanel } from "./DialEditorPanel"
 import { FloatingTextEditorPanel } from "./FloatingTextEditorPanel"
 import { GroupEditorPanel } from "./GroupEditorPanel"
+import { InfiniteBagEditorPanel } from "./InfiniteBagEditorPanel"
 import { OverlayEditorPanel } from "./OverlayEditorPanel"
 import { RecorderEditorPanel } from "./RecorderEditorPanel"
 import { DeleteObjectFooterCard, type SpecializedObjectEditorProps } from "./shared-ui"
@@ -46,6 +47,6 @@ export const SPECIALIZED_OBJECT_EDITORS: Partial<
   subscriber: SubscriberEditorPanel,
   recorder: RecorderEditorPanel,
   dial: DialEditorPanel,
-  infinite_bag: UpcomingObjectPlaceholderPanel,
+  infinite_bag: InfiniteBagEditorPanel,
   deque: UpcomingObjectPlaceholderPanel
 }
