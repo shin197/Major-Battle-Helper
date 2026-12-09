@@ -1850,7 +1850,6 @@ function startStructMovementWatcher(store: any) {
               y: cur.y,
               width: cur.width > 0 ? cur.width : bagCfg.width,
               height: cur.height > 0 ? cur.height : bagCfg.height,
-              z: cur.z,
               text: typeof cur.memo === "string" ? cur.memo : "",
               imageUrl: cur.imageUrl ? cur.imageUrl : null,
               locked: false,
