@@ -293,6 +293,7 @@ export interface DialExtConfig {
 }
 
 export type InfiniteBagMode = "single" | "pool"
+export type InfiniteBagOutputType = "roomItem" | "roomMarker"
 
 export interface InfiniteBagItemTemplate {
   id: string
@@ -302,6 +303,7 @@ export interface InfiniteBagItemTemplate {
 
 export interface InfiniteBagExtConfig {
   mode?: InfiniteBagMode
+  outputType?: InfiniteBagOutputType
   width?: number
   height?: number
   templates?: InfiniteBagItemTemplate[]

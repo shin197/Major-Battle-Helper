@@ -69,6 +69,7 @@ import type {
   InfiniteBagExtConfig,
   InfiniteBagItemTemplate,
   InfiniteBagMode,
+  InfiniteBagOutputType,
   ResolvedBoardStruct,
   ResolvedContainerStructHit,
   ResolvedPartItem,
@@ -278,7 +279,7 @@ export function createDefaultInfiniteBagSchema(): BoardStructSchema {
         key: "panel",
         label: "기준 덱",
         targetType: "token",
-        allowedTypes: ["roomDeck", "roomItem"],
+        allowedTypes: ["roomDeck", "roomItem", "roomMarker"],
         isContainer: false,
         multiple: false
       }
@@ -3283,8 +3284,8 @@ export const structs = {
   },
 
   /**
-   * 기존 스크린 토큰(roomItem)을 덱(roomDeck)으로 변환하거나 새 무한 가방용 덱을 생성합니다.
-   * - sourceTokenId가 주어지면 해당 스크린 토큰과 동일한 위치·크기·잠금 상태의 덱을 생성하고 원본 스크린 토큰을 삭제합니다.
+   * 기존 스크린/마커 패널(roomItem | roomMarker)을 덱(roomDeck)으로 변환하거나 새 무한 가방용 덱을 생성합니다.
+   * - sourceTokenId가 주어지면 해당 토큰과 동일한 위치·크기·잠금 상태의 덱을 생성하고 원본 토큰을 삭제합니다.
    */
   createInfiniteBagDeck: async (params: {
     sourceTokenId?: string
@@ -3298,6 +3299,7 @@ export const structs = {
       coverImageUrl?: string | null
     }
     mode?: InfiniteBagMode
+    outputType?: InfiniteBagOutputType
     extraTemplates?: Array<{ imageUrl: string; memo?: string }>
   }): Promise<{
     deckId: string
@@ -3319,14 +3321,15 @@ export const structs = {
     let firstMemo = ""
     let coverImageUrl: string | null = null
     let sourceIdToDelete: string | null = null
+    let detectedOutputType: InfiniteBagOutputType = "roomItem"
 
     if (params.sourceTokenId) {
       const raw = tokens.getById(params.sourceTokenId)
       if (!raw) {
-        throw new Error("대상 스크린 토큰을 찾을 수 없습니다.")
+        throw new Error("대상 토큰을 찾을 수 없습니다.")
       }
-      if (raw._type !== "roomItem") {
-        throw new Error("스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+      if (raw._type !== "roomItem" && raw._type !== "roomMarker") {
+        throw new Error("스크린 패널 또는 마커 패널만 무한 가방으로 변환할 수 있습니다.")
       }
       x = typeof raw.x === "number" && Number.isFinite(raw.x) ? raw.x : 0
       y = typeof raw.y === "number" && Number.isFinite(raw.y) ? raw.y : 0
@@ -3336,11 +3339,18 @@ export const structs = {
       locked = !!raw.locked
       freezed = !!raw.freezed
       firstImageUrl = typeof raw.imageUrl === "string" ? raw.imageUrl : ""
-      firstMemo = typeof raw.memo === "string" ? raw.memo : ""
-      coverImageUrl =
-        typeof raw.coverImageUrl === "string" && raw.coverImageUrl.trim()
-          ? raw.coverImageUrl
-          : firstImageUrl || null
+      if (raw._type === "roomMarker") {
+        firstMemo = typeof raw.text === "string" ? raw.text : ""
+        coverImageUrl = firstImageUrl || null
+        detectedOutputType = "roomMarker"
+      } else {
+        firstMemo = typeof raw.memo === "string" ? raw.memo : ""
+        coverImageUrl =
+          typeof raw.coverImageUrl === "string" && raw.coverImageUrl.trim()
+            ? raw.coverImageUrl
+            : firstImageUrl || null
+        detectedOutputType = "roomItem"
+      }
       sourceIdToDelete = params.sourceTokenId
     } else if (params.spawnNew) {
       const sp = params.spawnNew
@@ -3359,6 +3369,10 @@ export const structs = {
     }
 
     const mode: InfiniteBagMode = params.mode === "pool" ? "pool" : "single"
+    const outputType: InfiniteBagOutputType =
+      params.outputType === "roomMarker" || params.outputType === "roomItem"
+        ? params.outputType
+        : detectedOutputType
     const templates: InfiniteBagItemTemplate[] = [
       {
         id: genInfiniteBagTemplateId(),
@@ -3379,6 +3393,7 @@ export const structs = {
 
     const extConfig: InfiniteBagExtConfig = {
       mode,
+      outputType,
       width,
       height,
       templates

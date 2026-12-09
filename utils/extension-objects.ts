@@ -14,6 +14,7 @@ import type {
   InfiniteBagExtConfig,
   InfiniteBagItemTemplate,
   InfiniteBagMode,
+  InfiniteBagOutputType,
   MutableVarTarget,
   OverlayExtConfig,
   RecorderExtConfig,
@@ -148,10 +149,10 @@ export const EXTENSION_OBJECT_META_LIST: ExtensionObjectMeta[] = [
     icon: "\u{1F392}",
     color: "#f59e0b",
     description:
-      "덱 기반으로 단일 토큰 10장 또는 동일 크기 풀(각 1장)을 자동 리필하며, 외부 토큰 투입 시 덱 위치로 즉시 뱉어냅니다.",
+      "덱 기반으로 단일 토큰 10장 또는 동일 크기 풀(각 1장)을 자동 리필하며, 스크린/마커 배출과 외부 토큰 즉시 배출을 지원합니다.",
     implemented: true,
     anchorMode: "deck",
-    supportedTokenTypes: ["roomDeck", "roomItem"]
+    supportedTokenTypes: ["roomDeck", "roomItem", "roomMarker"]
   },
   {
     kind: "deque",
@@ -587,6 +588,7 @@ export function parseManagedInfiniteBagCardTemplateId(cardId: string): string | 
 
 export interface ResolvedInfiniteBagExtConfig {
   mode: InfiniteBagMode
+  outputType: InfiniteBagOutputType
   width: number
   height: number
   templates: InfiniteBagItemTemplate[]
@@ -597,6 +599,8 @@ export function resolveInfiniteBagExtConfig(
 ): ResolvedInfiniteBagExtConfig {
   const cfg = (extConfig || {}) as InfiniteBagExtConfig
   const mode: InfiniteBagMode = cfg.mode === "pool" ? "pool" : "single"
+  const outputType: InfiniteBagOutputType =
+    cfg.outputType === "roomMarker" ? "roomMarker" : "roomItem"
   const width =
     typeof cfg.width === "number" && Number.isFinite(cfg.width) && cfg.width > 0 ? cfg.width : 2
   const height =
@@ -624,6 +628,7 @@ export function resolveInfiniteBagExtConfig(
 
   return {
     mode,
+    outputType,
     width,
     height,
     templates: mode === "single" ? normalized.slice(0, 1) : normalized

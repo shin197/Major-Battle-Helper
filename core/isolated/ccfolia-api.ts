@@ -10,6 +10,7 @@ import type {
   HoveredTokenHit,
   InfiniteBagExtConfig,
   InfiniteBagMode,
+  InfiniteBagOutputType,
   ResolvedBoardStruct,
   SpawnCloneBundleResult,
   SpawnStructFromTemplateOptions,
@@ -444,6 +445,7 @@ export const ccf = {
         coverImageUrl?: string | null
       }
       mode?: InfiniteBagMode
+      outputType?: InfiniteBagOutputType
       extraTemplates?: Array<{ imageUrl: string; memo?: string }>
     }) =>
       ccfoliaRPC<{

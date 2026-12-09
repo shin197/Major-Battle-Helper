@@ -760,6 +760,8 @@ function startStructMovementWatcher(store: any) {
   const pendingBagRecheckDeckIds = new Set<string>()
   const ejectedForeignCardExpiry = new Map<string, number>()
   const recentlyDeletedRoomItems = new Map<string, { snap: RawTokenSnapshot; deletedAt: number }>()
+  const convertedBagDrawnIds = new Set<string>()
+  let markerBagConvertChain: Promise<void> = Promise.resolve()
   let variableMutationChain: Promise<void> = Promise.resolve()
 
   const makeTargetKey = (t: {
@@ -1320,6 +1322,7 @@ function startStructMovementWatcher(store: any) {
       pendingBagRecheckDeckIds.clear()
       ejectedForeignCardExpiry.clear()
       recentlyDeletedRoomItems.clear()
+      convertedBagDrawnIds.clear()
       queuedMoves.clear()
       queuedDrops.clear()
       queuedOverlayAttaches.clear()
@@ -1778,7 +1781,11 @@ function startStructMovementWatcher(store: any) {
     const now = Date.now()
     if (cachedInfiniteBagsByDeckId.size > 0) {
       for (const [prevId, prevSnap] of snapshotMap.entries()) {
-        if (prevSnap.type === "roomItem" && !currentSnaps.has(prevId)) {
+        if (
+          prevSnap.type === "roomItem" &&
+          !currentSnaps.has(prevId) &&
+          !convertedBagDrawnIds.has(prevId)
+        ) {
           recentlyDeletedRoomItems.set(prevId, { snap: prevSnap, deletedAt: now })
         }
       }
@@ -1822,6 +1829,53 @@ function startStructMovementWatcher(store: any) {
 
     for (const [id, cur] of currentSnaps.entries()) {
       const prev = snapshotMap.get(id)
+
+      // 0) 마커 출력형 무한 가방(outputType === "roomMarker")에서 뽑힌 카드 감지 -> 공개 마커 패널로 즉시 변환
+      if (
+        !prev &&
+        cur.type === "roomItem" &&
+        cur.deckId &&
+        !convertedBagDrawnIds.has(id) &&
+        !isProgrammaticCreatedToken(id, now)
+      ) {
+        const bagEntry = cachedInfiniteBagsByDeckId.get(cur.deckId)
+        if (bagEntry) {
+          const bagCfg = resolveInfiniteBagExtConfig(bagEntry.extConfig)
+          if (bagCfg.outputType === "roomMarker") {
+            convertedBagDrawnIds.add(id)
+            markProgrammaticTokenCreated(id, now)
+            const rawDrawn = state?.entities?.roomItems?.entities?.[id]
+            const markerPayload: Record<string, any> = {
+              x: cur.x,
+              y: cur.y,
+              width: cur.width > 0 ? cur.width : bagCfg.width,
+              height: cur.height > 0 ? cur.height : bagCfg.height,
+              z: cur.z,
+              text: typeof cur.memo === "string" ? cur.memo : "",
+              imageUrl: cur.imageUrl ? cur.imageUrl : null,
+              locked: false,
+              freezed: rawDrawn?.freezed === true
+            }
+            markerBagConvertChain = markerBagConvertChain
+              .catch(() => {})
+              .then(async () => {
+                try {
+                  const newMarkerId = await tokens.create("roomMarker", markerPayload)
+                  if (newMarkerId) {
+                    await tokens
+                      .patchBulk([{ id: newMarkerId, _type: "roomMarker", data: markerPayload }])
+                      .catch(() => {})
+                    await tokens.delete(id)
+                  }
+                } catch (err) {
+                  convertedBagDrawnIds.delete(id)
+                  console.warn(`[MBH InfiniteBag] 뽑힌 토큰(${id}) 마커 변환 실패:`, err)
+                }
+              })
+            continue
+          }
+        }
+      }
 
       // 1-A) 스티커 <-> 부착 타겟 간 양방향 active(화면에 표시 여부) 동기화
       if (

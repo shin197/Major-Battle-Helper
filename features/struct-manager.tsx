@@ -652,14 +652,14 @@ export async function quickCreateObjectFromSingleToken(
     }
 
     if (
-      (kind === "floating_text" || kind === "recorder" || kind === "infinite_bag") &&
+      (kind === "floating_text" || kind === "recorder") &&
       tk.type !== "roomItem"
     ) {
       showToast("\u{2757} 스크린 패널에만 적용할 수 있습니다.")
       return
     }
     if (
-      (kind === "container" || kind === "overlay" || kind === "dial") &&
+      (kind === "container" || kind === "overlay" || kind === "dial" || kind === "infinite_bag") &&
       tk.type !== "roomItem" &&
       tk.type !== "roomMarker"
     ) {
@@ -711,7 +711,8 @@ export async function quickCreateObjectFromSingleToken(
     if (kind === "infinite_bag") {
       const bagRes = await ccf.structs.createInfiniteBagDeck({
         sourceTokenId: tk.id,
-        mode: "single"
+        mode: "single",
+        outputType: tk.type === "roomMarker" ? "roomMarker" : "roomItem"
       })
       newStruct = {
         id: genId("struct"),
@@ -2465,6 +2466,7 @@ function StructManagerApp() {
   const handleQuickCreateInfiniteBag = async (params: {
     name: string
     mode: "single" | "pool"
+    outputType: "roomItem" | "roomMarker"
     sourceToken?: BoardToken
     spawnNew?: {
       width: number
@@ -2476,8 +2478,8 @@ function StructManagerApp() {
   }) => {
     let claimedId: string | null = null
     if (params.sourceToken) {
-      if (params.sourceToken.type !== "roomItem") {
-        showToast("\u{2757} 스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+      if (params.sourceToken.type !== "roomItem" && params.sourceToken.type !== "roomMarker") {
+        showToast("\u{2757} 스크린 패널 또는 마커 패널만 무한 가방으로 변환할 수 있습니다.")
         return
       }
       const conflict = tokenOwnerMap.get(params.sourceToken.id)
@@ -2511,7 +2513,8 @@ function StructManagerApp() {
               memo: params.spawnNew.memo
             }
           : undefined,
-        mode: params.mode
+        mode: params.mode,
+        outputType: params.outputType
       })
 
       const strippedStructs = claimedId

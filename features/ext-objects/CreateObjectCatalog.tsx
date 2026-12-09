@@ -113,6 +113,7 @@ export interface CreateObjectCatalogProps {
   onCreateInfiniteBag: (params: {
     name: string
     mode: "single" | "pool"
+    outputType: "roomItem" | "roomMarker"
     sourceToken?: BoardToken
     spawnNew?: {
       width: number
@@ -259,12 +260,15 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
   ).length
   const [bagName, setBagName] = useState<string>(`무한 가방 ${infiniteBagCount + 1}`)
   const [bagMode, setBagMode] = useState<"single" | "pool">("single")
+  const firstPreselectedBagToken =
+    preselectedTokens.find((t) => t.type === "roomItem" || t.type === "roomMarker") || null
+  const [bagOutputType, setBagOutputType] = useState<"roomItem" | "roomMarker">(
+    firstPreselectedBagToken?.type === "roomMarker" ? "roomMarker" : "roomItem"
+  )
   const [bagSourceMode, setBagSourceMode] = useState<"existing" | "spawn_new">(
-    preselectedTokens.some((t) => t.type === "roomItem") ? "existing" : "spawn_new"
+    firstPreselectedBagToken ? "existing" : "spawn_new"
   )
-  const [bagToken, setBagToken] = useState<BoardToken | null>(
-    preselectedTokens.find((t) => t.type === "roomItem") || null
-  )
+  const [bagToken, setBagToken] = useState<BoardToken | null>(firstPreselectedBagToken)
   const [bagSpawnW, setBagSpawnW] = useState<number>(2)
   const [bagSpawnH, setBagSpawnH] = useState<number>(2)
   const [bagSpawnX, setBagSpawnX] = useState<number>(0)
@@ -329,10 +333,15 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
       }
       if (firstRoomItem.label) {
         setFtName(`${firstRoomItem.label} 라벨`)
-        setBagName(`${firstRoomItem.label} 무한 가방`)
       }
-      setBagToken(firstRoomItem)
+    }
+    if (firstPanel) {
+      setBagToken(firstPanel)
       setBagSourceMode("existing")
+      setBagOutputType(firstPanel.type === "roomMarker" ? "roomMarker" : "roomItem")
+      if (firstPanel.label) {
+        setBagName(`${firstPanel.label} 무한 가방`)
+      }
     }
   }, [defaultKind, preselectedTokens])
 
@@ -1460,7 +1469,9 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
 
       {/* 무한 가방 생성 폼 */}
       {selectedKind === "infinite_bag" && (() => {
-        const bagCandidates = allTokensWithHidden.filter((t) => t.type === "roomItem")
+        const bagCandidates = allTokensWithHidden.filter(
+          (t) => t.type === "roomItem" || t.type === "roomMarker"
+        )
         return (
           <div
             className="mb-st-card"
@@ -1470,7 +1481,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
               {"\u{1F392}"} 새 무한 가방 만들기
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "8px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr", gap: "8px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
                   오브젝트 이름
@@ -1480,7 +1491,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   style={{ width: "100%" }}
                   value={bagName}
                   onChange={(e) => setBagName(e.target.value)}
-                  placeholder="예: 보급품 가방, 보석 주머니"
+                  placeholder="예: 보급품 가방, 상태이상 마커"
                 />
               </div>
 
@@ -1498,6 +1509,23 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   <option value="pool">풀(Pool) 모드 (각 1장 · 생성 후 추가 등록)</option>
                 </select>
               </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "11.5px", color: "#94a3b8", marginBottom: "4px" }}>
+                  배출 토큰 형식
+                </label>
+                <select
+                  className="mb-st-select"
+                  style={{ width: "100%" }}
+                  value={bagOutputType}
+                  onChange={(e) =>
+                    setBagOutputType(e.target.value === "roomMarker" ? "roomMarker" : "roomItem")
+                  }
+                >
+                  <option value="roomItem">스크린 패널 (기본)</option>
+                  <option value="roomMarker">마커 패널 (뽑기 즉시 변환)</option>
+                </select>
+              </div>
             </div>
 
             <div style={{ display: "flex", gap: "8px" }}>
@@ -1506,7 +1534,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                 className={`mb-st-btn ${bagSourceMode === "existing" ? "mb-st-btn-primary" : ""}`}
                 onClick={() => setBagSourceMode("existing")}
               >
-                보드의 스크린 토큰을 덱으로 변환
+                보드의 스크린/마커 패널을 덱으로 변환
               </button>
               <button
                 type="button"
@@ -1526,12 +1554,15 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   onChange={(e) => {
                     const found = bagCandidates.find((t) => t.id === e.target.value) || null
                     setBagToken(found)
+                    if (found) {
+                      setBagOutputType(found.type === "roomMarker" ? "roomMarker" : "roomItem")
+                    }
                     if (found?.label) {
                       setBagName(`${found.label} 무한 가방`)
                     }
                   }}
                 >
-                  <option value="">-- 변환할 스크린 토큰 선택 --</option>
+                  <option value="">-- 변환할 스크린/마커 토큰 선택 --</option>
                   {bagCandidates.map((tk) => (
                     <option key={tk.id} value={tk.id}>
                       {shortOptionLabel(tk)}
@@ -1542,12 +1573,13 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   type="button"
                   className="mb-st-btn mb-st-btn-pick"
                   onClick={() =>
-                    onRequestBoardPick("무한 가방으로 변환할 스크린 토큰 클릭", (picked) => {
-                      if (picked.type !== "roomItem") {
-                        showToast("\u{2757} 스크린 토큰(스크린 패널)만 무한 가방으로 변환할 수 있습니다.")
+                    onRequestBoardPick("무한 가방으로 변환할 스크린/마커 토큰 클릭", (picked) => {
+                      if (picked.type !== "roomItem" && picked.type !== "roomMarker") {
+                        showToast("\u{2757} 스크린 패널 또는 마커 패널만 무한 가방으로 변환할 수 있습니다.")
                         return
                       }
                       setBagToken(picked)
+                      setBagOutputType(picked.type === "roomMarker" ? "roomMarker" : "roomItem")
                       if (picked.label) setBagName(`${picked.label} 무한 가방`)
                     })
                   }
@@ -1634,6 +1666,7 @@ export function CreateObjectCatalog(props: CreateObjectCatalogProps) {
                   void onCreateInfiniteBag({
                     name: bagName.trim() || "무한 가방",
                     mode: bagMode,
+                    outputType: bagOutputType,
                     sourceToken: bagSourceMode === "existing" ? bagToken || undefined : undefined,
                     spawnNew:
                       bagSourceMode === "spawn_new"

@@ -13,11 +13,11 @@ import type {
   BoardStructPartRef,
   BoardToken,
   InfiniteBagItemTemplate,
-  InfiniteBagMode
+  InfiniteBagMode,
+  InfiniteBagOutputType
 } from "~utils/types"
 
 import {
-  DeleteObjectFooterCard,
   shortTokenOptionLabel,
   SingleTokenHeaderBar,
   type SpecializedObjectEditorProps
@@ -85,11 +85,11 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
     }
   }, [panelRef?.tokenId])
 
-  const sameSizeScreenTokens = useMemo(
+  const sameSizeBoardTokens = useMemo(
     () =>
       allTokensWithHidden.filter(
         (tk) =>
-          tk.type === "roomItem" &&
+          (tk.type === "roomItem" || tk.type === "roomMarker") &&
           tk.width === bagWidth &&
           tk.height === bagHeight &&
           tk.id !== panelRef?.tokenId
@@ -99,19 +99,26 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
 
   const updateBagConfig = (
     nextMode: InfiniteBagMode,
-    nextTemplates: InfiniteBagItemTemplate[]
+    nextTemplates: InfiniteBagItemTemplate[],
+    nextOutputType: InfiniteBagOutputType = cfg.outputType
   ) => {
     onUpdateDraft((s) => ({
       ...s,
       extConfig: {
         ...(s.extConfig || {}),
         mode: nextMode,
+        outputType: nextOutputType,
         width: bagWidth,
         height: bagHeight,
         templates: nextTemplates
       },
       updatedAt: Date.now()
     }))
+  }
+
+  const handleOutputTypeChange = (targetOutput: InfiniteBagOutputType) => {
+    if (targetOutput === cfg.outputType) return
+    updateBagConfig(cfg.mode, cfg.templates, targetOutput)
   }
 
   const handleModeChange = (targetMode: InfiniteBagMode) => {
@@ -173,21 +180,30 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
   }
 
   const handleRegisterFromBoardToken = async (tk: BoardToken) => {
-    if (tk.type !== "roomItem") {
-      showToast("\u{2757} 스크린 토큰(스크린 패널)만 무한 가방에 등록할 수 있습니다.")
+    if (tk.type !== "roomItem" && tk.type !== "roomMarker") {
+      showToast("\u{2757} 스크린 패널 또는 마커 패널만 무한 가방에 등록할 수 있습니다.")
       return
     }
     if (tk.width !== bagWidth || tk.height !== bagHeight) {
       showToast(
-        `\u{2757} 무한 가방과 크기가 같은(${bagWidth}×${bagHeight}칸) 스크린 토큰만 등록할 수 있습니다. (선택 토큰: ${tk.width}×${tk.height}칸)`
+        `\u{2757} 무한 가방과 크기가 같은(${bagWidth}×${bagHeight}칸) 토큰만 등록할 수 있습니다. (선택 토큰: ${tk.width}×${tk.height}칸)`
       )
       return
     }
 
+    const extractedMemo =
+      tk.type === "roomMarker"
+        ? typeof tk.text === "string"
+          ? tk.text
+          : tk.label || ""
+        : typeof tk.memo === "string"
+          ? tk.memo
+          : tk.label || ""
+
     const nextTpl: InfiniteBagItemTemplate = {
       id: genInfiniteBagTemplateId(),
       imageUrl: tk.imageUrl || "",
-      memo: typeof tk.memo === "string" ? tk.memo : tk.label || ""
+      memo: extractedMemo
     }
     updateBagConfig("pool", [...cfg.templates, nextTpl])
 
@@ -266,11 +282,11 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
         fallbackTokenType="roomDeck"
         metaText={
           liveDeck
-            ? `크기 ${bagWidth}×${bagHeight}칸 · ${
-                cfg.mode === "single"
-                  ? `단일 모드 (${INFINITE_BAG_SINGLE_QUOTA}장 고정)`
-                  : `풀 모드 (${cfg.templates.length}개 각 1장)`
-              }`
+            ? `크기 ${bagWidth}×${bagHeight}칸 · ${cfg.outputType === "roomMarker" ? "마커 배출" : "스크린 배출"
+            } · ${cfg.mode === "single"
+              ? `단일 모드 (${INFINITE_BAG_SINGLE_QUOTA}장 고정)`
+              : `풀 모드 (${cfg.templates.length}개 각 1장)`
+            }`
             : `크기 ${bagWidth}×${bagHeight}칸 · 덱 미확인`
         }
         isSaving={isSaving}
@@ -361,6 +377,85 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
               크기가 같은 토큰 n개를 각 1장씩 유지하고 빠진 토큰만 즉시 보충합니다.
             </div>
           </button>
+        </div>
+
+        {/* 배출 토큰 종류 (스크린 패널 vs 마커 패널) */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+            marginTop: "2px",
+            paddingTop: "8px",
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)"
+          }}
+        >
+          <span style={{ fontSize: "12px", fontWeight: 700, color: "#e2e8f0" }}>
+            배출 토큰 형식 (가방에서 꺼낼 때 생성되는 토큰 종류)
+          </span>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => handleOutputTypeChange("roomItem")}
+              style={{
+                textAlign: "left",
+                padding: "8px 10px",
+                borderRadius: "8px",
+                cursor: isSaving ? "not-allowed" : "pointer",
+                background:
+                  cfg.outputType === "roomItem"
+                    ? "rgba(167, 139, 250, 0.18)"
+                    : "rgba(15, 23, 42, 0.5)",
+                border:
+                  cfg.outputType === "roomItem"
+                    ? "1.5px solid #a78bfa"
+                    : "1px solid rgba(255, 255, 255, 0.1)",
+                color: "#f8fafc",
+                display: "flex",
+                flexDirection: "column",
+                gap: "2px"
+              }}
+            >
+              <div style={{ fontSize: "12px", fontWeight: 700, color: "#ddd6fe" }}>
+                {"\u{1F5BC}\u{FE0F}"} 스크린 패널 (기본 덱)
+              </div>
+              <div style={{ fontSize: "10.5px", color: "#cbd5e1", lineHeight: 1.35 }}>
+                카드를 뽑으면 일반 스크린 패널 상태로 배치됩니다.
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => handleOutputTypeChange("roomMarker")}
+              style={{
+                textAlign: "left",
+                padding: "8px 10px",
+                borderRadius: "8px",
+                cursor: isSaving ? "not-allowed" : "pointer",
+                background:
+                  cfg.outputType === "roomMarker"
+                    ? "rgba(245, 158, 11, 0.18)"
+                    : "rgba(15, 23, 42, 0.5)",
+                border:
+                  cfg.outputType === "roomMarker"
+                    ? "1.5px solid #f59e0b"
+                    : "1px solid rgba(255, 255, 255, 0.1)",
+                color: "#f8fafc",
+                display: "flex",
+                flexDirection: "column",
+                gap: "2px"
+              }}
+            >
+              <div style={{ fontSize: "12px", fontWeight: 700, color: "#fcd34d" }}>
+                {"\u{1F4CD}"} 마커 패널 (자동 변환)
+              </div>
+              <div style={{ fontSize: "10.5px", color: "#cbd5e1", lineHeight: 1.35 }}>
+                뽑기(비공개 포함) 즉시 공개 마커 패널로 자동 변환합니다.
+              </div>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -537,7 +632,7 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
               }}
             >
               <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#fde68a" }}>
-                + 풀(Pool)에 토큰 추가 (동일 크기 {bagWidth}×{bagHeight}칸 스크린 토큰 전용)
+                + 풀(Pool)에 토큰 추가 (동일 크기 {bagWidth}×{bagHeight}칸 스크린/마커 패널 전용)
               </span>
               <label
                 style={{
@@ -568,9 +663,9 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
                 onChange={(e) => setSelectedCandidateId(e.target.value)}
               >
                 <option value="">
-                  -- 보드의 {bagWidth}×{bagHeight}칸 스크린 토큰 선택 ({sameSizeScreenTokens.length}개) --
+                  -- 보드의 {bagWidth}×{bagHeight}칸 스크린/마커 토큰 선택 ({sameSizeBoardTokens.length}개) --
                 </option>
-                {sameSizeScreenTokens.map((tk) => (
+                {sameSizeBoardTokens.map((tk) => (
                   <option key={tk.id} value={tk.id}>
                     {shortTokenOptionLabel(tk)}
                   </option>
@@ -582,7 +677,7 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
                 className="mb-st-btn mb-st-btn-primary"
                 disabled={isSaving || !selectedCandidateId}
                 onClick={() => {
-                  const found = sameSizeScreenTokens.find((t) => t.id === selectedCandidateId)
+                  const found = sameSizeBoardTokens.find((t) => t.id === selectedCandidateId)
                   if (!found) return
                   setSelectedCandidateId("")
                   void handleRegisterFromBoardToken(found)
@@ -597,7 +692,7 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
                 disabled={isSaving}
                 onClick={() =>
                   onRequestBoardPick(
-                    `무한 가방 풀에 등록할 ${bagWidth}×${bagHeight}칸 스크린 토큰 클릭`,
+                    `무한 가방 풀에 등록할 ${bagWidth}×${bagHeight}칸 스크린/마커 토큰 클릭`,
                     (picked) => void handleRegisterFromBoardToken(picked)
                   )
                 }
@@ -686,17 +781,9 @@ export function InfiniteBagEditorPanel(props: SpecializedObjectEditorProps) {
         </div>
 
         <div style={{ fontSize: "11px", color: "#94a3b8", lineHeight: 1.45 }}>
-          바닐라 조작으로 카드를 1~10장 뽑으면 빠진 토큰이 자동 리필되며, 외부 토큰을 이 덱에 넣으면 원래 매수로 복구하면서 투입된 토큰을 덱 위치로 즉시 배출(reject)합니다. 하단 <b>적용</b>을 누르면 변경된 구성이 덱에 반영됩니다.
+          바닐라 조작으로 카드를 1~10장 뽑으면 빠진 토큰이 자동 리필되며(마커 배출 형식 선택 시 즉시 마커 패널로 변환), 외부 토큰을 이 덱에 넣으면 원래 매수로 복구하면서 투입된 토큰을 덱 위치로 즉시 배출(reject)합니다. 하단 <b>적용</b>을 누르면 변경된 구성이 덱에 반영됩니다.
         </div>
       </div>
-
-      <DeleteObjectFooterCard
-        objectLabel={meta.shortLabel}
-        tokenCount={liveDeck || panelRef?.tokenId ? 1 : 0}
-        isSaving={isSaving}
-        onUnlinkOnly={() => void onDeleteObject("unlink_only")}
-        onDeleteWithTokens={() => void onDeleteObject("delete_tokens")}
-      />
     </div>
   )
 }

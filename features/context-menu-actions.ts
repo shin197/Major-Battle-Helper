@@ -680,6 +680,11 @@ async function injectContextMenuItems(paper: HTMLElement) {
               kind: "item",
               label: "\u{1F39B}\u{FE0F} 다이얼",
               onClick: () => quickCreateObjectFromSingleToken(tokenId, "dial")
+            },
+            {
+              kind: "item",
+              label: "\u{1F392} 무한 가방",
+              onClick: () => quickCreateObjectFromSingleToken(tokenId, "infinite_bag")
             }
           ]
         if (hasCustomSchemas) {
